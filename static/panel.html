@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Morrow</title>
+  <link rel="stylesheet" href="morrow.css" />
+  <link rel="stylesheet" href="panel.css" />
+</head>
+<body>
+  <header class="top">
+    <div class="brand">
+      <svg class="mark" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 16h18" /><path d="M6.5 16a5.5 5.5 0 0 1 11 0" /></svg>
+      <span>Morrow</span>
+    </div>
+    <div class="actions">
+      <button class="quiet" id="settings" title="Settings" aria-label="Settings">Settings</button>
+      <button class="primary" id="sort">Sort now</button>
+    </div>
+  </header>
+
+  <section class="day">
+    <h1 id="date">Today</h1>
+    <p class="muted" id="line">Getting your day ready</p>
+    <div class="strip" id="strip" role="img" aria-label="Today's sorting runs">
+      <div class="track"></div>
+    </div>
+    <div class="strip-scale muted"><span>6am</span><span>noon</span><span>6pm</span><span>midnight</span></div>
+  </section>
+
+  <div id="notice" class="notice" hidden></div>
+
+  <main id="main"></main>
+
+  <template id="setup">
+    <section class="setup">
+      <h2>Two keys and you're set</h2>
+      <p class="muted">Morrow needs your Claude API key and a Google sign-in. Both stay in this browser.</p>
+      <button class="primary" data-open-settings>Open settings</button>
+    </section>
+  </template>
+
+  <script src="panel.js" type="module"></script>
+</body>
+</html>

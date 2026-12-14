@@ -1,0 +1,98 @@
+// Turn a Gmail API message (format=full) into a small, plain object.
+
+export function b64urlToBytes(data = '') {
+  const b64 = data.replace(/-/g, '+').replace(/_/g, '/');
+  const bin = atob(b64 + '==='.slice((b64.length + 3) % 4));
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
+}
+
+export function b64urlToString(data) {
+  return new TextDecoder('utf-8').decode(b64urlToBytes(data));
+}
+
+export function header(payload, name) {
+  const h = (payload?.headers || []).find((x) => x.name.toLowerCase() === name.toLowerCase());
+  return h ? h.value : '';
+}
+
+const ENTITIES = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ' };
+
+export function htmlToText(html = '') {
+  return html
+    .replace(/<(script|style|head)[\s\S]*?<\/\1>/gi, '')
+    .replace(/<br\s*\/?>/gi, '\n')
+    .replace(/<\/(p|div|li|tr|h[1-6])>/gi, '\n')
+    .replace(/<[^>]+>/g, '')
+    .replace(/&(#\d+|#x[0-9a-f]+|\w+);/gi, (m, e) => {
+      if (e[0] === '#') {
+        const n = e[1].toLowerCase() === 'x' ? parseInt(e.slice(2), 16) : parseInt(e.slice(1), 10);
+        return Number.isFinite(n) ? String.fromCodePoint(n) : m;
+      }
+      return ENTITIES[e.toLowerCase()] ?? m;
+    })
+    .replace(/[ \t]+\n/g, '\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
+
+function findPart(part, mime) {
+  if (!part) return null;
+  if (part.mimeType === mime && part.body?.data) return part;
+  for (const p of part.parts || []) {
+    const hit = findPart(p, mime);
+    if (hit) return hit;
+  }
+  return null;
+}
+
+export function extractBody(payload) {
+  const plain = findPart(payload, 'text/plain');
+  if (plain) return b64urlToString(plain.body.data).trim();
+  const html = findPart(payload, 'text/html');
+  if (html) return htmlToText(b64urlToString(html.body.data));
+  return '';
+}
+
+// Drop the quoted history under a reply so we don't pay to read it again.
+export function trimQuoted(text = '') {
+  const lines = text.split(/\r?\n/);
+  const cut = lines.findIndex(
+    (l, i) =>
+      /^On .+wrote:\s*$/.test(l.trim()) ||
+      /^-{2,}\s*Original Message\s*-{2,}/i.test(l.trim()) ||
+      (/^>/.test(l) && lines.slice(i, i + 3).every((x) => /^>/.test(x) || !x.trim()))
+  );
+  return (cut > 0 ? lines.slice(0, cut) : lines).join('\n').trim();
+}
+
+export function parseAddress(value = '') {
+  const m = value.match(/^\s*"?([^"<]*?)"?\s*<([^>]+)>\s*$/);
+  if (m) return { name: m[1].trim(), email: m[2].trim().toLowerCase() };
+  return { name: '', email: value.trim().toLowerCase() };
+}
+
+export function parseMessage(msg) {
+  const p = msg.payload || {};
+  const from = header(p, 'From');
+  return {
+    id: msg.id,
+    threadId: msg.threadId,
+    labelIds: msg.labelIds || [],
+    from,
+    fromName: parseAddress(from).name || parseAddress(from).email,
+    fromEmail: parseAddress(from).email,
+    replyTo: header(p, 'Reply-To'),
+    to: header(p, 'To'),
+    cc: header(p, 'Cc'),
+    subject: header(p, 'Subject') || '(no subject)',
+    date: header(p, 'Date'),
+    messageId: header(p, 'Message-ID') || header(p, 'Message-Id'),
+    references: header(p, 'References'),
+    listUnsubscribe: header(p, 'List-Unsubscribe'),
+    snippet: msg.snippet || '',
+    body: trimQuoted(extractBody(p)),
+    internalDate: Number(msg.internalDate || 0),
+  };
+}

@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Morrow settings</title>
+  <link rel="stylesheet" href="morrow.css" />
+  <link rel="stylesheet" href="options.css" />
+</head>
+<body>
+  <div class="page">
+    <aside class="side">
+      <div class="brand">
+        <svg class="mark" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 16h18" /><path d="M6.5 16a5.5 5.5 0 0 1 11 0" /></svg>
+        <span>Morrow</span>
+      </div>
+      <nav>
+        <a href="#connect">Connect</a>
+        <a href="#labels">Labels</a>
+        <a href="#voice">Your voice</a>
+        <a href="#rules">Rules</a>
+        <a href="#rhythm">Rhythm</a>
+        <a href="#model">Model and cost</a>
+      </nav>
+      <p class="promise muted">Morrow labels mail and writes drafts. It never sends anything.</p>
+    </aside>
+
+    <main>
+      <section id="connect">
+        <h2>Connect</h2>
+        <p class="lead muted">Your keys stay in this browser and are only sent to Anthropic and Google.</p>
+        <ol class="steps">
+          <li>
+            <label class="field">Claude API key
+              <small>Create one in the Claude Console under API keys.</small>
+              <input id="anthropicKey" type="password" autocomplete="off" spellcheck="false" placeholder="sk-ant-..." />
+            </label>
+          </li>
+          <li>
+            <label class="field">Google OAuth client ID
+              <small>In Google Cloud, create an OAuth client of type Web application, turn on the Gmail API, and add this redirect URI:</small>
+              <span class="copy"><code id="redirect"></code><button type="button" id="copyRedirect">Copy</button></span>
+              <input id="googleClientId" spellcheck="false" placeholder="1234-abc.apps.googleusercontent.com" />
+            </label>
+          </li>
+          <li>
+            <div class="field">Gmail
+              <small id="accountLine">Not connected</small>
+              <div class="row"><button class="primary" id="connectBtn" type="button">Connect Gmail</button></div>
+            </div>
+          </li>
+        </ol>
+      </section>
+
+      <section id="labels">
+        <h2>Labels</h2>
+        <p class="lead muted">Each email gets one label under Morrow in Gmail. Describe each label the way you'd explain it to an assistant.</p>
+        <div id="labelList" class="labels"></div>
+        <button type="button" id="addLabel">Add label</button>
+      </section>
+
+      <section id="voice">
+        <h2>Your voice</h2>
+        <p class="lead muted">Drafts are written to sound like you.</p>
+        <div class="grid2">
+          <label class="field">Your name<input id="v_name" placeholder="Joshua" /></label>
+          <label class="field">Sign-off<input id="v_signOff" placeholder="Best, Joshua" /></label>
+        </div>
+        <label class="field">How you write<textarea id="v_notes" rows="3"></textarea></label>
+        <label class="field">A few emails you've written
+          <small>Paste two or three real replies. This helps more than any description.</small>
+          <textarea id="v_sample" rows="6"></textarea>
+        </label>
+      </section>
+
+      <section id="rules">
+        <h2>Rules</h2>
+        <p class="lead muted">Rules label matching mail straight away, without the AI, so they cost nothing.</p>
+        <div id="ruleList" class="rules"></div>
+        <button type="button" id="addRule">Add rule</button>
+      </section>
+
+      <section id="rhythm">
+        <h2>Rhythm</h2>
+        <div class="grid2">
+          <label class="field">Sort new mail
+            <select id="everyMinutes">
+              <option value="60">Every hour</option>
+              <option value="120">Every 2 hours</option>
+              <option value="240">Every 4 hours</option>
+              <option value="480">Every 8 hours</option>
+            </select>
+          </label>
+          <label class="field">Morning note
+            <small>A note when drafts are waiting.</small>
+            <input id="digestTime" type="time" />
+          </label>
+        </div>
+        <label class="check"><input type="checkbox" id="paused" /> Pause sorting</label>
+        <p class="muted small">Urgent mail gets a notification as soon as it's sorted. Chrome needs to be open for Morrow to run.</p>
+      </section>
+
+      <section id="model">
+        <h2>Model and cost</h2>
+        <p class="lead muted">You pay Anthropic directly for what you use. Estimates assume <span id="perDay">40</span> new emails a day.</p>
+        <div id="modelList" class="models" role="radiogroup" aria-label="Model"></div>
+        <label class="field narrow">Most emails to read with AI per day
+          <small>Anything past this waits for tomorrow.</small>
+          <input id="dailyCap" type="number" min="5" max="500" step="5" />
+        </label>
+        <p class="muted small" id="spent"></p>
+      </section>
+    </main>
+  </div>
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+  <script src="options.js" type="module"></script>
+</body>
+</html>

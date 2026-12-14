@@ -1,0 +1,21 @@
+{
+  "name": "morrow",
+  "type": "module",
+  "version": "0.1.0",
+  "description": "Morrow: a calm Gmail assistant Chrome extension that sorts mail and drafts replies for review",
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "test": "node scripts/build.mjs && node --test test/*.test.mjs",
+    "smoke": "node scripts/smoke.mjs",
+    "e2e": "node scripts/e2e.mjs",
+    "icons": "python3 -I scripts/icons.py static/icons"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.20.0",
+    "esbuild": "^0.28.2"
+  },
+  "devDependencies": {
+    "playwright": "^1.66.0"
+  },
+  "private": true
+}
