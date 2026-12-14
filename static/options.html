@@ -20,7 +20,7 @@
         <a href="#voice">Your voice</a>
         <a href="#rules">Rules</a>
         <a href="#rhythm">Rhythm</a>
-        <a href="#model">Model and cost</a>
+        <a href="#ai">AI</a>
       </nav>
       <p class="promise muted">Morrow labels mail and writes drafts. It never sends anything.</p>
     </aside>
@@ -28,14 +28,8 @@
     <main>
       <section id="connect">
         <h2>Connect</h2>
-        <p class="lead muted">Your keys stay in this browser and are only sent to Anthropic and Google.</p>
+        <p class="lead muted">A free Google Cloud project gives Morrow its own sign-in to your Gmail. Nothing leaves this browser except to Google and the AI you pick.</p>
         <ol class="steps">
-          <li>
-            <label class="field">Claude API key
-              <small>Create one in the Claude Console under API keys.</small>
-              <input id="anthropicKey" type="password" autocomplete="off" spellcheck="false" placeholder="sk-ant-..." />
-            </label>
-          </li>
           <li>
             <label class="field">Google OAuth client ID
               <small>In Google Cloud, create an OAuth client of type Web application, turn on the Gmail API, and add this redirect URI:</small>
@@ -100,15 +94,41 @@
         <p class="muted small">Urgent mail gets a notification as soon as it's sorted. Chrome needs to be open for Morrow to run.</p>
       </section>
 
-      <section id="model">
-        <h2>Model and cost</h2>
-        <p class="lead muted">You pay Anthropic directly for what you use. Estimates assume <span id="perDay">40</span> new emails a day.</p>
-        <div id="modelList" class="models" role="radiogroup" aria-label="Model"></div>
+      <section id="ai">
+        <h2>AI</h2>
+        <p class="lead muted">Choose what reads your mail. The first two are free and keep your email on this computer.</p>
+        <div id="providerList" class="models" role="radiogroup" aria-label="AI provider"></div>
+
+        <div class="provider-panel" data-for="chrome">
+          <p id="chromeStatus" class="muted">Checking this computer</p>
+          <div class="row"><button type="button" id="chromeDownload" hidden>Download the model</button></div>
+        </div>
+
+        <div class="provider-panel" data-for="ollama">
+          <p class="muted small">Install Ollama, then run <code>ollama pull qwen3:4b</code> or <code>ollama pull gemma3:4b</code> once. Keep Ollama open while Chrome is open.</p>
+          <div class="grid2">
+            <label class="field">Ollama address<input id="ollamaUrl" spellcheck="false" /></label>
+            <label class="field">Model
+              <select id="ollamaModel"><option value="">Pick a model</option></select>
+            </label>
+          </div>
+          <div class="row"><button type="button" id="ollamaRefresh">Check Ollama</button><span id="ollamaStatus" class="muted small"></span></div>
+        </div>
+
+        <div class="provider-panel" data-for="claude">
+          <label class="field">Claude API key
+            <small>Create one in the Claude Console under API keys.</small>
+            <input id="anthropicKey" type="password" autocomplete="off" spellcheck="false" placeholder="sk-ant-..." />
+          </label>
+          <p class="muted small">Estimates assume <span id="perDay">40</span> new emails a day.</p>
+          <div id="modelList" class="models" role="radiogroup" aria-label="Claude model"></div>
+          <p class="muted small" id="spent"></p>
+        </div>
+
         <label class="field narrow">Most emails to read with AI per day
           <small>Anything past this waits for tomorrow.</small>
           <input id="dailyCap" type="number" min="5" max="500" step="5" />
         </label>
-        <p class="muted small" id="spent"></p>
       </section>
     </main>
   </div>

@@ -9,9 +9,9 @@ const KEEP_IDS = 3000;
 const KEEP_ITEMS = 300;
 const MAX_ATTEMPTS = 2;
 
-// Errors that will fail for every email (bad key, signed out, rate limit) stop the pass.
+// Errors that will fail for every email (bad key, signed out, rate limit, local model not running) stop the pass.
 export function stopsPass(e) {
-  return e instanceof GmailAuthError || [401, 403, 429, 529].includes(e?.status);
+  return e instanceof GmailAuthError || [401, 403, 429, 503, 529].includes(e?.status);
 }
 
 export function dayKey(ts) {
