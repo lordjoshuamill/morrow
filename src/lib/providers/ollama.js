@@ -70,7 +70,10 @@ export function buildOllamaRequest(email, settings, opts = {}) {
   const p = buildPrompt(email, settings, opts);
   return {
     model: settings.ollamaModel,
-    stream: false,
+    // Streaming makes Ollama answer at once and keep sending, so slow computers don't hit Chrome's
+    // 30-second wait limit for a first reply.
+    stream: true,
+    keep_alive: '30m',
     format: p.schema,
     options: { temperature: 0.2 },
     messages: [
@@ -100,6 +103,24 @@ export async function classifyOllama(email, settings, fetchImpl = fetch, opts = 
   }
   if (res.status === 403) throw new OllamaError('Ollama is blocking Morrow. Set OLLAMA_ORIGINS to chrome-extension://* and restart Ollama', 'blocked');
   if (!res.ok) throw new OllamaError(`Ollama answered ${res.status}: ${(await res.text()).slice(0, 120)}`, 'http', res.status === 404 ? 503 : res.status);
-  const j = await res.json();
-  return parseDecision(j.message?.content || '', settings, opts.mode || 'sort');
+  return parseDecision(await readOllamaText(res), settings, opts.mode || 'sort');
+}
+
+// Reads Ollama's reply: one JSON object per line when streaming, or a single object.
+export async function readOllamaText(res) {
+  const raw = await res.text();
+  let out = '';
+  for (const line of raw.split('\n')) {
+    const t = line.trim();
+    if (!t) continue;
+    let j;
+    try {
+      j = JSON.parse(t);
+    } catch {
+      continue;
+    }
+    if (j.error) throw new OllamaError(`Ollama: ${String(j.error).slice(0, 160)}`, 'http', 503);
+    out += j.message?.content || '';
+  }
+  return out;
 }

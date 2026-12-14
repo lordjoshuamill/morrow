@@ -5,27 +5,41 @@ import { redraft, draftReply, learnStyle } from './lib/drafts.js';
 import { makeGmail as baseGmail, GmailAuthError } from './lib/gmail.js';
 import { buildAuthUrl, parseRedirect } from './lib/auth.js';
 import { makeClient, classify } from './lib/classify.js';
-import { classifyOllama } from './lib/providers/ollama.js';
 import { classifyChromeAI } from './lib/providers/chromeai.js';
+
+let offscreenReady = null;
+async function ensureOffscreen() {
+  if (await chrome.offscreen.hasDocument?.()) return;
+  offscreenReady ||= chrome.offscreen
+    .createDocument({
+      url: 'offscreen.html',
+      reasons: ['DOM_PARSER'],
+      justification: 'Run the AI that sorts email without the service worker timing out',
+    })
+    .catch((e) => {
+      if (!/single offscreen/i.test(String(e?.message))) throw e;
+    })
+    .finally(() => (offscreenReady = null));
+  await offscreenReady;
+}
+
+// Run an AI call in the hidden page, where a slow model can't get the worker stopped.
+async function viaOffscreen(type, email, settings, opts, what) {
+  await ensureOffscreen();
+  const res = await chrome.runtime.sendMessage({ target: 'offscreen', type, email, settings, opts });
+  if (!res?.ok) throw Object.assign(new Error(res?.error || `${what} didn't answer`), { status: res?.status, code: res?.code });
+  return res.d;
+}
 
 // Chrome's model may not be exposed to service workers, so fall back to a hidden page.
 async function chromeAIDecide(email, settings, opts) {
   if ('LanguageModel' in self) return classifyChromeAI(email, settings, self.LanguageModel, opts);
-  if (!(await chrome.offscreen.hasDocument?.())) {
-    await chrome.offscreen.createDocument({
-      url: 'offscreen.html',
-      reasons: ['DOM_PARSER'],
-      justification: "Run Chrome's on-device language model to sort email",
-    });
-  }
-  const res = await chrome.runtime.sendMessage({ target: 'offscreen', type: 'chromeai-classify', email, settings, opts });
-  if (!res?.ok) throw Object.assign(new Error(res?.error || "Chrome's built-in AI didn't answer"), { status: res?.status });
-  return res.d;
+  return viaOffscreen('chromeai-classify', email, settings, opts, "Chrome's built-in AI");
 }
 
 // decide(email, { mode, instruction, previousDraft, days }) for whichever AI the user picked.
 function makeDecider(settings) {
-  if (settings.provider === 'ollama') return (email, opts = {}) => classifyOllama(email, settings, fetch, opts);
+  if (settings.provider === 'ollama') return (email, opts = {}) => viaOffscreen('ollama-classify', email, settings, opts, 'Ollama');
   if (settings.provider === 'chrome') return (email, opts = {}) => chromeAIDecide(email, settings, opts);
   const client = makeClient(settings.anthropicKey);
   return async (email, opts = {}) => {
@@ -283,6 +297,8 @@ chrome.runtime.onMessage.addListener((msg, _sender, reply) => {
         }
         return { ok: true, ...out };
       }
+      case 'keepalive':
+        return { ok: true };
       case 'seen': {
         const state = await getState();
         state.unseen = 0;

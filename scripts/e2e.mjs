@@ -1,6 +1,7 @@
 // End-to-end pass inside real Chromium with Gmail and the AI faked at the network layer.
 // Usage: CHROME=/path/to/chrome [PROVIDER=ollama|chrome|claude] node scripts/e2e.mjs
 import { chromium } from 'playwright';
+import { createServer } from 'node:http';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -98,13 +99,32 @@ function answer(system, text) {
     draft: mode === 'followup' ? 'Just checking in on the proposal.' : mode === 'redraft' ? 'Short reply.' : 'Hi, I will send them tomorrow morning.',
   };
 }
-await ctx.route('http://localhost:11434/**', async (route) => {
-  if (route.request().method() !== 'POST') return route.fulfill({ status: 204, headers: { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*' } });
-  hits.ai++;
-  const body = JSON.parse(route.request().postData());
-  const ok = body.stream === false && body.format?.type === 'object' && body.model === 'gemma3:4b';
-  route.fulfill({ status: ok ? 200 : 400, contentType: 'application/json', body: JSON.stringify({ message: { role: 'assistant', content: JSON.stringify(answer(body.messages[0].content, body.messages[1].content)) } }) });
+// A real local server stands in for Ollama: Morrow calls it from its hidden page,
+// which Playwright's routing doesn't see. It streams one JSON line per chunk, like Ollama.
+const ollama = createServer((req, res) => {
+  const cors = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*' };
+  if (req.method !== 'POST') {
+    res.writeHead(req.url.startsWith('/api/tags') ? 200 : 204, { ...cors, 'content-type': 'application/json' });
+    return res.end(req.url.startsWith('/api/tags') ? JSON.stringify({ models: [{ name: 'gemma3:4b', details: { parameter_size: '4B' } }] }) : '');
+  }
+  let raw = '';
+  req.on('data', (c) => (raw += c));
+  req.on('end', () => {
+    hits.ai++;
+    const body = JSON.parse(raw);
+    const ok = body.stream === true && body.format?.type === 'object' && body.model === 'gemma3:4b';
+    if (!ok) {
+      res.writeHead(400, cors);
+      return res.end('bad request');
+    }
+    const text = JSON.stringify(answer(body.messages[0].content, body.messages[1].content));
+    const half = Math.floor(text.length / 2);
+    res.writeHead(200, { ...cors, 'content-type': 'application/x-ndjson' });
+    res.write(JSON.stringify({ message: { role: 'assistant', content: text.slice(0, half) }, done: false }) + '\n');
+    res.end(JSON.stringify({ message: { role: 'assistant', content: text.slice(half) }, done: false }) + '\n' + JSON.stringify({ done: true }) + '\n');
+  });
 });
+await new Promise((r) => ollama.listen(11434, r));
 await ctx.route('https://api.anthropic.com/**', async (route) => {
   hits.ai++;
   const body = JSON.parse(route.request().postData());

@@ -57,10 +57,10 @@ test('with no model chosen, Ollama uses an installed one', async () => {
   await assert.rejects(classifyOllama(email, withDefaults({}), async () => new Response(JSON.stringify({ models: [] }))), /ollama pull/);
 });
 
-test('Ollama request uses the JSON schema and no streaming', async () => {
+test('Ollama request uses the JSON schema and streams', async () => {
   const s = withDefaults({ provider: 'ollama', ollamaModel: 'gemma3:4b' });
   const req = buildOllamaRequest(email, s);
-  assert.equal(req.stream, false);
+  assert.equal(req.stream, true);
   assert.deepEqual(req.format.properties.smart_label.enum, [...s.smartLabels.map((l) => l.name), 'none']);
   assert.deepEqual(buildOllamaRequest(email, s, { mode: 'followup' }).format.required, ['summary', 'draft']);
   let url;
@@ -122,4 +122,12 @@ test('Meta models are never offered or used', async () => {
   assert.deepEqual((await listOllamaModelInfo(undefined, tags)).map((m) => m.params), [4, 4]);
   assert.ok(isMetaModel('codellama:7b'));
   await assert.rejects(classifyOllama(email, withDefaults({ provider: 'ollama', ollamaModel: 'llama3.1:8b' }), tags), /Meta/);
+});
+
+test('Ollama streamed reply is joined from its lines', async () => {
+  const { readOllamaText } = await import('../src/lib/providers/ollama.js');
+  const body = ['{"message":{"content":"{\\"sta"}}', '{"message":{"content":"tus\\":1}"}}', '{"done":true}', ''].join('\n');
+  assert.equal(await readOllamaText(new Response(body)), '{"status":1}');
+  assert.equal(await readOllamaText(new Response(JSON.stringify({ message: { content: 'x' } }))), 'x');
+  await assert.rejects(readOllamaText(new Response('{"error":"model not found"}\n')), /model not found/);
 });
