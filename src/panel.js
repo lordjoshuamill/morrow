@@ -4,7 +4,7 @@ import { cleanText } from './lib/mime.js';
 import { hasRemoteImages, emailDocument } from './lib/emailhtml.js';
 import { avatarEl, displayName } from './lib/avatar.js';
 import { makeLogger, catchUncaught } from './lib/log.js';
-import { makeEl, relTime, statusOf, groupItems, emailView, answerView, STATUS_NAMES, DAY } from './lib/view.js';
+import { makeEl, relTime, statusOf, groupItems, boxItems, EXTRA_BOXES, emailView, answerView, STATUS_NAMES, DAY } from './lib/view.js';
 
 export { relTime };
 
@@ -249,7 +249,19 @@ const EMPTY = {
   todo: ['Nothing to do', 'Bills to pay, forms to sign and things to book land here.'],
   waiting: ['Not waiting on anyone', 'Threads where you wrote last show up here until someone answers.'],
   fyi: ['Nothing to read', 'Updates and confirmations that need nothing from you land here.'],
+  promotion: ['No promotions', 'Newsletters and offers land here, out of your way.'],
+  drafts: ['No drafts waiting', 'Replies Morrow writes for you show up here until you send or delete them in Gmail.'],
+  urgent: ['Nothing urgent', 'Mail with a real deadline today or tomorrow shows up here.'],
+  done: ['Nothing done yet', 'Mail you mark done in Morrow lands here for 30 days.'],
+  archived: ['Nothing archived', 'Mail you archive from Morrow lands here for 30 days.'],
+  label: ['Nothing here yet', 'Mail Morrow gives this label in the last 30 days shows up here.'],
 };
+
+// The name of any mailbox key: a status tab, a Morrow box or a smart label.
+const boxName = (key) => (key === 'all' && FULL ? 'Inbox' : key.startsWith('label:') ? key.slice(6) : EXTRA_BOXES[key]?.name || TABS.find(([k]) => k === key)?.[1] || key);
+// A smart label's leading emoji, if it has one, and its name without it.
+const EMOJI_START = /^(\p{Extended_Pictographic}(?:\uFE0F|\u200D\p{Extended_Pictographic})*)\s*/u;
+const splitEmoji = (name) => { const m = String(name).match(EMOJI_START); return m ? [m[1], name.slice(m[0].length)] : ['', name]; };
 
 function renderTabs(groups) {
   const counts = { all: groups.needs_reply.length + groups.todo.length + groups.waiting.length + groups.fyi.length + groups.promotion.length, ...Object.fromEntries(Object.entries(groups).map(([k, v]) => [k, v.length])) };
@@ -257,7 +269,7 @@ function renderTabs(groups) {
     el('button', { type: 'button', role: 'tab', id: `tab-${key}`, 'aria-selected': String(ui.tab === key), 'aria-controls': 'main', tabindex: ui.tab === key ? '0' : '-1',
       class: ui.tab === key ? 'tab on' : 'tab', onclick: () => { if (ui.tab === key) return; ui.tab = key; renderOverview(); animateIn($('#main')); } },
       label, el('span', { class: 'count num' }, String(counts[key])))));
-  $('#main').setAttribute('aria-labelledby', `tab-${ui.tab}`);
+  if (!FULL) $('#main').setAttribute('aria-labelledby', `tab-${ui.tab}`);
 }
 
 function renderOverview() {
@@ -280,17 +292,21 @@ function renderOverview() {
     if (groups.waiting.length) out.push(section('Waiting', groups.waiting.map((w) => waitingRow(w, now))));
     if (groups.fyi.length) out.push(section('FYI', groups.fyi.map(make), { collapsed: !ui.query, limit: 10 }));
     if (groups.promotion.length) out.push(section('Promotions', groups.promotion.map(make), { collapsed: !ui.query, limit: 10 }));
-  } else {
+  } else if (groups[t]) {
     const rows = t === 'waiting' ? groups.waiting.map((w) => waitingRow(w, now)) : groups[t].map(make);
-    if (rows.length) out.push(section(TABS.find(([k]) => k === t)[1], rows, { cls: 'first', limit: 50 }));
+    if (rows.length) out.push(section(boxName(t), rows, { cls: 'first', limit: 50 }));
+  } else {
+    const rows = boxItems({ ...state, items: items() }, t, { now, query: ui.query }).map(make);
+    if (rows.length) out.push(section(boxName(t), rows, { cls: 'first', limit: 100 }));
   }
   const hasRows = out.some((n) => n.classList?.contains('group'));
   if (!hasRows && running) out.push(skeleton());
   else if (!hasRows && !state.import?.active) {
-    const [title, text] = ui.query ? ['No matches', `Nothing in the last two weeks matches “${ui.query}”.`] : EMPTY[t];
+    const [title, text] = ui.query ? ['No matches', `Nothing in the last two weeks matches “${ui.query}”.`] : EMPTY[t] || EMPTY.label;
     out.push(el('section', { class: 'empty' }, el('h2', {}, title), el('p', { class: 'muted' }, text)));
   }
   main.replaceChildren(...out);
+  if (FULL) renderSidebar(groups, now);
   if (focusedId) {
     const back = [...main.querySelectorAll('[data-row]')].find((n) => (n.dataset.id || n.getAttribute('href')) === focusedId);
     back?.focus();
@@ -788,6 +804,90 @@ $('#sort').onclick = async () => {
   else if (res?.ok) toast(res.sorted ? `Sorted ${plural(res.sorted, 'email')}${res.drafts ? `, ${plural(res.drafts, 'draft')} ready` : ''}` : 'All caught up. Nothing new to sort.');
 };
 
+// ---------- Full view sidebar, laid out like Apple Mail ----------
+
+const ICONS = {
+  all: '<path d="M3 13h5l2 3h4l2-3h5"/><path d="M5 5h14l2 8v5a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1v-5z"/>',
+  needs_reply: '<path d="M9 14 4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 6 6v4"/>',
+  todo: '<path d="M9 6h11M9 12h11M9 18h11"/><path d="m3 6 1.5 1.5L7 5M3 12l1.5 1.5L7 11M3 18l1.5 1.5L7 17"/>',
+  waiting: '<path d="M6 3h12M6 21h12M7 3c0 5 10 5 10 9s-10 4-10 9M17 3c0 5-10 5-10 9"/>',
+  fyi: '<circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5v.5"/>',
+  promotion: '<path d="M3 12V5a2 2 0 0 1 2-2h7l9 9-9 9-9-9z"/><circle cx="8" cy="8" r="1.5"/>',
+  drafts: '<path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/>',
+  urgent: '<path d="M12 4v10M12 19v.5"/>',
+  done: '<circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/>',
+  archived: '<rect x="3" y="4" width="18" height="5" rx="1"/><path d="M5 9v10h14V9M10 13h4"/>',
+  label: '<path d="M3 12V5a2 2 0 0 1 2-2h7l9 9-9 9-9-9z"/>',
+};
+const icon = (key, color) => {
+  const span = el('span', { class: 'mb-ic', 'aria-hidden': 'true', style: color ? `color:${color}` : '' });
+  span.innerHTML = `<svg viewBox="0 0 24 24">${ICONS[key.startsWith('label:') ? 'label' : key] || ICONS.label}</svg>`;
+  return span;
+};
+
+const closedSections = new Set(JSON.parse(localStorage.getItem('morrow.closedSections') || '[]'));
+
+function pick(key) {
+  if (ui.tab === key) return;
+  ui.tab = key;
+  renderOverview();
+  animateIn($('#main'));
+  $('#main').scrollTop = 0;
+  $('#overview').scrollTop = 0;
+}
+
+function renderSidebar(groups, now) {
+  const all = { ...ui.state, items: items() };
+  const count = (key) => (groups[key] ? groups[key].length : boxItems(all, key, { now }).length);
+  const statusColor = (k) => ui.settings.statusLabels?.[k]?.color;
+  const row = (key, color) => {
+    const n = key === 'all' ? ['needs_reply', 'todo', 'waiting', 'fyi', 'promotion'].reduce((a, k) => a + groups[k].length, 0) : count(key);
+    return el('button', { type: 'button', class: `mb${ui.tab === key ? ' on' : ''}`, 'data-box': key, 'aria-current': ui.tab === key ? 'true' : undefined, onclick: () => pick(key) },
+      ...(() => {
+        const [emoji, bare] = key.startsWith('label:') ? splitEmoji(boxName(key)) : ['', boxName(key)];
+        return [emoji ? el('span', { class: 'mb-ic emoji', 'aria-hidden': 'true' }, emoji) : icon(key, color), el('span', { class: 'mb-name' }, bare)];
+      })(),
+      n ? el('span', { class: 'mb-count num' }, String(n)) : null);
+  };
+  const block = (id, title, rows) => {
+    if (!rows.length) return null;
+    const closed = closedSections.has(id);
+    const head = el('button', { type: 'button', class: 'mb-head', 'aria-expanded': String(!closed), onclick: () => {
+      closedSections.has(id) ? closedSections.delete(id) : closedSections.add(id);
+      localStorage.setItem('morrow.closedSections', JSON.stringify([...closedSections]));
+      renderSidebar(groups, now);
+    } }, title, el('span', { class: 'mb-chev', 'aria-hidden': 'true' }));
+    return el('section', { class: `mb-section${closed ? ' closed' : ''}` }, head, el('div', { class: 'mb-rows' }, rows));
+  };
+  const smart = (ui.settings.smartLabels || []).filter((l) => l.name);
+  $('#sidebar').replaceChildren(...[
+    block('mailboxes', 'Mailboxes', [row('all'), row('needs_reply', statusColor('needs_reply')), row('todo', statusColor('todo')), row('waiting', statusColor('waiting')), row('fyi', statusColor('fyi')), row('promotion', statusColor('promotion'))]),
+    block('morrow', 'Morrow', [row('drafts'), row('urgent', 'var(--red)'), row('done', 'var(--green)'), row('archived')]),
+    block('labels', 'Smart labels', smart.map((l) => row(`label:${l.name}`, l.color))),
+  ].filter(Boolean));
+  // The list's own header names the mailbox, as Apple Mail does.
+  const t = ui.tab;
+  const shown = t === 'all' ? ['needs_reply', 'todo', 'waiting', 'fyi', 'promotion'].reduce((a, k) => a + groups[k].length, 0)
+    : groups[t] ? groups[t].length : boxItems(all, t, { now, query: ui.query }).length;
+  $('#list-head').replaceChildren(el('h2', {}, boxName(ui.tab)), el('p', { class: 'muted small num' }, ui.query ? `${shown} matching “${ui.query}”` : `${plural(shown, 'email')}`));
+}
+
+// Up and down move through the sidebar, as in Mail.
+function sidebarKeys(e) {
+  if (!['ArrowUp', 'ArrowDown'].includes(e.key)) return;
+  const rows = [...document.querySelectorAll('#sidebar .mb')];
+  const i = rows.indexOf(document.activeElement);
+  if (i < 0) return;
+  e.preventDefault();
+  e.stopPropagation();
+  const next = rows[i + (e.key === 'ArrowDown' ? 1 : -1)];
+  if (next) {
+    next.focus();
+    pick(next.dataset.box);
+    document.querySelector(`#sidebar .mb[data-box="${CSS.escape(next.dataset.box)}"]`)?.focus();
+  }
+}
+
 // The account's avatar opens Settings.
 const GEAR = document.querySelector('#settings')?.innerHTML || '';
 function drawAvatar() {
@@ -816,9 +916,11 @@ function layoutFull() {
   document.body.classList.add('full');
   document.title = 'Morrow';
   $('#expand').hidden = true;
-  $('#tabs').setAttribute('aria-orientation', 'vertical');
-  const rail = el('aside', { class: 'rail', 'aria-label': 'Morrow' });
-  rail.append($('.top'), $('.day'), $('#tabs'));
+  const rail = el('aside', { class: 'rail', 'aria-label': 'Mailboxes' });
+  const sidebar = el('nav', { id: 'sidebar', class: 'sidebar', 'aria-label': 'Mailboxes' });
+  sidebar.addEventListener('keydown', sidebarKeys, true);
+  rail.append($('.top'), $('.day'), sidebar);
+  $('#tools').before(el('header', { id: 'list-head', class: 'list-head' }));
   $('#overview').append($('#chat'));
   const reader = el('section', { class: 'reader', 'aria-label': 'Reading pane' },
     el('div', { class: 'reader-empty', id: 'reader-empty' },

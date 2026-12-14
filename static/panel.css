@@ -210,11 +210,6 @@ body.full { display: grid; grid-template-columns: 248px minmax(340px, 430px) min
 .full .rail .actions { width: 100%; }
 .full .rail #sort { flex: 1; }
 .full .day h1 { font-size: 24px; }
-.full .tabs { flex-direction: column; flex-wrap: nowrap; gap: 2px; margin-top: 18px; padding: 0; }
-.full .tab { justify-content: space-between; height: 34px; border-radius: 9px; background: transparent; color: var(--text); font-size: 14px; padding: 0 10px; }
-.full .tab:hover:not(:disabled) { background: var(--fill); }
-.full .tab.on { background: var(--accent); color: #fff; }
-.full .tab .count { opacity: .6; }
 .full #overview { grid-column: 2; overflow-y: auto; padding: 0 16px; position: relative; border-right: 0.5px solid var(--hair); display: flex; flex-direction: column; min-height: 0; }
 .full #overview[hidden] { display: flex !important; }
 .full #main { flex: 1; padding-bottom: 20px; }
@@ -250,3 +245,31 @@ body.full { display: grid; grid-template-columns: 248px minmax(340px, 430px) min
 .notice .notice-actions button { margin-top: 0; }
 .notice.info { background: var(--accent-soft); box-shadow: none; }
 .notice p { overflow-wrap: anywhere; }
+
+/* Full view sidebar, like Apple Mail: sections of mailboxes with an icon and a count. */
+.full .tools .tabs { display: none; }
+.sidebar { display: grid; gap: 14px; margin-top: 16px; }
+.mb-head { width: 100%; height: 26px; padding: 0 8px; justify-content: space-between; background: none; color: var(--text-3); font-size: 11.5px; font-weight: 600; letter-spacing: .02em; border-radius: 6px; }
+.mb-head:hover:not(:disabled) { background: none; color: var(--text-2); }
+.mb-head:active:not(:disabled) { transform: none; }
+.mb-chev { width: 7px; height: 7px; border-right: 1.6px solid currentColor; border-bottom: 1.6px solid currentColor; transform: rotate(45deg) translate(-2px, -2px); transition: transform .2s var(--spring); opacity: 0; }
+.mb-head:hover .mb-chev, .mb-section.closed .mb-chev { opacity: 1; }
+.mb-section.closed .mb-chev { transform: rotate(-45deg); }
+.mb-section.closed .mb-rows { display: none; }
+.mb-rows { display: grid; gap: 1px; animation: fade .2s var(--ease) both; }
+.mb { width: 100%; height: 32px; padding: 0 8px; justify-content: flex-start; gap: 10px; background: transparent; color: var(--text); font-size: 13.5px; font-weight: 500; border-radius: 8px; }
+.mb:hover:not(:disabled) { background: var(--fill); }
+.mb:active:not(:disabled) { transform: none; background: var(--fill-2); }
+.mb.on { background: var(--fill-2); }
+.rail:focus-within .mb.on { background: var(--accent); color: #fff; }
+.rail:focus-within .mb.on .mb-ic, .rail:focus-within .mb.on .mb-count { color: #fff !important; }
+.mb-ic { width: 18px; height: 18px; display: grid; place-items: center; color: var(--accent); flex: none; }
+.mb-ic svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.mb-name { flex: 1; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mb-count { color: var(--text-3); font-size: 12.5px; font-weight: 500; }
+.list-head { display: none; }
+.full .list-head { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; padding: 18px 0 2px; }
+.full .list-head h2 { font-size: 22px; font-weight: 700; letter-spacing: -0.025em; }
+.full .tools { padding-top: 10px; }
+.full #main .group:first-child { margin-top: 12px; }
+.mb-ic.emoji { font-size: 14px; line-height: 1; }

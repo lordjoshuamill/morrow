@@ -104,3 +104,21 @@ export function answerView(doc, answer, items = [], onOpen = () => {}) {
       el('span', { class: 'ref-subject' }, i.subject || '(no subject)'))));
   return el('div', { class: 'answer' }, text, rows.length ? el('ul', { class: 'refs', 'aria-label': 'Emails in this answer' }, rows) : null);
 }
+
+// Morrow's extra mailboxes for the full view's sidebar, beyond the status groups:
+// drafts ready, urgent, done, archived, and one per smart label.
+export const EXTRA_BOXES = {
+  drafts: { name: 'Drafts ready', test: (i) => !!i.draftId && !i.done && !i.archived },
+  urgent: { name: 'Urgent', test: (i) => i.priority === 'urgent' && !i.done && !i.archived },
+  done: { name: 'Done', test: (i) => !!i.done },
+  archived: { name: 'Archived', test: (i) => !!i.archived && !i.done },
+};
+
+export function boxItems(state = {}, key = '', { now = Date.now(), query = '', days = 30 } = {}) {
+  const label = key.startsWith('label:') ? key.slice(6) : '';
+  const test = label ? (i) => i.smartLabel === label && !i.done && !i.archived : EXTRA_BOXES[key]?.test;
+  if (!test) return [];
+  return (state.items || [])
+    .filter((i) => !i.skipped && (i.date || i.at) >= now - days * DAY && test(i) && matchesQuery(i, query))
+    .sort((a, b) => (b.date || b.at) - (a.date || a.at));
+}
