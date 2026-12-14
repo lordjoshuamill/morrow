@@ -160,7 +160,7 @@ function showNotice(text, button) {
   const notice = $('#notice');
   notice.hidden = false;
   notice.className = 'notice error';
-  notice.replaceChildren(el('p', {}, text), button || null);
+  notice.replaceChildren(...[el('p', {}, text), button].filter(Boolean));
 }
 
 function importBlock(imp) {

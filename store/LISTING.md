@@ -52,7 +52,8 @@ Morrow organizes the user's Gmail inbox: it labels email by what needs the user 
 - `alarms`: Checks for new mail on the schedule the user picks (every 5 minutes by default), sorts older mail in small batches during setup, and sends the morning note.
 - `notifications`: Tells the user about urgent mail and when drafts are ready.
 - `sidePanel`: Shows Morrow's daily view in Chrome's side panel.
-- `offscreen`: Runs Chrome's built-in on-device model from a hidden page when the background worker can't reach it.
+- `offscreen`: Runs the AI that sorts email (Ollama or Chrome's built-in model) from a hidden page, so a slow local model doesn't get the background worker stopped.
+- `declarativeNetRequestWithHostAccess`: Removes the Origin header from Morrow's own requests to Ollama on this computer (localhost:11434), so Ollama accepts them without extra setup. It applies only to requests Morrow makes, not to websites.
 - Host `https://gmail.googleapis.com/*`: Reads inbox and sent mail, applies labels, and saves drafts (and replaces drafts Morrow made) through the Gmail API. It never sends mail.
 - Host `http://localhost:11434/*` and `http://127.0.0.1:11434/*`: Talks to Ollama, the AI model running on the user's own computer.
 - Host `https://api.anthropic.com/*`: Used only if the user chooses Claude as their AI and adds their own API key.

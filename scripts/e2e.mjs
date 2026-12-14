@@ -103,6 +103,12 @@ function answer(system, text) {
 // which Playwright's routing doesn't see. It streams one JSON line per chunk, like Ollama.
 const ollama = createServer((req, res) => {
   const cors = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*' };
+  // Like Ollama without OLLAMA_ORIGINS: any request from a browser extension origin is refused.
+  if (/^chrome-extension:/.test(req.headers.origin || '')) {
+    hits.ollamaBlocked = (hits.ollamaBlocked || 0) + 1;
+    res.writeHead(403);
+    return res.end();
+  }
   if (req.method !== 'POST') {
     res.writeHead(req.url.startsWith('/api/tags') ? 200 : 204, { ...cors, 'content-type': 'application/json' });
     return res.end(req.url.startsWith('/api/tags') ? JSON.stringify({ models: [{ name: 'gemma3:4b', details: { parameter_size: '4B' } }] }) : '');

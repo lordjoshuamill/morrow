@@ -7,6 +7,29 @@ import { buildAuthUrl, parseRedirect } from './lib/auth.js';
 import { makeClient, classify } from './lib/classify.js';
 import { classifyChromeAI } from './lib/providers/chromeai.js';
 
+// Ollama refuses requests that carry a browser extension's Origin unless OLLAMA_ORIGINS is set.
+// Morrow drops that header from its own calls to Ollama on this computer, so no setup is needed.
+// The rule matches only requests Morrow itself makes, so websites stay blocked by Ollama as before.
+const OLLAMA_RULE_ID = 1;
+async function allowOllama() {
+  await chrome.declarativeNetRequest.updateDynamicRules({
+    removeRuleIds: [OLLAMA_RULE_ID],
+    addRules: [
+      {
+        id: OLLAMA_RULE_ID,
+        priority: 1,
+        action: { type: 'modifyHeaders', requestHeaders: [{ header: 'origin', operation: 'remove' }] },
+        condition: {
+          regexFilter: '^http://(localhost|127\\.0\\.0\\.1):11434/',
+          initiatorDomains: [chrome.runtime.id],
+          resourceTypes: ['xmlhttprequest', 'other'],
+        },
+      },
+    ],
+  });
+}
+allowOllama().catch(() => {});
+
 let offscreenReady = null;
 async function ensureOffscreen() {
   if (await chrome.offscreen.hasDocument?.()) return;
