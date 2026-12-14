@@ -347,3 +347,6 @@ body.full { display: grid; grid-template-columns: 248px minmax(340px, 430px) min
 .nl-actions { display: flex; gap: 6px; flex: none; }
 .nl { flex-wrap: wrap; row-gap: 8px; }
 .nl-actions { width: 100%; padding-left: 44px; }
+/* The round sort button beats the side panel's padded Sort now button. */
+#sort.sort-btn { padding: 0; width: 30px; }
+#sort.sort-btn svg { flex: none; }
