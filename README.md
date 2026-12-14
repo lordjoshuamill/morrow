@@ -51,6 +51,10 @@ With Chrome's built-in AI or Ollama, Morrow costs nothing: the Gmail API and the
 - With the free options, email text never leaves your computer. With Claude, it goes only to Anthropic's API. Morrow has no server.
 - Morrow asks Google only for the `gmail.modify` scope. It reads, labels and saves drafts. There is no send code.
 
+## Chrome Web Store
+
+`npm run package` builds the upload file in `store/`. The listing text, permission notes and privacy policy are in `store/LISTING.md` and `store/PRIVACY.md`. `CHROME=/path/to/chrome npm run store-shots` remakes the screenshots.
+
 ## Develop
 
 ```bash
