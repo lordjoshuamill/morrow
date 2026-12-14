@@ -15,7 +15,7 @@ p{font-size:19px;color:var(--muted);max-width:34ch;margin-top:20px;line-height:1
 iframe{border:0;width:100%;height:100%}
 .mark{width:44px;height:44px;fill:none;stroke:var(--accent);stroke-width:1.8;stroke-linecap:round;margin-bottom:28px}
 </style>
-<div><svg class="mark" viewBox="0 0 24 24"><path d="M3 16h18"/><path d="M6.5 16a5.5 5.5 0 0 1 11 0"/></svg>
+<div><svg class="mark" viewBox="0 0 24 24"><path d="M6.75 14.6a5.25 5.25 0 0 1 10.5 0"/><path d="M3 17.75h18"/></svg>
 <h1 id="h"></h1><p id="p"></p></div><div class="frame"><iframe src="panel.html"></iframe></div>
 <script src="store-frame.js"></script>`);
 writeFileSync('dist/store-frame.js', `const q=new URLSearchParams(location.search);document.getElementById('h').textContent=q.get('h');document.getElementById('p').textContent=q.get('p');`);
@@ -73,7 +73,7 @@ writeFileSync('dist/store-tile.html', `<!doctype html><meta charset="utf-8"><lin
 div{display:flex;align-items:center;gap:14px;font:600 40px/1 var(--display);letter-spacing:-.02em}
 svg{width:56px;height:56px;fill:none;stroke:var(--accent);stroke-width:1.8;stroke-linecap:round}
 p{position:absolute;bottom:44px;width:100%;text-align:center;color:var(--muted);font-size:15px}</style>
-<div><svg viewBox="0 0 24 24"><path d="M3 16h18"/><path d="M6.5 16a5.5 5.5 0 0 1 11 0"/></svg>Morrow</div><p>Your inbox, sorted by morning.</p>`);
+<div><svg viewBox="0 0 24 24"><path d="M6.75 14.6a5.25 5.25 0 0 1 10.5 0"/><path d="M3 17.75h18"/></svg>morrow</div><p>Your inbox, sorted by morning.</p>`);
 await page.setViewportSize({ width: 440, height: 280 });
 await page.goto(`chrome-extension://${id}/store-tile.html`);
 await page.waitForTimeout(400);
