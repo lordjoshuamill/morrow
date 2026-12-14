@@ -110,13 +110,16 @@ export async function summarize({ gmail, decide, state, id }) {
 
 // Answer a question about the inbox from Morrow's own list: sender, subject, summary, status,
 // label, date and priority. No email bodies go to the AI, which keeps it fast and private.
-export async function ask({ decide, state, question, history = [], now = Date.now() }) {
+export async function ask({ decide, state, question, history = [], now = Date.now(), tags }) {
   state = normalizeState(state);
   const q = String(question || '').trim().slice(0, 500);
   if (!q) throw new Error('Ask a question first');
   const items = state.items.filter((i) => !i.skipped).slice(0, ASK_MAX_ITEMS * 2);
   const turns = (Array.isArray(history) ? history : []).slice(-4).map((t) => ({ q: String(t?.q || ''), a: String(t?.a || '') }));
-  const d = await decide({}, { mode: 'ask', items, question: q, history: turns, now });
+  // Tagged emails go to the AI even when they are older than the newest ones.
+  const focus = new Set((tags?.items || []).map(String));
+  const extra = focus.size ? state.items.filter((i) => focus.has(String(i.id)) && !items.includes(i)) : [];
+  const d = await decide({}, { mode: 'ask', items: [...extra, ...items], question: q, history: turns, now, ...(tags ? { tags } : {}) });
   countUse(state, d);
   if (d.skipped || !d.answer) throw new Error('The AI did not answer. Try asking another way.');
   return { state, answer: d.answer, itemIds: d.itemIds || [] };

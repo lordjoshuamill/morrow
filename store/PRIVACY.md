@@ -7,6 +7,13 @@ Morrow is a Chrome extension that labels new Gmail messages and saves reply draf
 ## What Morrow reads
 With your permission, Morrow reads recent messages in your Gmail inbox: the sender, recipients, subject, date and text. It needs these to choose a label and, when someone is waiting on you, to write a draft reply.
 
+## Google Calendar, Contacts and Drive (optional)
+These are off until you turn them on in Settings, Google apps. Each asks Google for read-only access and you can turn it off at any time.
+- Calendar: Morrow reads when you are busy over the next few working days, to offer free times in drafts, and the titles and times of upcoming events when you ask about your calendar. It never creates, changes or accepts events.
+- Contacts: Morrow searches the names and email addresses of your contacts when you type @, so you can tag a person.
+- Drive: Morrow searches file names and links when you type @. It never opens or reads what is inside a file.
+These details stay on your device, except that a tagged item, your free times or event titles go to the AI you chose with your question or draft, in the same way as email text below.
+
 ## Where your data goes
 - Your settings, labels and a list of messages already sorted are stored in Chrome on your device.
 - If you use Ollama or Chrome's built-in AI, email text is processed on your own computer and does not leave it.
@@ -23,7 +30,7 @@ With your permission, Morrow reads recent messages in your Gmail inbox: the send
 Morrow's use of information received from Google APIs adheres to the Google API Services User Data Policy, including the Limited Use requirements.
 
 ## Removing your data
-Remove Morrow from Chrome to delete everything it stored. Labels and drafts it created stay in Gmail until you delete them. You can revoke Morrow's Gmail access at any time in your Google Account under Security, Third-party connections.
+Remove Morrow from Chrome to delete everything it stored. Labels and drafts it created stay in Gmail until you delete them. You can revoke Morrow's Gmail, Calendar, Contacts and Drive access at any time in your Google Account under Security, Third-party connections.
 
 ## Contact
 Questions about this policy: [your contact email]

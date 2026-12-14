@@ -42,7 +42,7 @@ export function unitsFor(path, method = 'GET') {
 
 // Keeps Morrow well under Gmail's limits: at most perMinute units in any minute and perSecond in
 // any second. A call that would have to wait too long is refused, so the pass stops and resumes later.
-export function makePacer({ perMinute = 8000, perSecond = 120, maxWait = 20000, now = () => Date.now(), sleep = (ms) => new Promise((r) => setTimeout(r, ms)) } = {}) {
+export function makePacer({ perMinute = 8000, perSecond = 120, maxWait = 20000, now = () => Date.now(), sleep = (ms) => new Promise((r) => setTimeout(r, ms)), refuse = () => new GmailRateError("Morrow paused itself to stay under Gmail's limit", "pacer") } = {}) {
   const spent = [];
   return async function take(units) {
     let waited = 0;
@@ -57,7 +57,7 @@ export function makePacer({ perMinute = 8000, perSecond = 120, maxWait = 20000, 
         return waited;
       }
       const wait = second + units > perSecond && recent.length ? 1000 - (t - recent[0][0]) : 60000 - (t - spent[0][0]);
-      if (waited + wait > maxWait) throw new GmailRateError('Morrow paused itself to stay under Gmail\'s limit', 'pacer');
+      if (waited + wait > maxWait) throw refuse();
       await sleep(Math.max(25, wait));
       waited += Math.max(25, wait);
     }

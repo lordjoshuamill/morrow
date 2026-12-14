@@ -109,19 +109,23 @@ const fakeAI = `function (system, text) {
     return { mode, out: { answer: /untrusted/.test(system) ? 'Jokob is waiting on the final files.' : 'no warning', item_ids: [ids.includes('m1') ? 'm1' : ids[0], 'made-up-id'] } };
   }
   const t = text.toLowerCase();
-  const needs = /jokob|chanda|olduser/.test(t);
+  const needs = /jokob|chanda|olduser|lina/.test(t);
+  // Offer only the free times the prompt lists.
+  const block = system.split('Times you can offer')[1];
+  const offered = block ? block.split('\\n').slice(1).filter((l) => l.startsWith('- ')).map((l) => l.slice(2)) : [];
   return { mode, out: {
     status: needs ? 'needs_reply' : /digest/.test(t) ? 'promotion' : 'fyi',
     smart_label: /digest/.test(t) ? '📅 Calendar' : 'none',
     priority: /jokob/.test(t) ? 'urgent' : 'normal',
     summary: /note about this sender\. Follow it: Pat is my landlord/.test(system) ? 'Noted.' : 'Summary.',
-    draft: mode === 'followup' ? 'Just checking in on the proposal.' : mode === 'redraft' ? 'Short reply.' : 'Hi, I will send them tomorrow morning.',
+    draft: mode === 'followup' ? 'Just checking in on the proposal.' : mode === 'redraft' ? 'Short reply.' : offered.length ? 'Hi Lina, ' + offered[0] + ' works for me.' : 'Hi, I will send them tomorrow morning.',
   } };
 }`;
 const runFake = new Function(`return (${fakeAI})`)();
 function answer(system, text) {
   const { mode, out } = runFake(system, text);
   hits.modes.push(mode);
+  if (mode === 'ask') (hits.asks ||= []).push(text);
   return out;
 }
 // A real local server stands in for Ollama: Morrow calls it from its hidden page,
@@ -200,6 +204,7 @@ if (provider === 'chrome') {
           if (o?.responseConstraint?.type !== 'object') throw new Error('no schema');
           const { mode, out } = answer(opts.initialPrompts[0].content, text);
           self.__modes.push(mode);
+          if (mode === 'ask') (self.__asks ||= []).push(text);
           return JSON.stringify(out);
         },
       }),
@@ -405,6 +410,150 @@ await page.click('#toast .toast-undo');
 await page.waitForTimeout(800);
 nl.undo = hits.threadModify.filter((m) => m.id === 't2').at(-1);
 
+// Google apps: Calendar, Contacts and Drive, faked. Turning one on asks Google with its scope added.
+const gws = { freeBusy: [], writes: [], people: [], files: [], calendarOff: false };
+const busyDay = new Date(); // Busy for the next 26 hours, so free times start the day after.
+await ctx.route('https://www.googleapis.com/**', async (route) => {
+  const req = route.request();
+  const u = new URL(req.url());
+  const json = (o, status = 200) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(o) });
+  if (u.pathname === '/calendar/v3/freeBusy' && req.method() === 'POST') {
+    if (gws.calendarOff) return json({ error: { code: 403, message: 'Google Calendar API has not been used in project 895396099162 before or it is disabled.', status: 'PERMISSION_DENIED', details: [{ '@type': 'type.googleapis.com/google.rpc.ErrorInfo', reason: 'SERVICE_DISABLED' }] } }, 403);
+    gws.freeBusy.push(JSON.parse(req.postData()));
+    return json({ calendars: { primary: { busy: [{ start: busyDay.toISOString(), end: new Date(busyDay.getTime() + 26 * 3600e3).toISOString() }] } } });
+  }
+  if (u.pathname === '/calendar/v3/calendars/primary/events' && req.method() === 'GET') return json({ items: [{ summary: 'Team standup', start: { dateTime: new Date(Date.now() + 864e5).toISOString() }, end: { dateTime: new Date(Date.now() + 864e5 + 18e5).toISOString() } }] });
+  if (u.pathname === '/drive/v3/files' && req.method() === 'GET') {
+    gws.files.push(u.searchParams.get('q'));
+    return json({ files: [{ id: 'f1', name: 'Q4 plan', webViewLink: 'https://docs.google.com/document/d/f1/edit', mimeType: 'application/vnd.google-apps.document' }] });
+  }
+  gws.writes.push(`${req.method()} ${u.pathname}`);
+  return route.fulfill({ status: 404, body: 'nope' });
+});
+await ctx.route('https://people.googleapis.com/**', async (route) => {
+  const u = new URL(route.request().url());
+  gws.people.push(u.searchParams.get('query'));
+  const q = (u.searchParams.get('query') || '').toLowerCase();
+  const zed = { person: { names: [{ displayName: 'Zed Mwale' }], emailAddresses: [{ value: 'zed@contacts.example' }] } };
+  return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(q && 'zed mwale'.includes(q) && u.pathname.includes('searchContacts') ? { results: [zed] } : {}) });
+});
+// Stand in for Google's sign-in window: grant whatever was asked.
+await sw.evaluate(() => {
+  self.__auth = [];
+  chrome.identity.launchWebAuthFlow = async ({ url, interactive }) => {
+    const scope = new URL(url).searchParams.get('scope');
+    self.__auth.push({ scope, interactive: !!interactive });
+    return `https://${chrome.runtime.id}.chromiumapp.org/#access_token=tok-${self.__auth.length}&expires_in=3600&scope=${encodeURIComponent(scope)}`;
+  };
+});
+const extId = new URL(sw.url()).host;
+const opts = await ctx.newPage();
+opts.on('pageerror', (e) => errors.push(`options: ${e.message}`));
+await opts.goto(`chrome-extension://${extId}/options.html#apps`);
+await opts.waitForSelector('#app-calendar');
+const apps = {};
+for (const k of ['calendar', 'contacts', 'drive']) {
+  await opts.click(`#app-${k}`);
+  await opts.waitForFunction((k) => /Working/.test(document.querySelector(`#app-state-${k}`)?.textContent || ''), k, { timeout: 15000 });
+}
+apps.auth = await sw.evaluate(() => self.__auth);
+apps.settings = await sw.evaluate(() => chrome.storage.local.get('settings').then((s) => s.settings));
+if (process.env.SHOTS) {
+  await opts.setViewportSize({ width: 1100, height: 760 });
+  const shot = async (name) => { await opts.evaluate(() => document.querySelector('#apps').scrollIntoView({ block: 'center' })); await opts.waitForTimeout(400); await opts.locator('#apps').screenshot({ path: `${process.env.SHOTS}/${name}` }); };
+  await shot('apps-light.png');
+  await opts.emulateMedia({ colorScheme: 'dark' });
+  await shot('apps-dark.png');
+  await opts.emulateMedia({ colorScheme: 'light' });
+}
+// The quiet refresh asks for exactly the granted set.
+await sw.evaluate(() => chrome.storage.session.remove('auth'));
+const quietTimes = await send({ type: 'freeTimes' });
+apps.quiet = (await sw.evaluate(() => self.__auth)).at(-1);
+
+// A meeting email gets a draft that offers a free time from the calendar.
+store.push(msg('m9', 't9', 'Lina <lina@x.example>', 'Coffee next week?', 'Hi! Are you free next week for a quick call about the launch? lina', 0.005));
+const meetSort = await send({ type: 'sort' });
+const m9 = (await stateNow()).items.find((i) => i.id === 'm9');
+const meeting = { ok: meetSort.ok, draft: m9?.draftText || '', times: quietTimes.times || [], freeBusy: gws.freeBusy.at(-1) };
+
+// @ in the chat: Contacts finds Zed, the pick becomes a chip, and the question carries it.
+await page.setViewportSize({ width: 420, height: 900 });
+await page.reload();
+await page.waitForSelector('#ask-input');
+await page.click('#ask-input');
+await page.keyboard.type('@');
+await page.waitForFunction(() => document.querySelectorAll('.mention .mention-head').length >= 4, null, { timeout: 15000 });
+const allHeads = await page.$$eval('.mention .mention-head', (n) => n.map((x) => x.textContent));
+if (process.env.SHOTS) {
+  await page.waitForTimeout(300);
+  await page.screenshot({ path: `${process.env.SHOTS}/at-menu-light.png` });
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await page.waitForTimeout(300);
+  await page.screenshot({ path: `${process.env.SHOTS}/at-menu-dark.png` });
+  await page.emulateMedia({ colorScheme: 'light' });
+}
+await page.keyboard.type('ze');
+await page.waitForFunction(() => [...document.querySelectorAll('.mention .mention-label')].some((n) => n.textContent === 'Zed Mwale'), null, { timeout: 15000 });
+const menu = { allHeads, heads: await page.$$eval('.mention .mention-head', (n) => n.map((x) => x.textContent)), expanded: await page.getAttribute('#ask-input', 'aria-expanded') };
+await page.keyboard.press('ArrowDown');
+await page.keyboard.press('ArrowUp');
+if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/at-menu-person.png` });
+await page.keyboard.press('Enter');
+await page.waitForSelector('#ask-tags .tag-chip');
+menu.chip = await page.textContent('#ask-tags .tag-chip .tag-text');
+menu.input = await page.inputValue('#ask-input');
+menu.closed = await page.$eval('.mention', (n) => n.hidden);
+await page.keyboard.type('what does he want?');
+if (process.env.SHOTS) await page.locator('#chat').screenshot({ path: `${process.env.SHOTS}/at-chip.png` });
+const asksBefore = provider === 'chrome' ? (await sw.evaluate(() => (self.__asks || []).length)) : (hits.asks || []).length;
+await page.keyboard.press('Enter');
+await page.waitForFunction(() => document.querySelectorAll('.turn .answer, .turn .chat-error').length >= 1 && !document.querySelector('.turn .thinking'), null, { timeout: 30000 });
+const askTexts = provider === 'chrome' ? await sw.evaluate(() => self.__asks || []) : hits.asks || [];
+menu.sent = askTexts.slice(asksBefore).join('\n');
+menu.qChip = await page.textContent('.turn .q .tag-chip');
+menu.chipsLeft = await page.$$eval('#ask-tags .tag-chip', (n) => n.length);
+// Escape closes the menu without leaving the page.
+await page.click('#ask-input');
+await page.keyboard.type('@');
+await page.waitForSelector('.mention:not([hidden])');
+await page.keyboard.press('Escape');
+menu.escClosed = await page.$eval('.mention', (n) => n.hidden);
+await page.fill('#ask-input', '');
+
+// In the draft editor: @ picks a Drive file as name and link, Suggest times adds the slots.
+await page.click('#tab-all');
+await page.click('#main [data-id="m1"]');
+await page.waitForSelector('#draft-text:not([disabled])');
+await page.fill('#draft-text', 'Here it is');
+await page.focus('#draft-text');
+await page.keyboard.press('End');
+await page.keyboard.type(' @pla');
+await page.waitForFunction(() => [...document.querySelectorAll('.mention .mention-label')].some((n) => n.textContent === 'Q4 plan'), null, { timeout: 15000 });
+await page.keyboard.press('Enter');
+const draftAt = await page.inputValue('#draft-text');
+await page.click('#suggest-times');
+await page.waitForFunction((n) => document.querySelector('#draft-text').value.split('\n').filter((l) => l.startsWith('- ')).length >= n, 1, { timeout: 15000 });
+const draftTimes = await page.inputValue('#draft-text');
+await page.keyboard.press('Escape');
+
+// An API switched off in Google Cloud: Settings says so in plain words, with the link.
+gws.calendarOff = true;
+await opts.reload();
+await opts.waitForFunction(() => /Turn on the Google Calendar API/.test(document.querySelector('#app-state-calendar')?.textContent || ''), null, { timeout: 15000 });
+const disabled = { text: await opts.textContent('#app-state-calendar'), link: await opts.getAttribute('#app-state-calendar a', 'href') };
+if (process.env.SHOTS) await opts.locator('#apps').screenshot({ path: `${process.env.SHOTS}/apps-disabled.png` });
+disabled.freeTimes = await send({ type: 'freeTimes' });
+disabled.logged = await send({ type: 'logs' });
+// Turning Calendar off just stops using it: no new sign-in.
+const authBeforeOff = (await sw.evaluate(() => self.__auth)).length;
+await opts.click('#app-calendar');
+await opts.waitForFunction(() => !document.querySelector('#app-calendar').checked && !document.querySelector('#app-calendar').disabled);
+await opts.waitForTimeout(300);
+apps.off = { auth: (await sw.evaluate(() => self.__auth)).length - authBeforeOff, settings: await sw.evaluate(() => chrome.storage.local.get('settings').then((s) => s.settings)) };
+await opts.close();
+gws.calendarOff = false;
+
 // Get a model: the Download button pulls through Ollama and then uses the new model.
 let pullOk = provider !== 'ollama';
 if (provider === 'ollama') {
@@ -430,7 +579,19 @@ const nameOf = (id) => labels.find((l) => l.id === id)?.name;
 const m1 = hits.modify.find((m) => m.id === 'm1');
 const m2 = hits.modify.find((m) => m.id === 'm2');
 const followUp = draftIn('t3')[0]?.raw || '';
+const G = { gmail: 'https://www.googleapis.com/auth/gmail.modify', cal: 'https://www.googleapis.com/auth/calendar.readonly', con: 'https://www.googleapis.com/auth/contacts.readonly', other: 'https://www.googleapis.com/auth/contacts.other.readonly', drive: 'https://www.googleapis.com/auth/drive.metadata.readonly' };
+const interactive = apps.auth.filter((a) => a.interactive).map((a) => a.scope);
 const checks = {
+  'google apps: each toggle signs in with Gmail plus the scopes turned on so far': interactive.length === 3 && interactive[0] === `${G.gmail} ${G.cal}` && interactive[1] === `${G.gmail} ${G.cal} ${G.con} ${G.other}` && interactive[2] === `${G.gmail} ${G.cal} ${G.con} ${G.other} ${G.drive}`,
+  'google apps: granted scopes saved, all three on': [G.gmail, G.cal, G.con, G.other, G.drive].every((x) => apps.settings.googleScopes.includes(x)) && apps.settings.googleApps.calendar && apps.settings.googleApps.contacts && apps.settings.googleApps.drive,
+  'google apps: the quiet refresh asks for exactly the granted set': apps.quiet && !apps.quiet.interactive && apps.quiet.scope.split(' ').sort().join() === apps.settings.googleScopes.slice().sort().join(),
+  'google apps: turning one off asks Google nothing and keeps the grant': apps.off.auth === 0 && apps.off.settings.googleApps.calendar === false && apps.off.settings.googleScopes.includes(G.cal),
+  'free times: a meeting email gets a draft offering a slot from freeBusy': meeting.ok && meeting.times.length === 3 && meeting.draft === `Hi Lina, ${meeting.times[0]} works for me.` && meeting.freeBusy?.items?.[0]?.id === 'primary' && !!meeting.freeBusy.timeZone,
+  'free times: no calendar writes, no Drive contents': gws.writes.length === 0,
+  '@ menu in chat: Contacts person picked with the keyboard, shown as a chip': menu.allHeads.join() === 'People,Emails,Labels,Files,Times' && menu.heads.includes('People') && menu.expanded === 'true' && menu.chip === 'Zed Mwale' && menu.input === '' && menu.closed,
+  '@ menu in chat: the ask carries the tagged person, the bubble shows it': /- Person: Zed Mwale <zed@contacts\.example>/.test(menu.sent) && /Calendar event: .*Team standup/.test(menu.sent) === false && menu.qChip.includes('Zed Mwale') && menu.chipsLeft === 0 && menu.escClosed,
+  '@ in the draft: a Drive file goes in as name and link; Suggest times adds the slots': draftAt === 'Here it is Q4 plan: https://docs.google.com/document/d/f1/edit ' && draftTimes.split('\n').filter((l) => l.startsWith('- ')).length === 3 && draftTimes.includes(meeting.times[0]),
+  'SERVICE_DISABLED: plain words with the Google Cloud link, in Settings, the panel answer and the log': /Turn on the Google Calendar API in your Google Cloud project/.test(disabled.text) && disabled.link === 'https://console.cloud.google.com/apis/library/calendar-json.googleapis.com?project=morrow-517716' && disabled.freeTimes.ok === false && disabled.freeTimes.code === 'disabled' && /Google Calendar: Turn on the Google Calendar API/.test(disabled.logged.text),
   'Get a model downloads through Ollama and switches to it': pullOk,
   'first sort ok': res.ok && res.sorted === 2 && res.drafts === 3 && res.followUps === 1,
   'second sort finds nothing new': again.ok && again.sorted === 0 && again.drafts === 0 && callsAfterSecond === callsAfterFirst,
@@ -478,6 +639,8 @@ const checks = {
 for (const [k, v] of Object.entries(checks)) console.log(v ? 'ok  ' : 'FAIL', k);
 if (!checks['panel: HTML email shows in a sandbox with no scripts and no pictures until asked'] || !checks['panel: Show images loads the pictures for that email, Plain text switches back']) console.log(JSON.stringify(htmlView));
 if (errors.length) console.log(errors.join('\n'));
+if (!checks['SERVICE_DISABLED: plain words with the Google Cloud link, in Settings, the panel answer and the log']) console.log('DISABLED', JSON.stringify({ text: disabled.text, link: disabled.link, ft: disabled.freeTimes, log: (disabled.logged?.text || '').split('\n').filter((l) => /Calendar|Google/.test(l)).slice(-6) }));
+if (!Object.values(checks).every(Boolean)) console.log(JSON.stringify({ apps: { auth: apps.auth, quiet: apps.quiet, off: apps.off?.auth, scopes: apps.settings?.googleScopes }, meeting, menu, draftAt, draftTimes, disabled: { ...disabled, logged: undefined }, gws: { writes: gws.writes, people: gws.people, files: gws.files } }, null, 1).slice(0, 4000));
 if (!Object.values(checks).every(Boolean)) console.log(JSON.stringify({ people, snoozed, woke: { res: woke.res, move: woke.move, first: woke.state.items[0], labels: woke.labels }, nl }, null, 1).slice(0, 4000));
 await ctx.close();
 process.exit(Object.values(checks).every(Boolean) ? 0 : 1);

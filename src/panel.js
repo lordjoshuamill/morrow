@@ -8,6 +8,9 @@ import { makeEl, relTime, statusOf, groupItems, boxItems, EXTRA_BOXES, emailView
 import { snoozeChoices } from './lib/snooze.js';
 import { newsletterSenders, unsubscribeCompose } from './lib/newsletters.js';
 import { briefData, briefDue, greeting } from './lib/brief.js';
+import { appOn } from './lib/auth.js';
+import { attachMention } from './lib/mention.js';
+import { suggest, peopleFromItems, emailsFromItems, labelsFrom, serializeTokens, draftInsert, replaceAt } from './lib/tags.js';
 
 export { relTime };
 
@@ -74,7 +77,8 @@ const ui = {
   opened: new Set(),
   patches: new Map(), // id -> changes shown before Gmail confirms them
   edits: new Map(), // id -> draft text the user typed but hasn't saved
-  chat: [], // { q, a, ids, error, pending }
+  chat: [], // { q, a, ids, error, pending, tags }
+  askTokens: [], // what the user @ tagged in the next question
 };
 
 // Mail sorted by older versions can still hold codes like &#39; in its subject or summary.
@@ -776,8 +780,11 @@ function renderDraft() {
         saveDraft();
       }
     });
-    kids.push(text, el('div', { class: 'draft-foot' },
+    const field = el('div', { class: 'draft-field' }, text);
+    attachMention(text, { host: field, placement: 'below', load: mentionSources, pick: (it, at, caret) => insertInDraft(text, draftInsert(it), at, caret) });
+    kids.push(field, el('div', { class: 'draft-foot' },
       el('button', { type: 'button', class: 'primary', id: 'save-draft', onclick: saveDraft, disabled: busy || undefined }, 'Save to Gmail'),
+      appOn(ui.settings, 'calendar') ? el('button', { type: 'button', id: 'suggest-times', disabled: busy || undefined, onclick: suggestTimes, title: 'Add your free times from Google Calendar' }, timesIcon(), 'Suggest times') : null,
       el('span', { class: 'muted small' }, 'Saved in the thread. Morrow never sends.')));
   } else {
     kids.push(el('div', { class: 'no-draft' },
@@ -788,6 +795,119 @@ function renderDraft() {
   refs.draft.replaceChildren(...kids);
   updateSaveState();
 }
+
+// ---------- @ tags and free times ----------
+
+const timesIcon = () => {
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('aria-hidden', 'true');
+  svg.classList.add('ic');
+  const p = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+  p.setAttribute('d', 'M12 3.5a8.5 8.5 0 1 0 0 17 8.5 8.5 0 0 0 0-17zM12 7.5V12l3 2');
+  svg.append(p);
+  return svg;
+};
+
+// Free times are read once and kept a few minutes.
+let timesCache = null;
+async function freeTimes() {
+  if (!appOn(ui.settings, 'calendar')) return { times: [] };
+  if (timesCache && Date.now() - timesCache.at < 5 * 60000) return timesCache;
+  const res = await send({ type: 'freeTimes', minutes: 30 });
+  if (!res?.ok) return { times: [], error: res };
+  timesCache = { at: Date.now(), times: res.times || [] };
+  return timesCache;
+}
+
+const noteOf = (res) => (res && res.ok === false && res.code !== 'off' && res.code !== 'paced' ? { text: res.error, link: res.link || '' } : null);
+
+// What the @ menu can show: Morrow's own items at once, then Contacts, Drive and Calendar if on.
+let mentionTimer;
+function mentionSources(query, show) {
+  const items = ui.state.items || [];
+  const local = { people: peopleFromItems(items), emails: emailsFromItems(items), labels: labelsFrom(ui.settings), files: [], times: appOn(ui.settings, 'calendar') ? timesCache?.times || [] : [] };
+  show({ groups: suggest(query, local) });
+  const s = ui.settings;
+  const wants = { contacts: appOn(s, 'contacts') && query.length > 0, drive: appOn(s, 'drive'), calendar: appOn(s, 'calendar') && !timesCache };
+  if (!Object.values(wants).some(Boolean)) return;
+  clearTimeout(mentionTimer);
+  return new Promise((done) => {
+    mentionTimer = setTimeout(async () => {
+      const [people, files, times] = await Promise.all([
+        wants.contacts ? send({ type: 'searchPeople', query }) : null,
+        wants.drive ? send({ type: 'searchFiles', query }) : null,
+        wants.calendar ? freeTimes() : null,
+      ]);
+      const known = new Set(local.people.map((p) => p.email));
+      const more = (people?.people || []).filter((p) => !known.has(p.email));
+      const merged = { ...local, people: [...local.people, ...more], files: files?.files || [], times: times?.times || local.times };
+      show({ groups: suggest(query, merged), note: noteOf(people) || noteOf(files) || noteOf(times?.error) });
+      done();
+    }, 180);
+  });
+}
+
+// Put text where the @query was, as the user's own edit.
+function insertInDraft(text, insert, at, caret) {
+  if (!insert) return;
+  const out = replaceAt(text.value, at, caret, insert);
+  text.value = out.text;
+  text.setSelectionRange(out.caret, out.caret);
+  text.dispatchEvent(new Event('input', { bubbles: true }));
+}
+
+async function suggestTimes() {
+  const text = $('#draft-text');
+  const btn = $('#suggest-times');
+  if (!text || !btn) return;
+  btn.disabled = true;
+  const res = await freeTimes();
+  btn.disabled = false;
+  if (res.error) return toast(res.error.link ? `${res.error.error}. Open Settings, Google apps.` : res.error.error || 'Morrow could not read your calendar');
+  if (!res.times.length) return toast('No open half hours in the next five working days');
+  const caret = text.selectionEnd ?? text.value.length;
+  const before = text.value.slice(0, caret);
+  const lines = res.times.map((t) => `- ${t}`).join('\n');
+  const lead = before && !before.endsWith('\n') ? '\n' : '';
+  const out = `${before}${lead}${lines}\n`;
+  text.value = out + text.value.slice(caret);
+  text.setSelectionRange(out.length, out.length);
+  text.dispatchEvent(new Event('input', { bubbles: true }));
+  text.focus();
+}
+
+function renderAskTokens() {
+  const box = $('#ask-tags');
+  if (!box) return;
+  box.replaceChildren(...ui.askTokens.map((t, i) => el('span', { class: `tag-chip k-${t.kind}`, title: t.sub || t.label },
+    el('span', { class: 'tag-at', 'aria-hidden': 'true' }, '@'),
+    el('span', { class: 'tag-text' }, t.label),
+    el('button', { type: 'button', class: 'tag-x', 'aria-label': `Remove ${t.label}`, onclick: () => { ui.askTokens.splice(i, 1); renderAskTokens(); $('#ask-input').focus(); } }, '×'))));
+  $('#ask-field')?.classList.toggle('has-tags', ui.askTokens.length > 0);
+}
+
+function pickForAsk(it, at, caret) {
+  const input = $('#ask-input');
+  const v = input.value;
+  const before = v.slice(0, at.start).replace(/\s+$/, '');
+  const after = v.slice(caret).replace(/^\s+/, '');
+  input.value = before && after ? `${before} ${after}` : before || after;
+  const pos = before.length + (before && after ? 1 : 0);
+  input.setSelectionRange(pos, pos);
+  if (!ui.askTokens.some((t) => t.key === it.key)) ui.askTokens = [...ui.askTokens, it].slice(0, 8);
+  renderAskTokens();
+}
+
+const askInput = $('#ask-input');
+attachMention(askInput, { host: $('#ask-field'), placement: 'above', load: mentionSources, pick: pickForAsk });
+askInput.addEventListener('keydown', (e) => {
+  if (e.key === 'Backspace' && !askInput.value.slice(0, askInput.selectionStart).length && askInput.selectionStart === askInput.selectionEnd && ui.askTokens.length) {
+    e.preventDefault();
+    ui.askTokens = ui.askTokens.slice(0, -1);
+    renderAskTokens();
+  }
+});
 
 function updateSaveState() {
   const s = $('#save-state');
@@ -875,7 +995,7 @@ function renderChat() {
   const log = $('#chat-log');
   const all = ui.state.items || [];
   log.replaceChildren(...ui.chat.map((t) => el('div', { class: 'turn' },
-    el('p', { class: 'q' }, t.q),
+    el('p', { class: 'q' }, ...(t.tags || []).map((x) => el('span', { class: `tag-chip in-q k-${x.kind}` }, el('span', { class: 'tag-at', 'aria-hidden': 'true' }, '@'), el('span', { class: 'tag-text' }, x.label))), t.q),
     t.pending ? el('p', { class: 'muted thinking' }, el('span', { class: 'spin', 'aria-hidden': 'true' }), 'Looking through your inbox…')
       : t.error ? el('p', { class: 'chat-error' }, t.error)
         : answerView(document, t.a, t.ids.map((id) => all.find((i) => i.id === id)).filter(Boolean), openEmail))));
@@ -886,14 +1006,17 @@ function renderChat() {
 }
 
 async function askInbox(question) {
-  const q = String(question || '').trim();
+  const tokens = ui.askTokens;
+  const q = String(question || '').trim() || (tokens.length ? 'Tell me about these.' : '');
   if (!q || ui.chat.some((t) => t.pending)) return;
   const history = ui.chat.filter((t) => t.a).slice(-4).map((t) => ({ q: t.q, a: t.a }));
-  const turn = { q, pending: true, ids: [] };
+  const turn = { q, pending: true, ids: [], tags: tokens.map((t) => ({ kind: t.kind, label: t.label })) };
   ui.chat = [...ui.chat, turn].slice(-12);
   $('#ask-input').value = '';
+  ui.askTokens = [];
+  renderAskTokens();
   renderChat();
-  const res = await send({ type: 'ask', question: q, history });
+  const res = await send({ type: 'ask', question: q, history, ...(tokens.length ? { tags: serializeTokens(tokens) } : {}) });
   turn.pending = false;
   if (res?.ok) Object.assign(turn, { a: res.answer, ids: res.itemIds || [] });
   else turn.error = res?.error || 'Morrow could not answer that';

@@ -73,6 +73,9 @@ export const DEFAULTS = {
   briefAI: true,
   dailyCap: 60,
   paused: false,
+  // Google apps the user turned on in Settings, and the scopes Google granted at the last sign-in.
+  googleApps: { calendar: false, contacts: false, drive: false },
+  googleScopes: [],
 };
 
 const OLD_DEFAULT_LABELS = ['important', 'clients', 'money', 'updates', 'newsletters', 'notifications'];
@@ -125,6 +128,8 @@ export function withDefaults(saved = {}) {
     rules: Array.isArray(s.rules) ? s.rules : [],
     people: Array.isArray(s.people) ? s.people.map(normalizePerson).filter((r) => r.match) : [],
     voice: { ...DEFAULTS.voice, ...(s.voice || {}) },
+    googleApps: { ...DEFAULTS.googleApps, ...(s.googleApps && typeof s.googleApps === 'object' ? s.googleApps : {}) },
+    googleScopes: Array.isArray(s.googleScopes) ? s.googleScopes.filter((x) => typeof x === 'string') : [],
   };
 }
 

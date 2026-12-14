@@ -7,7 +7,10 @@ import { removeDrafts, clearLabels } from './lib/cleanup.js';
 import { snooze, unsnooze, wakeDue } from './lib/snooze.js';
 import { normalizePerson } from './lib/people.js';
 import { makeGmail as baseGmail, GmailAuthError } from './lib/gmail.js';
-import { buildAuthUrl, parseRedirect } from './lib/auth.js';
+import { buildAuthUrl, parseRedirect, scopesFor, silentScopes, appsGranted, appOn, APP_KEYS, GOOGLE_APPS, SCOPE } from './lib/auth.js';
+import { makeWorkspace } from './lib/workspace.js';
+import { makeTimeFinder, withTimes, asksCalendar, eventLine, userZone } from './lib/calendar.js';
+import { sanitizeTags } from './lib/tags.js';
 import { makeClient, classify } from './lib/classify.js';
 import { classifyChromeAI } from './lib/providers/chromeai.js';
 import { makeLogger, catchUncaught, formatLogs, LOG_KEY } from './lib/log.js';
@@ -73,7 +76,11 @@ async function chromeAIDecide(email, settings, opts) {
 
 // decide(email, { mode, instruction, previousDraft, days }) for whichever AI the user picked.
 function makeDecider(settings) {
-  return logged(settings, baseDecider(settings));
+  return withTimes(logged(settings, baseDecider(settings)), {
+    enabled: () => appOn(settings, 'calendar'),
+    finder: timeFinder(),
+    onError: (e) => log.warn(`Free times skipped: ${e.message}`, { app: 'calendar', status: e.status }),
+  });
 }
 
 function baseDecider(settings) {
@@ -111,22 +118,35 @@ const getSettings = async () => withDefaults((await local.get('settings')).setti
 const getState = async () => ({ ...freshState(), ...((await local.get('state')).state || {}) });
 const setState = (state) => local.set({ state });
 
-async function authFlow(interactive) {
+// Interactive sign-in asks for Gmail plus every Google app the user turned on. The quiet refresh
+// asks for exactly what Google granted last time, so background sorting never needs a click.
+async function authFlow(interactive, scopes) {
   const s = await getSettings();
-  const url = buildAuthUrl({
-    clientId: clientIdOf(s),
-    redirectUri: chrome.identity.getRedirectURL(),
-    interactive,
-    loginHint: s.account,
-  });
-  const redirect = await chrome.identity.launchWebAuthFlow({
-    url,
-    interactive,
-    // Let Google's silent prompt=none redirect finish before giving up.
-    ...(interactive ? {} : { abortOnLoadForNonInteractive: false, timeoutMsForNonInteractive: 10000 }),
-  });
-  const auth = parseRedirect(redirect);
+  const want = scopes || (interactive ? scopesFor(s.googleApps) : silentScopes(s));
+  const once = async (list) => {
+    const url = buildAuthUrl({ clientId: clientIdOf(s), redirectUri: chrome.identity.getRedirectURL(), interactive, loginHint: s.account, scopes: list });
+    const redirect = await chrome.identity.launchWebAuthFlow({
+      url,
+      interactive,
+      // Let Google's silent prompt=none redirect finish before giving up.
+      ...(interactive ? {} : { abortOnLoadForNonInteractive: false, timeoutMsForNonInteractive: 10000 }),
+    });
+    return parseRedirect(redirect, Date.now(), list);
+  };
+  let auth;
+  try {
+    auth = await once(want);
+  } catch (e) {
+    // The user took an app's access away in their Google account: keep Gmail working on its own.
+    if (interactive || want.length <= 1) throw e;
+    log.warn('Quiet sign-in with Google apps failed, trying Gmail alone');
+    auth = await once([SCOPE]);
+  }
   await session.set({ auth });
+  const fresh = await getSettings();
+  if ((fresh.googleScopes || []).slice().sort().join() !== auth.scopes.slice().sort().join()) {
+    await local.set({ settings: { ...fresh, googleScopes: auth.scopes } });
+  }
   return auth.token;
 }
 
@@ -143,6 +163,70 @@ async function getToken() {
 const makeGmail = () => baseGmail(getToken, fetch, () => session.remove('auth'), {
   onCall: (c) => c.status >= 400 && log.warn(`Gmail ${c.method} ${c.path} answered ${c.status}`, { ms: c.ms }),
 });
+
+// Calendar, Contacts and Drive, read only. One client for the worker's life, so People's warmup runs once.
+let workspace = null;
+const makeWorkspaceClient = () => (workspace ||= makeWorkspace(getToken, fetch, () => session.remove('auth'), {
+  onCall: (c) => c.status >= 400 && log.warn(`${GOOGLE_APPS[c.app]?.name || 'Google'} ${c.method} ${c.path} answered ${c.status}`, { ms: c.ms }),
+}));
+let finder = null;
+const timeFinder = () => (finder ||= makeTimeFinder({ freeBusy: (a, b, tz) => makeWorkspaceClient().freeBusy(a, b, tz), timeZone: userZone() }));
+
+// A Workspace problem in plain words, with the Google Cloud link when an API is switched off.
+function workspaceFailure(e) {
+  if (e?.app) log.warn(`${GOOGLE_APPS[e.app]?.name || 'Google'}: ${e.message}`, { code: e.code, status: e.status });
+  // Don't keep offering times from before Calendar stopped answering.
+  if (e?.app === 'calendar') finder = null;
+  return { ok: false, error: String(e?.message || e), code: e?.code || '', link: e?.link || '', app: e?.app || '' };
+}
+
+async function needApp(key) {
+  const s = await getSettings();
+  if (!appOn(s, key)) return { ok: false, error: `Turn on ${GOOGLE_APPS[key].name} in Settings first`, code: 'off', app: key };
+  return null;
+}
+
+// Settings turned Google apps on or off. Turning one on asks Google once for its access.
+async function setGoogleApps(raw) {
+  const s = await getSettings();
+  const apps = Object.fromEntries(APP_KEYS.map((k) => [k, !!raw?.[k]]));
+  const granted = appsGranted(s.googleScopes || []);
+  const missing = APP_KEYS.filter((k) => apps[k] && !granted[k]);
+  if (missing.length) {
+    try {
+      await authFlow(true, scopesFor(apps));
+    } catch (e) {
+      log.warn(`Google sign-in for ${missing.join(', ')} did not finish: ${e.message}`);
+      const keep = { ...apps };
+      for (const k of missing) keep[k] = false;
+      await local.set({ settings: { ...(await getSettings()), googleApps: keep } });
+      return { ok: false, error: 'Google sign-in was closed, so nothing changed.', apps: keep, granted };
+    }
+  }
+  const now = await getSettings();
+  const ok = appsGranted(now.googleScopes || []);
+  // An app whose box the user left unticked on Google's screen stays off.
+  const saved = Object.fromEntries(APP_KEYS.map((k) => [k, apps[k] && ok[k]]));
+  await local.set({ settings: { ...now, googleApps: saved } });
+  finder = null;
+  const changed = APP_KEYS.filter((k) => !!s.googleApps?.[k] !== saved[k]);
+  if (changed.length) log.info(`Google apps: ${APP_KEYS.filter((k) => saved[k]).join(', ') || 'none'} on`);
+  const refused = APP_KEYS.filter((k) => apps[k] && !ok[k]);
+  return { ok: true, apps: saved, granted: ok, ...(refused.length ? { warning: `Google did not give access to ${refused.map((k) => GOOGLE_APPS[k].name).join(' and ')}. Tick its box on Google's screen to turn it on.` } : {}) };
+}
+
+// One small read per app, so Settings can say whether it works.
+async function checkGoogleApp(key) {
+  const w = makeWorkspaceClient();
+  try {
+    if (key === 'calendar') await w.freeBusy(Date.now(), Date.now() + 864e5, userZone());
+    else if (key === 'contacts') await w.searchPeople('a', 1);
+    else if (key === 'drive') await w.searchFiles('', 1);
+    return { ok: true };
+  } catch (e) {
+    return workspaceFailure(e);
+  }
+}
 
 // A failed pass, with Gmail's full answer when there is one.
 const logFailure = (what, e) => log.error(`${what} stopped: ${e.message || e}`, e.detail || e.stack || '');
@@ -481,7 +565,17 @@ chrome.runtime.onMessage.addListener((msg, _sender, reply) => {
         return exclusive(async () => {
           const settings = await getSettings();
           if (!aiReady(settings)) return { ok: false, error: 'Finish setup in Settings first' };
-          const out = await ask({ decide: makeDecider(settings), state: await getState(), question: msg.question, history: msg.history });
+          const tags = sanitizeTags(msg.tags) || {};
+          // A question about the calendar gets the next few days' events: titles and times only.
+          if (appOn(settings, 'calendar') && (asksCalendar(msg.question) || tags.times?.length)) {
+            try {
+              const zone = userZone();
+              tags.events = (await makeWorkspaceClient().events(Date.now(), Date.now() + 7 * 864e5, 20)).map((e) => eventLine(e, zone));
+            } catch (e) {
+              workspaceFailure(e);
+            }
+          }
+          const out = await ask({ decide: makeDecider(settings), state: await getState(), question: msg.question, history: msg.history, tags });
           await setState(out.state);
           return { ok: true, answer: out.answer, itemIds: out.itemIds };
         });
@@ -511,6 +605,39 @@ chrome.runtime.onMessage.addListener((msg, _sender, reply) => {
       }
       case 'keepalive':
         return { ok: true };
+      case 'googleApps':
+        return setGoogleApps(msg.apps);
+      case 'checkGoogleApp':
+        if (!APP_KEYS.includes(msg.app)) return { ok: false, error: 'Unknown app' };
+        return (await needApp(msg.app)) || checkGoogleApp(msg.app);
+      case 'freeTimes': {
+        const off = await needApp('calendar');
+        if (off) return off;
+        try {
+          const f = timeFinder();
+          return { ok: true, times: await f.times(Number(msg.minutes) === 60 ? 60 : 30), timeZone: f.timeZone };
+        } catch (e) {
+          return workspaceFailure(e);
+        }
+      }
+      case 'searchPeople': {
+        const off = await needApp('contacts');
+        if (off) return off;
+        try {
+          return { ok: true, people: await makeWorkspaceClient().searchPeople(String(msg.query || '').slice(0, 60), 6) };
+        } catch (e) {
+          return workspaceFailure(e);
+        }
+      }
+      case 'searchFiles': {
+        const off = await needApp('drive');
+        if (off) return off;
+        try {
+          return { ok: true, files: await makeWorkspaceClient().searchFiles(String(msg.query || '').slice(0, 60), 6) };
+        } catch (e) {
+          return workspaceFailure(e);
+        }
+      }
       case 'logs': {
         await log.flush();
         const settings = await getSettings();

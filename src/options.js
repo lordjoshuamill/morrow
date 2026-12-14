@@ -4,6 +4,7 @@ import { chromeAIStatus, chromeAIOptions } from './lib/providers/chromeai.js';
 import { monthlyEstimate, formatUSD } from './lib/cost.js';
 import { avatarEl, displayName } from './lib/avatar.js';
 import { makeLogger, catchUncaught } from './lib/log.js';
+import { GOOGLE_APPS, APP_KEYS, appsGranted } from './lib/auth.js';
 
 const log = makeLogger('settings');
 catchUncaught(window, log);
@@ -404,9 +405,89 @@ async function connect(button) {
   if (res?.ok) {
     settings.account = res.account;
     toast('Gmail connected');
+    renderApps();
   } else toast(res?.error || 'Could not connect');
   renderAccount();
   renderSetup();
+}
+
+// ---------- Google apps ----------
+
+const APP_ICONS = {
+  calendar: '<svg viewBox="0 0 24 24" fill="none"><rect x="3.5" y="5" width="17" height="15.5" rx="3" fill="#fff" stroke="#1a73e8" stroke-width="1.6"/><path d="M3.5 9.5h17" stroke="#1a73e8" stroke-width="1.6"/><path d="M8 3.5v3M16 3.5v3" stroke="#1a73e8" stroke-width="1.6" stroke-linecap="round"/><text x="12" y="17.6" text-anchor="middle" font-size="7" font-weight="700" fill="#1a73e8" font-family="-apple-system,Segoe UI,sans-serif">31</text></svg>',
+  contacts: '<svg viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="9" fill="#1a73e8"/><circle cx="12" cy="10" r="3.2" fill="#fff"/><path d="M6.6 17.6c1.2-2.2 3.1-3.3 5.4-3.3s4.2 1.1 5.4 3.3" stroke="#fff" stroke-width="1.8" stroke-linecap="round"/></svg>',
+  drive: '<svg viewBox="0 0 24 24"><polygon points="8.5,3.5 15.5,3.5 22,14.5 15,14.5" fill="#f4b400"/><polygon points="8.5,3.5 12,9.5 5.5,20.5 2,14.5" fill="#0f9d58"/><polygon points="5.5,20.5 9,14.5 22,14.5 18.5,20.5" fill="#4285f4"/></svg>',
+};
+const appStatus = {};
+
+function appStateView(key) {
+  const st = appStatus[key];
+  const on = !!settings.googleApps?.[key];
+  const box = el('div', { class: 'app-state', id: `app-state-${key}`, 'aria-live': 'polite' });
+  if (st?.busy) {
+    box.classList.add('wait');
+    box.append(st.busy);
+  } else if (st?.error) {
+    box.classList.add('bad');
+    box.append(el('span', {}, st.error));
+    if (st.link) box.append(el('a', { href: st.link, target: '_blank', rel: 'noopener noreferrer' }, 'Open Google Cloud'));
+    if (st.code === 'disabled') box.append(el('button', { type: 'button', class: 'quiet', onclick: () => checkApp(key) }, 'Check again'));
+  } else if (on && st?.ok) {
+    box.classList.add('ok');
+    box.append(el('span', { class: 'pill' }, 'Working'));
+  } else if (on) {
+    box.classList.add('ok');
+    box.append(el('span', { class: 'pill' }, 'On'));
+  }
+  return box;
+}
+
+function renderApps() {
+  const list = $('#appList');
+  if (!list) return;
+  list.replaceChildren(...APP_KEYS.map((key) => {
+    const app = GOOGLE_APPS[key];
+    const busy = !!appStatus[key]?.busy;
+    const sw = el('input', { type: 'checkbox', id: `app-${key}`, 'aria-label': `Use ${app.name}`, checked: !!settings.googleApps?.[key], disabled: busy || !settings.account || undefined, onchange: (e) => toggleApp(key, e.target.checked) });
+    const tile = el('span', { class: 'app-tile', 'aria-hidden': 'true' });
+    tile.innerHTML = APP_ICONS[key]; // Morrow's own fixed markup, never email content.
+    return el('div', { class: 'app-row', role: 'listitem', 'data-app': key },
+      tile,
+      el('label', { class: 'app-text', for: `app-${key}` }, el('span', { class: 'app-name' }, app.name), el('span', { class: 'app-note' }, app.note)),
+      sw,
+      appStateView(key));
+  }));
+  if (!settings.account) list.append(el('p', { class: 'muted small app-hint' }, 'Connect Gmail first.'));
+}
+
+async function checkApp(key) {
+  appStatus[key] = { busy: 'Checking…' };
+  renderApps();
+  const res = await send({ type: 'checkGoogleApp', app: key });
+  appStatus[key] = res?.ok ? { ok: true } : { error: res?.error || 'Morrow could not reach Google', link: res?.link, code: res?.code };
+  renderApps();
+}
+
+async function toggleApp(key, on) {
+  await save(true);
+  const apps = { ...settings.googleApps, [key]: on };
+  const needsGoogle = on && !appsGranted(settings.googleScopes || [])[key];
+  appStatus[key] = { busy: on ? (needsGoogle ? 'Waiting for Google…' : 'Turning on…') : 'Turning off…' };
+  renderApps();
+  const res = await send({ type: 'googleApps', apps });
+  const fresh = withDefaults((await chrome.storage.local.get('settings')).settings);
+  settings.googleApps = fresh.googleApps;
+  settings.googleScopes = fresh.googleScopes;
+  if (!res?.ok) {
+    appStatus[key] = { error: res?.error || 'Morrow could not reach Google' };
+    renderApps();
+    return;
+  }
+  if (res.warning) toast(res.warning);
+  delete appStatus[key];
+  if (settings.googleApps[key]) return checkApp(key);
+  if (on) appStatus[key] = { error: `Google did not give access to ${GOOGLE_APPS[key].name}. Turn it on again and tick its box on Google's screen.` };
+  renderApps();
 }
 
 async function renderAccount() {
@@ -496,10 +577,20 @@ async function init() {
   $('#ollamaModel').onchange = (e) => { settings.ollamaModel = e.target.value; save(); checkAI(); };
   $('#ollamaRefresh').onclick = async () => { await checkAI(); toast('Checked Ollama'); };
 
+  renderApps();
+  for (const k of APP_KEYS) if (settings.googleApps?.[k] && appsGranted(settings.googleScopes)[k]) checkApp(k);
   renderStatusLabels();
   renderSmartLabels();
   renderRules();
   renderPeople();
+  // The worker keeps the granted Google scopes current: take its copy so a later save keeps them.
+  chrome.storage.onChanged.addListener((c, area) => {
+    if (area !== 'local' || !c.settings?.newValue) return;
+    const fresh = withDefaults(c.settings.newValue);
+    const before = JSON.stringify([settings.googleApps, settings.googleScopes, settings.account]);
+    Object.assign(settings, { googleApps: fresh.googleApps, googleScopes: fresh.googleScopes, aliases: fresh.aliases, account: fresh.account });
+    if (JSON.stringify([settings.googleApps, settings.googleScopes, settings.account]) !== before) renderApps();
+  });
   // A rule added from an email shows up here straight away.
   chrome.storage.onChanged.addListener((c, area) => {
     if (area !== 'local' || !c.settings?.newValue || document.activeElement?.closest?.('#peopleList')) return;

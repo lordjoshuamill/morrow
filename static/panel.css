@@ -350,3 +350,60 @@ body.full { display: grid; grid-template-columns: 248px minmax(340px, 430px) min
 /* The round sort button beats the side panel's padded Sort now button. */
 #sort.sort-btn { padding: 0; width: 30px; }
 #sort.sort-btn svg { flex: none; }
+
+/* @ tags. The ask field holds tagged chips before the text, like tokens in Mail's To field. */
+.chat-form .tag-field { position: relative; flex: 1; min-width: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 4px; min-height: 40px;
+  padding: 4px 70px 4px 6px; border-radius: 11.5px; background: var(--bg-solid); }
+.chat-form .tag-field input { flex: 1 1 120px; min-width: 120px; height: 32px; padding: 0 8px; border-radius: 8px; background: transparent; }
+.chat-form .tag-field input:focus { background: transparent; box-shadow: none; }
+.tag-chips { display: contents; }
+.tag-chip { display: inline-flex; align-items: center; gap: 1px; max-width: 220px; height: 24px; padding: 0 2px 0 8px; border-radius: 7px;
+  background: var(--accent-soft); color: var(--accent); font-size: 12.5px; font-weight: 600; letter-spacing: -0.01em; animation: chip-in .28s var(--spring) both; }
+.tag-chip .tag-at { opacity: .55; font-weight: 500; }
+.tag-chip .tag-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tag-chip .tag-x { width: 20px; height: 20px; padding: 0; margin-left: 2px; border-radius: 6px; background: transparent; color: inherit; font: 500 14px/1 var(--font); opacity: .6; }
+.tag-chip .tag-x:hover:not(:disabled) { background: var(--accent-soft); opacity: 1; }
+.chat-form .tag-x { position: static; transform: none; }
+.chat-form .tag-x:active:not(:disabled) { transform: scale(.9); }
+.tag-chip.k-person { background: rgba(52, 199, 89, .14); color: #248a3d; }
+.tag-chip.k-file { background: rgba(255, 149, 0, .15); color: #c93400; }
+.tag-chip.k-times { background: rgba(88, 86, 214, .13); color: var(--indigo); }
+@media (prefers-color-scheme: dark) {
+  .tag-chip.k-person { background: rgba(48, 209, 88, .18); color: #30d158; }
+  .tag-chip.k-file { background: rgba(255, 159, 10, .18); color: #ff9f0a; }
+  .tag-chip.k-times { background: rgba(94, 92, 230, .22); color: #8e8cf0; }
+}
+.turn .q .tag-chip.in-q { height: 20px; margin-right: 5px; padding: 0 7px; background: rgba(255,255,255,.2); color: #fff; vertical-align: 1px; animation: none; }
+@keyframes chip-in { from { opacity: 0; transform: scale(.8); } }
+
+/* The @ menu: a small frosted card, grouped like Spotlight. */
+.mention { position: absolute; left: 0; right: 0; z-index: 8; max-height: min(320px, 46vh); overflow-y: auto; padding: 6px;
+  border-radius: 14px; background: #fff; box-shadow: 0 0 0 0.5px rgba(0,0,0,.08), 0 10px 30px rgba(0,0,0,.14), 0 2px 6px rgba(0,0,0,.06); opacity: 0; transform: translateY(6px) scale(.98); transform-origin: bottom center;
+  transition: opacity .16s var(--ease), transform .22s var(--spring); scrollbar-width: thin; }
+.mention.above { bottom: calc(100% + 8px); }
+.mention.below { top: calc(100% + 6px); transform: translateY(-6px) scale(.98); transform-origin: top center; }
+.mention.show { opacity: 1; transform: none; }
+@media (prefers-color-scheme: dark) { .mention { background: #2c2c2e; box-shadow: 0 0 0 0.5px rgba(255,255,255,.1), 0 14px 40px rgba(0,0,0,.6); } }
+.mention-head { padding: 8px 10px 4px; font-size: 11px; font-weight: 600; color: var(--text-3); letter-spacing: .02em; }
+.mention-head:first-child { padding-top: 4px; }
+.mention-item { display: grid; grid-template-columns: 26px 1fr; align-items: center; gap: 10px; padding: 6px 8px; border-radius: 9px; cursor: pointer; }
+.mention-item.on { background: var(--accent); color: #fff; }
+.mention-ic { width: 26px; height: 26px; border-radius: 7px; display: grid; place-items: center; background: var(--fill); color: var(--text-2); }
+.mention-ic svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.mention-ic.k-person { background: rgba(52, 199, 89, .16); color: var(--green); }
+.mention-ic.k-email { background: var(--accent-soft); color: var(--accent); }
+.mention-ic.k-label { background: rgba(255, 149, 0, .16); color: var(--orange); }
+.mention-ic.k-file { background: rgba(255, 204, 0, .2); color: #b38600; }
+.mention-ic.k-times { background: rgba(88, 86, 214, .16); color: var(--indigo); }
+.mention-item.on .mention-ic { background: rgba(255,255,255,.22); color: #fff; }
+.mention-text { min-width: 0; display: grid; }
+.mention-label { font-size: 13px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mention-sub { font-size: 11.5px; color: var(--text-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mention-item.on .mention-sub { color: rgba(255,255,255,.8); }
+.mention-empty, .mention-note { padding: 10px; font-size: 12.5px; color: var(--text-2); line-height: 1.45; }
+.mention-note { color: var(--warn); border-top: 0.5px solid var(--hair); margin-top: 4px; }
+.mention-note a { font-weight: 600; text-decoration: none; }
+
+.draft-field { position: relative; display: grid; }
+#suggest-times .ic { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; }
+.chat-form .tag-field input:focus-visible { outline: none; }

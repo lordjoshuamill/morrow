@@ -58,6 +58,8 @@ Morrow organizes the user's Gmail inbox: it labels email by what needs the user 
 - `offscreen`: Runs the AI that sorts email (Ollama or Chrome's built-in model) from a hidden page, so a slow local model doesn't get the background worker stopped.
 - `declarativeNetRequestWithHostAccess`: Removes the Origin header from Morrow's own requests to Ollama on this computer (localhost:11434), so Ollama accepts them without extra setup. It applies only to requests Morrow makes, not to websites.
 - Host `https://gmail.googleapis.com/*`: Reads inbox and sent mail, applies labels, and saves drafts (and replaces drafts Morrow made) through the Gmail API. It never sends mail.
+- Host `https://www.googleapis.com/*`: Used only if the user turns on Google Calendar or Google Drive in Settings. Calendar: reads busy times and upcoming event titles from the primary calendar (read-only scope) so drafts can offer free times; Morrow never creates or accepts events. Drive: lists file names and links that match what the user types after @ (metadata read-only scope); Morrow never opens file contents.
+- Host `https://people.googleapis.com/*`: Used only if the user turns on Google Contacts in Settings. Searches contact names and email addresses (read-only scopes) so the user can @ mention people.
 - Host `http://localhost:11434/*` and `http://127.0.0.1:11434/*`: Talks to Ollama, the AI model running on the user's own computer.
 - Host `https://api.anthropic.com/*`: Used only if the user chooses Claude as their AI and adds their own API key.
 
