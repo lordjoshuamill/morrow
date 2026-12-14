@@ -32,16 +32,20 @@ const now = Date.now();
 await sw.evaluate(({ now }) => {
   const h = (x) => new Date().setHours(x, 0, 0, 0);
   return chrome.storage.local.set({
-    settings: { googleClientId: 'x', account: 'you@example.com', ollamaModel: 'qwen3:4b' },
+    settings: { version: 4, onboarded: true, account: 'you@example.com', ollamaModel: 'qwen3:4b' },
     state: {
       lastRun: h(11), runs: [{ at: h(7), sorted: 9, drafts: 2 }, { at: h(9), sorted: 4, drafts: 1 }, { at: h(11), sorted: 5, drafts: 1 }],
+      waiting: {
+        w1: { threadId: 'w1', to: 'Mwila Phiri <mwila@example.com>', subject: 'Signed contract for the pilot', since: now - 4 * 864e5, followUpDraftId: 'f1' },
+        w2: { threadId: 'w2', to: 'Print House <hello@example.com>', subject: 'Poster proofs', since: now - 864e5, followUpDraftId: '' },
+      },
       items: [
-        { id: '1', threadId: 'a', from: 'Studio Nyika', subject: 'Final logo files before Wednesday', label: 'Clients', priority: 'urgent', summary: 'Wants the final logo files before Wednesday at noon.', draftId: 'd', at: now - 40 * 60000 },
-        { id: '2', threadId: 'b', from: 'Thandiwe Banda', subject: 'Gallery walk-through on Thursday?', label: 'Important', priority: 'normal', summary: 'Asks if Thursday at 10 works for the venue visit.', draftId: 'd', at: now - 2 * 3600000 },
-        { id: '3', threadId: 'c', from: 'Copperline Logistics', subject: 'Quote for the January routes', label: 'Money', priority: 'normal', summary: 'Sent a quote and asks which start date suits you.', draftId: 'd', at: now - 3 * 3600000 },
-        { id: '4', threadId: 'd', from: 'Hosting', subject: 'Receipt for your renewal', label: 'Money', priority: 'low', summary: '', draftId: '', at: now - 4 * 3600000 },
-        { id: '5', threadId: 'e', from: 'Design Weekly', subject: 'Issue 318', label: 'Newsletters', priority: 'low', summary: '', draftId: '', at: now - 5 * 3600000 },
-        { id: '6', threadId: 'f', from: 'Calendar', subject: 'Reminder', label: 'Notifications', priority: 'low', summary: '', draftId: '', at: now - 6 * 3600000 },
+        { id: '1', threadId: 'a', from: 'Studio Nyika', subject: 'Final logo files before Wednesday', status: 'needs_reply', priority: 'urgent', summary: 'Wants the final logo files before Wednesday at noon.', draftId: 'd', at: now, date: now - 40 * 60000 },
+        { id: '2', threadId: 'b', from: 'Thandiwe Banda', subject: 'Gallery walk-through on Thursday?', status: 'needs_reply', smartLabel: '📅 Calendar', priority: 'normal', summary: 'Asks if Thursday at 10 works for the venue visit.', draftId: 'd', at: now, date: now - 2 * 3600000 },
+        { id: '3', threadId: 'c', from: 'Copperline Logistics', subject: 'Quote for the January routes', status: 'needs_reply', smartLabel: '💰 Finance & Invoices', priority: 'normal', summary: 'Sent a quote and asks which start date suits you.', draftId: 'd', at: now, date: now - 3 * 3600000 },
+        { id: '4', threadId: 'd', from: 'Hosting', subject: 'Renewal invoice due Friday', status: 'todo', smartLabel: '💰 Finance & Invoices', priority: 'normal', summary: 'Pay the yearly renewal by Friday.', draftId: '', at: now, date: now - 4 * 3600000 },
+        { id: '5', threadId: 'e', from: 'Design Weekly', subject: 'Issue 318', status: 'promotion', priority: 'low', summary: '', draftId: '', at: now, date: now - 5 * 3600000 },
+        { id: '6', threadId: 'f', from: 'Calendar', subject: 'Reminder', status: 'fyi', smartLabel: '📅 Calendar', priority: 'low', summary: '', draftId: '', at: now, date: now - 6 * 3600000 },
       ],
     },
   });
@@ -49,8 +53,8 @@ await sw.evaluate(({ now }) => {
 
 const page = await ctx.newPage();
 const shots = [
-  ['1-morning', 'Your inbox, sorted by morning.', 'Morrow labels new mail with labels you describe in your own words, and puts what needs you first.'],
-  ['2-drafts', 'Replies drafted in your voice.', 'When someone is waiting on you, Morrow leaves a draft in the thread for you to check. It never sends anything.'],
+  ['1-morning', 'Your inbox, sorted as it arrives.', 'Every email gets one status: Needs Reply, To Do, FYI or Promotion. Smart labels you describe in plain English do the rest.'],
+  ['2-drafts', 'Replies and follow-ups, drafted in your voice.', 'Drafts wait in the thread for you to check. Morrow follows up when nobody answers. It never sends anything.'],
 ];
 for (const [name, h, p] of shots) {
   await page.goto(`chrome-extension://${id}/store-frame.html?h=${encodeURIComponent(h)}&p=${encodeURIComponent(p)}`);
@@ -60,7 +64,10 @@ for (const [name, h, p] of shots) {
 await page.goto(`chrome-extension://${id}/options.html#ai`);
 await page.waitForTimeout(900);
 await page.evaluate(() => {
-  document.querySelector('#ollamaStatus').textContent = 'Connected. 2 models found.';
+  const box = document.querySelector('#ollamaCheck');
+  box.innerHTML = '<p class="ok">Ollama is running. Morrow uses qwen3:4b.</p>';
+  const sel = document.querySelector('#ollamaModel');
+  sel.innerHTML = '<option>qwen3:4b (4B)</option>';
   scrollTo(0, document.querySelector('#ai').getBoundingClientRect().top + scrollY - 40);
 });
 await page.screenshot({ path: 'store/screenshot-3-free-ai.png' });

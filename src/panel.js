@@ -4,14 +4,17 @@ const $ = (s) => document.querySelector(s);
 const el = (tag, attrs = {}, ...kids) => {
   const n = document.createElement(tag);
   for (const [k, v] of Object.entries(attrs)) {
+    if (v == null || v === false) continue;
     if (k === 'class') n.className = v;
     else if (k === 'style') n.style.cssText = v;
+    else if (k.startsWith('on')) n.addEventListener(k.slice(2), v);
     else n.setAttribute(k, v);
   }
-  for (const k of kids.flat()) if (k != null) n.append(k);
+  for (const k of kids.flat()) if (k != null && k !== false) n.append(k);
   return n;
 };
 
+const DAY = 24 * 3600 * 1000;
 const DAY_START = 6;
 const DAY_END = 24;
 const pos = (ts) => {
@@ -26,45 +29,110 @@ export function relTime(ts, now = Date.now()) {
   if (mins < 60) return `${mins}m ago`;
   const hrs = Math.round(mins / 60);
   if (hrs < 24) return `${hrs}h ago`;
-  return new Date(ts).toLocaleDateString(undefined, { weekday: 'short' });
+  const days = Math.round(hrs / 24);
+  if (days < 7) return new Date(ts).toLocaleDateString(undefined, { weekday: 'short' });
+  return new Date(ts).toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
 }
 
 const clock = (ts) => new Date(ts).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
-function threadLink(item, account) {
+function threadLink(threadId, account) {
   const u = account ? `?authuser=${encodeURIComponent(account)}` : '';
-  return `https://mail.google.com/mail/${u}#all/${item.threadId}`;
+  return `https://mail.google.com/mail/${u}#all/${threadId}`;
+}
+
+// Items saved by Morrow 0.3 have a label instead of a status.
+const statusOf = (i) => i.status || (i.draftId ? 'needs_reply' : 'fyi');
+
+const QUICK = [
+  ['Shorter', 'Make it shorter.'],
+  ['More formal', 'Make it more formal.'],
+  ['Warmer', 'Make it warmer and friendlier.'],
+];
+
+let openRedo = '';
+let pending = '';
+
+async function act(type, payload, button) {
+  pending = payload.id;
+  if (button) {
+    button.disabled = true;
+    button.textContent = 'Writing';
+  }
+  const res = await chrome.runtime.sendMessage({ type, ...payload }).catch((e) => ({ ok: false, error: e.message }));
+  pending = '';
+  if (res?.ok) openRedo = '';
+  else showNotice(res?.error || 'Morrow could not write that draft');
+  render();
+}
+
+function redoBox(item) {
+  const input = el('input', { placeholder: 'Or say what to change', 'aria-label': 'What to change in the draft', maxlength: '300' });
+  const go = el('button', { class: 'primary small', type: 'submit' }, 'Redo');
+  const form = el('form', { class: 'redo' },
+    el('div', { class: 'chips' }, QUICK.map(([label, instruction]) =>
+      el('button', { type: 'button', class: 'chip', onclick: (e) => act('redraft', { id: item.id, instruction }, e.currentTarget) }, label))),
+    el('div', { class: 'row' }, input, go));
+  form.onsubmit = (e) => {
+    e.preventDefault();
+    if (input.value.trim()) act('redraft', { id: item.id, instruction: input.value.trim() }, go);
+  };
+  return form;
 }
 
 function row(item, settings) {
-  const color = settings.labels.find((l) => l.name === item.label)?.color || 'var(--muted)';
-  return el(
-    'li',
-    {},
-    el(
-      'a',
-      { href: threadLink(item, settings.account), target: '_blank', rel: 'noopener', title: `Open in Gmail (${item.label})` },
+  const status = statusOf(item);
+  const color = settings.statusLabels[status]?.color || 'var(--muted)';
+  const busy = pending === item.id;
+  const actions = [];
+  if (item.draftId) actions.push(el('span', { class: 'mark-ok' }, 'Draft ready'));
+  if (status === 'needs_reply' && item.draftId) {
+    actions.push(el('button', { class: 'link', type: 'button', disabled: busy, 'aria-expanded': String(openRedo === item.id),
+      onclick: () => { openRedo = openRedo === item.id ? '' : item.id; render(); } }, busy ? 'Writing' : 'Redo draft'));
+  } else if (!item.draftId && status !== 'promotion') {
+    actions.push(el('button', { class: 'link', type: 'button', disabled: busy, onclick: (e) => act('draftReply', { id: item.id }, e.currentTarget) }, busy ? 'Writing' : 'Draft reply'));
+  }
+  return el('li', {},
+    el('a', { href: threadLink(item.threadId, settings.account), target: '_blank', rel: 'noopener', title: 'Open in Gmail' },
       el('span', { class: 'bar', style: `background:${color}` }),
       el('span', { class: 'who' }, item.from || 'Unknown sender'),
-      el('span', { class: 'when num' }, relTime(item.at)),
+      el('span', { class: 'when num' }, relTime(item.date || item.at)),
       el('span', { class: 'subject' }, item.subject),
-      item.summary ? el('span', { class: 'summary' }, item.summary) : null
-    )
-  );
+      item.summary ? el('span', { class: 'summary' }, item.summary) : null),
+    el('div', { class: 'item-actions' }, item.smartLabel ? el('span', { class: 'tag' }, item.smartLabel) : null, actions),
+    openRedo === item.id && !busy ? redoBox(item) : null);
 }
 
-function group(title, items, settings, cls = '', limit = 6) {
-  const list = el('ul', { class: 'mail' }, items.slice(0, limit).map((i) => row(i, settings)));
-  const g = el('section', { class: `group ${cls}` }, el('h2', {}, title, el('span', { class: 'num' }, String(items.length))), list);
-  if (items.length > limit) {
-    const more = el('button', { class: 'quiet more' }, `Show ${items.length - limit} more`);
-    more.onclick = () => {
-      list.replaceChildren(...items.map((i) => row(i, settings)));
-      more.remove();
-    };
-    g.append(more);
+function waitingRow(w, settings, now = Date.now()) {
+  const days = Math.max(0, Math.floor((now - w.since) / DAY));
+  const to = (w.to || '').replace(/<[^>]+>/g, '').replace(/"/g, '').split(',')[0].trim() || 'Someone';
+  return el('li', {},
+    el('a', { href: threadLink(w.threadId, settings.account), target: '_blank', rel: 'noopener', title: 'Open in Gmail' },
+      el('span', { class: 'bar', style: `background:${settings.statusLabels.waiting.color}` }),
+      el('span', { class: 'who' }, to),
+      el('span', { class: 'when num' }, days ? `${plural(days, 'day')}` : 'today'),
+      el('span', { class: 'subject' }, w.subject || '(no subject)')),
+    el('div', { class: 'item-actions' }, w.followUpDraftId ? el('span', { class: 'mark-ok' }, 'Follow-up drafted') : el('span', { class: 'muted small' }, days ? `Waiting ${plural(days, 'day')} for a reply` : 'Waiting for a reply')));
+}
+
+function list(items, make, limit) {
+  const ul = el('ul', { class: 'mail' }, items.slice(0, limit).map(make));
+  if (items.length <= limit) return [ul];
+  const more = el('button', { class: 'quiet more', type: 'button' }, `Show ${items.length - limit} more`);
+  more.onclick = () => {
+    ul.replaceChildren(...items.map(make));
+    more.remove();
+  };
+  return [ul, more];
+}
+
+function section(title, items, make, { cls = '', limit = 6, collapsed = false } = {}) {
+  const count = el('span', { class: 'num' }, String(items.length));
+  if (collapsed) {
+    return el('details', { class: `group ${cls}` }, el('summary', {}, el('h2', {}, title, count)), list(items, make, limit));
   }
-  return g;
+  return el('section', { class: `group ${cls}` }, el('h2', {}, title, count), list(items, make, limit));
 }
 
 function drawStrip(state, nextRun) {
@@ -76,33 +144,48 @@ function drawStrip(state, nextRun) {
     strip.append(el('div', { class: `run${r.drafts ? ' drafted' : ''}`, style: `left:${pos(r.at)}%`, title: `${clock(r.at)}: ${r.sorted} sorted, ${r.drafts} drafts` }));
   }
   if (nextRun && new Date(nextRun).toDateString() === new Date().toDateString()) {
-    strip.append(el('div', { class: 'next', style: `left:${pos(nextRun)}%`, title: `Next sort at ${clock(nextRun)}` }));
+    strip.append(el('div', { class: 'next', style: `left:${pos(nextRun)}%`, title: `Next check at ${clock(nextRun)}` }));
   }
   strip.append(el('div', { class: 'now', style: `left:${pos(now)}%` }));
 }
 
-function headline(today, state, nextRun) {
-  const drafts = today.filter((i) => i.draftId).length;
-  const parts = [];
-  parts.push(drafts ? `${drafts} ${drafts === 1 ? 'draft' : 'drafts'} waiting in Gmail` : today.length ? 'No replies needed so far' : 'Nothing sorted yet today');
-  if (state.lastRun) parts.push(`Last sorted ${clock(state.lastRun)}`);
+function headline(drafts, state, nextRun) {
+  const parts = [drafts ? `${plural(drafts, 'draft')} ready in Gmail` : 'No replies waiting on you'];
+  if (state.lastRun) parts.push(`Checked ${clock(state.lastRun)}`);
   if (nextRun) parts.push(`next at ${clock(nextRun)}`);
   return parts.join('. ').replace('. next', ', next') + '.';
 }
 
+function showNotice(text, button) {
+  const notice = $('#notice');
+  notice.hidden = false;
+  notice.className = 'notice error';
+  notice.replaceChildren(el('p', {}, text), button || null);
+}
+
+function importBlock(imp) {
+  const total = Math.max(imp.total || 0, imp.done || 0);
+  const pct = total ? Math.round((imp.done / total) * 100) : 0;
+  return el('section', { class: 'import', 'aria-live': 'polite' },
+    el('p', {}, el('b', {}, 'Sorting your inbox: '), `${imp.done} of about ${total}`),
+    el('div', { class: 'meter', role: 'progressbar', 'aria-valuemin': '0', 'aria-valuemax': '100', 'aria-valuenow': String(pct) }, el('i', { style: `width:${pct}%` })),
+    el('p', { class: 'muted small' }, `Going back ${imp.days} days, newest first. Mail older than a week is labeled, not drafted.`));
+}
+
 async function render() {
+  // Don't pull the redo box out from under someone typing in it.
+  if (document.activeElement?.closest?.('.redo')) return;
   const { settings: raw, state = {} } = await chrome.storage.local.get(['settings', 'state']);
   const settings = withDefaults(raw);
   const status = await chrome.runtime.sendMessage({ type: 'status' }).catch(() => ({}));
-  const nextRun = status?.nextRun || 0;
+  const nextRun = settings.paused ? 0 : status?.nextRun || 0;
 
   $('#date').textContent = new Date().toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long' });
   const main = $('#main');
   main.replaceChildren();
-  const notice = $('#notice');
-  notice.hidden = true;
+  $('#notice').hidden = true;
 
-  if (!aiReady(settings) || !settings.googleClientId || !settings.account) {
+  if (!aiReady(settings) || !settings.account) {
     $('#line').textContent = 'Not set up yet.';
     main.append($('#setup').content.cloneNode(true));
     main.querySelector('[data-open-settings]').onclick = () => chrome.runtime.openOptionsPage();
@@ -110,44 +193,32 @@ async function render() {
     return;
   }
 
-  if (state.needsAuth || state.lastError) {
-    notice.hidden = false;
-    notice.className = 'notice error';
-    notice.replaceChildren(el('p', {}, state.needsAuth ? 'Gmail needs you to sign in again.' : `The last sort stopped: ${state.lastError}`));
-    if (state.needsAuth) {
-      const b = el('button', {}, 'Reconnect Gmail');
-      b.onclick = () => chrome.runtime.openOptionsPage();
-      notice.append(b);
-    }
-  }
+  if (state.needsAuth) showNotice('Gmail needs you to sign in again.', el('button', { onclick: () => chrome.runtime.openOptionsPage() }, 'Reconnect Gmail'));
+  else if (state.lastError) showNotice(`The last check stopped: ${state.lastError}`);
 
-  const startOfDay = new Date().setHours(0, 0, 0, 0);
-  const items = state.items || [];
-  const today = items.filter((i) => i.at >= startOfDay);
-  $('#line').textContent = headline(today, state, settings.paused ? 0 : nextRun);
-  drawStrip(state, settings.paused ? 0 : nextRun);
+  const now = Date.now();
+  const waiting = Object.values(state.waiting || {}).sort((a, b) => a.since - b.since);
+  const waitingThreads = new Set(waiting.map((w) => w.threadId));
+  const recent = (state.items || [])
+    .filter((i) => !i.skipped && (i.date || i.at) >= now - 14 * DAY)
+    .sort((a, b) => (b.date || b.at) - (a.date || a.at));
+  const by = (s) => recent.filter((i) => statusOf(i) === s);
+  const urgentFirst = (a, b) => (b.priority === 'urgent') - (a.priority === 'urgent');
+  const needsReply = by('needs_reply').filter((i) => !waitingThreads.has(i.threadId)).sort(urgentFirst);
+  const todo = by('todo').sort(urgentFirst);
+  const fyi = by('fyi');
 
-  const recent = items.filter((i) => i.at >= Date.now() - 36 * 3600 * 1000);
-  const urgent = recent.filter((i) => i.priority === 'urgent');
-  const drafts = recent.filter((i) => i.draftId && i.priority !== 'urgent');
-  if (urgent.length) main.append(group('Needs you first', urgent, settings, 'first'));
-  if (drafts.length) main.append(group('Drafts ready', drafts, settings));
+  $('#line').textContent = headline(needsReply.filter((i) => i.draftId).length, state, nextRun);
+  drawStrip(state, nextRun);
+  if (state.import?.active) main.append(importBlock(state.import));
 
-  const counts = {};
-  for (const i of today) counts[i.label] = (counts[i.label] || 0) + 1;
-  const tally = settings.labels.filter((l) => counts[l.name]);
-  if (tally.length) {
-    main.append(
-      el(
-        'section',
-        { class: 'group' },
-        el('h2', {}, 'Sorted today', el('span', { class: 'num' }, String(today.length))),
-        el('div', { class: 'tally' }, tally.map((l) => el('span', {}, el('i', { class: 'dot', style: `background:${l.color}` }), l.name, el('b', {}, String(counts[l.name])))))
-      )
-    );
-  }
-  if (!urgent.length && !drafts.length && !tally.length) {
-    main.append(el('section', { class: 'empty' }, el('h2', {}, 'A quiet inbox'), el('p', { class: 'muted' }, 'New mail is sorted on its own. Tap Sort now to check straight away.')));
+  const make = (i) => row(i, settings);
+  if (needsReply.length) main.append(section('Needs reply', needsReply, make, { cls: 'first' }));
+  if (todo.length) main.append(section('To do', todo, make));
+  if (waiting.length) main.append(section('Waiting', waiting, (w) => waitingRow(w, settings, now)));
+  if (fyi.length) main.append(section('FYI', fyi, make, { collapsed: true, limit: 10 }));
+  if (!needsReply.length && !todo.length && !waiting.length && !fyi.length && !state.import?.active) {
+    main.append(el('section', { class: 'empty' }, el('h2', {}, 'A quiet inbox'), el('p', { class: 'muted' }, 'New mail is sorted every few minutes. Tap Sort now to check straight away.')));
   }
 }
 
@@ -159,13 +230,8 @@ $('#sort').onclick = async () => {
   const res = await chrome.runtime.sendMessage({ type: 'sort' }).catch((e) => ({ ok: false, error: e.message }));
   b.disabled = false;
   b.textContent = 'Sort now';
-  if (res && !res.ok && res.error) {
-    const n = $('#notice');
-    n.hidden = false;
-    n.className = 'notice error';
-    n.textContent = res.error;
-  }
-  render();
+  await render();
+  if (res && !res.ok && res.error) showNotice(res.error);
 };
 
 chrome.storage.onChanged.addListener((_c, area) => area === 'local' && render());

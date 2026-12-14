@@ -1,5 +1,7 @@
-import { withDefaults, MODELS, aiReady } from './lib/settings.js';
+import { withDefaults, MODELS, aiReady, clientIdOf, checkMinutes } from './lib/settings.js';
 import { runCycle, freshState } from './lib/run.js';
+import { startImport, importStep } from './lib/importer.js';
+import { redraft, draftReply, learnStyle } from './lib/drafts.js';
 import { makeGmail as baseGmail, GmailAuthError } from './lib/gmail.js';
 import { buildAuthUrl, parseRedirect } from './lib/auth.js';
 import { makeClient, classify } from './lib/classify.js';
@@ -7,8 +9,8 @@ import { classifyOllama } from './lib/providers/ollama.js';
 import { classifyChromeAI } from './lib/providers/chromeai.js';
 
 // Chrome's model may not be exposed to service workers, so fall back to a hidden page.
-async function chromeAIDecide(email, settings) {
-  if ('LanguageModel' in self) return classifyChromeAI(email, settings);
+async function chromeAIDecide(email, settings, opts) {
+  if ('LanguageModel' in self) return classifyChromeAI(email, settings, self.LanguageModel, opts);
   if (!(await chrome.offscreen.hasDocument?.())) {
     await chrome.offscreen.createDocument({
       url: 'offscreen.html',
@@ -16,17 +18,18 @@ async function chromeAIDecide(email, settings) {
       justification: "Run Chrome's on-device language model to sort email",
     });
   }
-  const res = await chrome.runtime.sendMessage({ target: 'offscreen', type: 'chromeai-classify', email, settings });
+  const res = await chrome.runtime.sendMessage({ target: 'offscreen', type: 'chromeai-classify', email, settings, opts });
   if (!res?.ok) throw Object.assign(new Error(res?.error || "Chrome's built-in AI didn't answer"), { status: res?.status });
   return res.d;
 }
 
+// decide(email, { mode, instruction, previousDraft, days }) for whichever AI the user picked.
 function makeDecider(settings) {
-  if (settings.provider === 'ollama') return (email) => classifyOllama(email, settings);
-  if (settings.provider === 'chrome') return (email) => chromeAIDecide(email, settings);
+  if (settings.provider === 'ollama') return (email, opts = {}) => classifyOllama(email, settings, fetch, opts);
+  if (settings.provider === 'chrome') return (email, opts = {}) => chromeAIDecide(email, settings, opts);
   const client = makeClient(settings.anthropicKey);
-  return async (email) => {
-    const d = await classify(client, email, settings);
+  return async (email, opts = {}) => {
+    const d = await classify(client, email, settings, opts);
     return { ...d, cost: costOf(settings.model, d.usage) };
   };
 }
@@ -40,9 +43,8 @@ const setState = (state) => local.set({ state });
 
 async function authFlow(interactive) {
   const s = await getSettings();
-  if (!s.googleClientId) throw new GmailAuthError('Add your Google client ID in Settings first');
   const url = buildAuthUrl({
-    clientId: s.googleClientId,
+    clientId: clientIdOf(s),
     redirectUri: chrome.identity.getRedirectURL(),
     interactive,
     loginHint: s.account,
@@ -79,9 +81,11 @@ function costOf(model, usage = {}) {
 
 async function schedule() {
   const s = await getSettings();
+  const state = await getState();
   await chrome.alarms.clearAll();
   if (s.paused) return;
-  chrome.alarms.create('sort', { delayInMinutes: 1, periodInMinutes: Math.max(30, s.everyMinutes) });
+  chrome.alarms.create('sort', { delayInMinutes: 1, periodInMinutes: checkMinutes(s) });
+  if (state.import?.active) chrome.alarms.create('import', { delayInMinutes: 1, periodInMinutes: 1 });
   const [h, m] = s.digestTime.split(':').map(Number);
   const next = new Date();
   next.setHours(h, m, 0, 0);
@@ -91,39 +95,53 @@ async function schedule() {
 
 async function setBadge(state) {
   const n = state.unseen || 0;
-  await chrome.action.setBadgeBackgroundColor({ color: '#1C1917' });
+  await chrome.action.setBadgeBackgroundColor({ color: '#17201B' });
   await chrome.action.setBadgeText({ text: n ? String(n) : '' });
 }
 
-let running = null;
-async function sortNow() {
-  if (running) return running;
-  running = (async () => {
+// Only one job touches Gmail and the saved state at a time.
+let queue = Promise.resolve();
+let busy = 0;
+function exclusive(fn) {
+  busy += 1;
+  const run = queue.then(fn, fn);
+  queue = run.catch(() => {}).finally(() => (busy -= 1));
+  return run;
+}
+
+// Save after every email so a stopped worker never redoes finished mail. Keep the badge count from storage.
+const saver = async (s) => {
+  const latest = await getState();
+  await setState({ ...s, unseen: latest.unseen || 0 });
+};
+
+async function needsSetup(settings, state) {
+  if (aiReady(settings) && settings.account) return false;
+  state.lastError = settings.account ? 'Finish setup in Settings' : 'Connect Gmail in Settings';
+  await setState(state);
+  return true;
+}
+
+async function finish(state, drafts, error) {
+  const latest = await getState();
+  state.unseen = (latest.unseen || 0) + drafts;
+  state.needsAuth = error instanceof GmailAuthError;
+  await setState(state);
+  await setBadge(state);
+}
+
+function sortNow() {
+  return exclusive(async () => {
     const settings = await getSettings();
     let state = await getState();
-    if (!aiReady(settings) || !settings.googleClientId) {
-      state.lastError = 'Finish setup in Settings';
-      await setState(state);
-      return { ok: false, error: state.lastError };
-    }
-    const decide = makeDecider(settings);
+    if (await needsSetup(settings, state)) return { ok: false, error: state.lastError };
     try {
-      // Save after every email so a stopped worker never redoes finished mail.
-      const save = async (s) => {
-        const latest = await getState();
-        await setState({ ...s, unseen: latest.unseen || 0 });
-      };
-      const out = await runCycle({ gmail: makeGmail(), decide, settings, state, myEmail: settings.account, onProgress: save });
-      const latest = await getState();
+      const out = await runCycle({ gmail: makeGmail(), decide: makeDecider(settings), settings, state, myEmail: settings.account, onProgress: saver });
       state = out.state;
-      const drafts = out.results.filter((r) => r.draftId);
-      state.unseen = (latest.unseen || 0) + drafts.length;
-      state.needsAuth = out.error instanceof GmailAuthError;
-      state.waiting = out.waiting;
+      state.waitingCount = out.waiting;
       const startOfDay = new Date().setHours(0, 0, 0, 0);
-      state.runs = [...(state.runs || []).filter((r) => r.at >= startOfDay), { at: Date.now(), sorted: out.results.length, drafts: drafts.length }];
-      await setState(state);
-      await setBadge(state);
+      state.runs = [...(state.runs || []).filter((r) => r.at >= startOfDay), { at: Date.now(), sorted: out.results.length, drafts: out.drafts }];
+      await finish(state, out.drafts, out.error);
       const urgent = out.results.filter((r) => r.priority === 'urgent');
       if (urgent.length) {
         chrome.notifications.create(`urgent-${Date.now()}`, {
@@ -134,19 +152,57 @@ async function sortNow() {
           priority: 2,
         });
       }
-      return { ok: !out.error, error: state.lastError, sorted: out.results.length, drafts: drafts.length };
+      return { ok: !out.error, error: state.lastError, sorted: out.results.length, drafts: out.drafts, followUps: out.followUps.length };
     } catch (e) {
       state.lastError = String(e.message || e);
       state.needsAuth = e instanceof GmailAuthError;
       await setState(state);
       return { ok: false, error: state.lastError };
     }
-  })();
-  try {
-    return await running;
-  } finally {
-    running = null;
-  }
+  });
+}
+
+function importNow() {
+  return exclusive(async () => {
+    const settings = await getSettings();
+    let state = await getState();
+    if (!state.import?.active) {
+      chrome.alarms.clear('import');
+      return { ok: true, import: state.import };
+    }
+    if (await needsSetup(settings, state)) return { ok: false, error: state.lastError };
+    try {
+      const out = await importStep({ gmail: makeGmail(), decide: makeDecider(settings), settings, state, myEmail: settings.account, onProgress: saver });
+      state = out.state;
+      await finish(state, out.results.filter((r) => r.draftId).length, out.error);
+      if (!state.import.active) chrome.alarms.clear('import');
+      return { ok: !out.error, error: state.lastError, import: state.import };
+    } catch (e) {
+      state.lastError = String(e.message || e);
+      state.needsAuth = e instanceof GmailAuthError;
+      await setState(state);
+      return { ok: false, error: state.lastError };
+    }
+  });
+}
+
+async function beginImport(days) {
+  const settings = await getSettings();
+  const d = [7, 30, 90].includes(Number(days)) ? Number(days) : settings.importDays;
+  await exclusive(async () => setState(startImport(await getState(), d)));
+  chrome.alarms.create('import', { delayInMinutes: 1, periodInMinutes: 1 });
+  // The first batch runs straight away; the alarm sorts about 20 more each minute.
+  return importNow();
+}
+
+// Panel actions that need the AI and Gmail.
+function panelDraft(fn, args) {
+  return exclusive(async () => {
+    const settings = await getSettings();
+    const out = await fn({ gmail: makeGmail(), decide: makeDecider(settings), state: await getState(), ...args });
+    await setState(out.state);
+    return { ok: true, item: out.item };
+  });
 }
 
 async function digest() {
@@ -169,8 +225,18 @@ chrome.runtime.onInstalled.addListener(async ({ reason }) => {
 });
 chrome.runtime.onStartup.addListener(schedule);
 
+// Reschedule whenever a setting that shapes the schedule changes, however it was changed.
+chrome.storage.onChanged.addListener((changes, area) => {
+  if (area !== 'local' || !changes.settings) return;
+  const a = withDefaults(changes.settings.oldValue);
+  const b = withDefaults(changes.settings.newValue);
+  if (checkMinutes(a) !== checkMinutes(b) || a.paused !== b.paused || a.digestTime !== b.digestTime) schedule();
+});
+
 chrome.alarms.onAlarm.addListener((a) => {
   if (a.name === 'sort') sortNow();
+  // Skip an import tick while another job is running; the next minute picks it up.
+  if (a.name === 'import' && !busy) importNow();
   if (a.name === 'digest') digest();
 });
 
@@ -179,6 +245,7 @@ chrome.notifications.onClicked.addListener(() => {
 });
 
 chrome.runtime.onMessage.addListener((msg, _sender, reply) => {
+  if (msg?.target === 'offscreen') return false;
   (async () => {
     switch (msg?.type) {
       case 'sort':
@@ -190,6 +257,8 @@ chrome.runtime.onMessage.addListener((msg, _sender, reply) => {
         await local.set({ settings: { ...settings, account: p.emailAddress } });
         const state = await getState();
         await setState({ ...state, needsAuth: false, lastError: '' });
+        // After the first connect, start sorting the mail already in the inbox.
+        if (!state.import && settings.onboarded) beginImport(settings.importDays);
         return { ok: true, account: p.emailAddress };
       }
       case 'disconnect':
@@ -198,6 +267,22 @@ chrome.runtime.onMessage.addListener((msg, _sender, reply) => {
       case 'reschedule':
         await schedule();
         return { ok: true };
+      case 'startImport':
+        return beginImport(msg.days);
+      case 'importStep':
+        return importNow();
+      case 'redraft':
+        return panelDraft(redraft, { id: msg.id, instruction: String(msg.instruction || '').slice(0, 500) });
+      case 'draftReply':
+        return panelDraft(draftReply, { id: msg.id });
+      case 'learnStyle': {
+        const out = await learnStyle({ gmail: makeGmail() });
+        if (out.count) {
+          const settings = await getSettings();
+          await local.set({ settings: { ...settings, voice: { ...settings.voice, sample: out.sample } } });
+        }
+        return { ok: true, ...out };
+      }
       case 'seen': {
         const state = await getState();
         state.unseen = 0;
@@ -207,7 +292,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, reply) => {
       }
       case 'status': {
         const a = await chrome.alarms.get('sort');
-        return { ok: true, nextRun: a?.scheduledTime || 0, running: !!running };
+        return { ok: true, nextRun: a?.scheduledTime || 0, running: busy > 0 };
       }
       default:
         return { ok: false, error: 'Unknown message' };

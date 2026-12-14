@@ -15,10 +15,10 @@
         <span>morrow</span>
       </div>
       <nav>
-        <a href="#connect">Connect</a>
+        <a href="#connect">Gmail</a>
         <a href="#labels">Labels</a>
-        <a href="#voice">Your voice</a>
         <a href="#rules">Rules</a>
+        <a href="#voice">Your voice</a>
         <a href="#rhythm">Rhythm</a>
         <a href="#ai">AI</a>
       </nav>
@@ -26,69 +26,133 @@
     </aside>
 
     <main>
-      <section id="connect">
-        <h2>Connect</h2>
-        <p class="lead muted">A free Google Cloud project gives Morrow its own sign-in to your Gmail. Nothing leaves this browser except to Google and the AI you pick.</p>
-        <ol class="steps">
-          <li>
-            <label class="field">Google OAuth client ID
-              <small>In Google Cloud, create an OAuth client of type Web application, turn on the Gmail API, and add this redirect URI:</small>
-              <span class="copy"><code id="redirect"></code><button type="button" id="copyRedirect">Copy</button></span>
-              <input id="googleClientId" spellcheck="false" placeholder="1234-abc.apps.googleusercontent.com" />
-            </label>
+      <section id="setup" class="setup-card" hidden>
+        <div>
+          <h2>Set up Morrow</h2>
+          <p class="muted">Four short steps. You can change everything later, further down this page.</p>
+        </div>
+        <ol class="steps onboarding">
+          <li data-step="connect">
+            <h3>Connect Gmail</h3>
+            <p class="muted small" data-summary></p>
+            <div class="step-body">
+              <p class="muted">Sign in with Google and allow Morrow to read, label and draft. It can't send.</p>
+              <div class="row"><button class="primary" id="obConnect" type="button">Connect Gmail</button></div>
+            </div>
           </li>
-          <li>
-            <div class="field">Gmail
-              <small id="accountLine">Not connected</small>
-              <div class="row"><button class="primary" id="connectBtn" type="button">Connect Gmail</button></div>
+          <li data-step="ai">
+            <h3>Check your AI</h3>
+            <p class="muted small" data-summary></p>
+            <div class="step-body">
+              <div class="seg" id="obProviders" role="radiogroup" aria-label="AI"></div>
+              <div class="ai-check" id="obAi"></div>
+              <div class="row"><button type="button" id="obAiCheck">Check again</button></div>
+            </div>
+          </li>
+          <li data-step="style">
+            <h3>Learn your writing style</h3>
+            <p class="muted small" data-summary></p>
+            <div class="step-body">
+              <p class="muted">Morrow reads a few of your latest sent emails so drafts sound like you. The samples stay on this computer and you can edit them below.</p>
+              <div class="row"><button class="primary" type="button" id="obLearn">Learn from my sent mail</button><button class="quiet" type="button" id="obSkipStyle">Skip</button></div>
+            </div>
+          </li>
+          <li data-step="import">
+            <h3>Sort your inbox</h3>
+            <p class="muted small" data-summary></p>
+            <div class="step-body">
+              <p class="muted">Morrow labels the mail already in your inbox, newest first, about 20 a minute. Mail older than a week is labeled but not drafted.</p>
+              <div class="row">
+                <select id="obDays" aria-label="How far back"><option value="7">Last 7 days</option><option value="30">Last 30 days</option><option value="90">Last 90 days</option></select>
+                <button class="primary" type="button" id="obImport">Start</button>
+              </div>
             </div>
           </li>
         </ol>
+        <div class="done-note" id="obDone" hidden>
+          <p><b>You're set.</b> Morrow checks for new mail every few minutes while Chrome is open. Click the Morrow icon in Chrome's toolbar to open the side panel and see what needs you.</p>
+          <div class="row"><button class="primary" type="button" id="obFinish">Done</button></div>
+        </div>
+        <button class="quiet skip" type="button" id="obSkip">Skip setup</button>
+      </section>
+
+      <section id="connect">
+        <h2>Gmail</h2>
+        <div class="field">
+          <span id="accountLine">Not connected</span>
+          <small>Morrow asks Google only to read, label and draft. Nothing leaves this browser except to Google and the AI you pick.</small>
+          <div class="row"><button class="primary" id="connectBtn" type="button">Connect Gmail</button></div>
+        </div>
+        <details class="advanced">
+          <summary>Advanced</summary>
+          <label class="field">Your own Google OAuth client ID
+            <small>Optional. Leave empty to use Morrow's sign-in. To use your own Google Cloud project, create an OAuth client of type Web application, turn on the Gmail API, and add this redirect URI:</small>
+            <span class="copy"><code id="redirect"></code><button type="button" id="copyRedirect">Copy</button></span>
+            <input id="googleClientId" spellcheck="false" placeholder="Morrow's built-in sign-in" />
+          </label>
+        </details>
       </section>
 
       <section id="labels">
         <h2>Labels</h2>
-        <p class="lead muted">Each email gets one label under Morrow in Gmail. Describe each label the way you'd explain it to an assistant.</p>
-        <div id="labelList" class="labels"></div>
-        <button type="button" id="addLabel">Add label</button>
+        <p class="lead muted">Every email gets one status. Threads where you wrote last get Waiting. These are top-level labels in Gmail; labels that already exist with the same name are reused.</p>
+        <div id="statusList" class="labels"></div>
+        <h3>Smart labels</h3>
+        <p class="muted small">Describe each one in plain English. The AI adds at most one to each email.</p>
+        <div id="smartList" class="labels"></div>
+        <button type="button" id="addSmart">Add smart label</button>
+      </section>
+
+      <section id="rules">
+        <h2>Rules</h2>
+        <label class="field">Rules for the AI
+          <small>One per line, in plain English. For example: Say no politely to sales pitches. Anything from my bank is To Do.</small>
+          <textarea id="instructions" rows="4" placeholder="Say no politely to sales pitches&#10;Anything from my bank is To Do"></textarea>
+        </label>
+        <div class="field">Filters
+          <small>Filters sort matching mail straight away, without the AI, so they cost nothing.</small>
+        </div>
+        <div id="ruleList" class="rules"></div>
+        <button type="button" id="addRule">Add filter</button>
       </section>
 
       <section id="voice">
         <h2>Your voice</h2>
         <p class="lead muted">Drafts are written to sound like you.</p>
+        <div class="seg" id="presetList" role="radiogroup" aria-label="Voice"></div>
         <div class="grid2">
           <label class="field">Your name<input id="v_name" placeholder="Joshua" /></label>
           <label class="field">Sign-off<input id="v_signOff" placeholder="Best, Joshua" /></label>
         </div>
-        <label class="field">How you write<textarea id="v_notes" rows="3"></textarea></label>
-        <label class="field">A few emails you've written
-          <small>Paste two or three real replies. This helps more than any description.</small>
-          <textarea id="v_sample" rows="6"></textarea>
+        <label class="field">Anything else about how you write<textarea id="v_notes" rows="2" placeholder="Plain words. No exclamation marks."></textarea></label>
+        <label class="field">Samples of your writing
+          <small>Real replies you've written. Learning from your sent mail fills this in for you.</small>
+          <textarea id="v_sample" rows="7"></textarea>
         </label>
-      </section>
-
-      <section id="rules">
-        <h2>Rules</h2>
-        <p class="lead muted">Rules label matching mail straight away, without the AI, so they cost nothing.</p>
-        <div id="ruleList" class="rules"></div>
-        <button type="button" id="addRule">Add rule</button>
+        <div class="row"><button type="button" id="learnBtn">Learn from my sent mail</button><span id="learnStatus" class="muted small"></span></div>
       </section>
 
       <section id="rhythm">
         <h2>Rhythm</h2>
         <div class="grid2">
-          <label class="field">Sort new mail
-            <select id="everyMinutes">
-              <option value="60">Every hour</option>
-              <option value="120">Every 2 hours</option>
-              <option value="240">Every 4 hours</option>
-              <option value="480">Every 8 hours</option>
-            </select>
+          <label class="field">Check for new mail
+            <select id="everyMinutes"></select>
           </label>
           <label class="field">Morning note
             <small>A note when drafts are waiting.</small>
             <input id="digestTime" type="time" />
           </label>
+        </div>
+        <div class="field">Follow-ups
+          <label class="check"><input type="checkbox" id="followUps" /> Draft a polite follow-up when nobody has answered after <input id="followUpDays" type="number" min="1" max="30" class="tiny" aria-label="Days" /> days</label>
+          <small>One follow-up per thread, to the people you wrote to. It waits in Gmail for you.</small>
+        </div>
+        <div class="field">Older mail
+          <div class="row">
+            <select id="importDays" aria-label="How far back"><option value="7">Last 7 days</option><option value="30">Last 30 days</option><option value="90">Last 90 days</option></select>
+            <button type="button" id="importBtn">Sort older mail</button>
+          </div>
+          <small id="importLine"></small>
         </div>
         <label class="check"><input type="checkbox" id="paused" /> Pause sorting</label>
         <p class="muted small">Urgent mail gets a notification as soon as it's sorted. Chrome needs to be open for Morrow to run.</p>
@@ -107,7 +171,9 @@
               <select id="ollamaModel"><option value="">Pick a model</option></select>
             </label>
           </div>
-          <div class="row"><button type="button" id="ollamaRefresh">Check Ollama</button><span id="ollamaStatus" class="muted small"></span></div>
+          <p class="warn small" id="ollamaWarn" hidden></p>
+          <div class="ai-check" id="ollamaCheck"></div>
+          <div class="row"><button type="button" id="ollamaRefresh">Check Ollama</button></div>
         </div>
 
         <div class="provider-panel" data-for="chrome">
@@ -122,13 +188,12 @@
           </label>
           <p class="muted small">Estimates assume <span id="perDay">40</span> new emails a day.</p>
           <div id="modelList" class="models" role="radiogroup" aria-label="Claude model"></div>
+          <label class="field narrow">Most emails to read with Claude per day
+            <small>Claude costs money per email, so anything past this waits for tomorrow. The free options have no cap.</small>
+            <input id="dailyCap" type="number" min="5" max="500" step="5" />
+          </label>
           <p class="muted small" id="spent"></p>
         </div>
-
-        <label class="field narrow">Most emails to read with AI per day
-          <small>Anything past this waits for tomorrow.</small>
-          <input id="dailyCap" type="number" min="5" max="500" step="5" />
-        </label>
       </section>
     </main>
   </div>

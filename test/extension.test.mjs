@@ -2,6 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, existsSync, readdirSync } from 'node:fs';
+import { BUILT_IN_CLIENT_ID } from '../src/config.js';
 
 const dist = new URL('../dist/', import.meta.url);
 const manifest = JSON.parse(readFileSync(new URL('manifest.json', dist)));
@@ -26,11 +27,20 @@ test('no code path sends mail', () => {
   }
 });
 
+test('the Gmail client has no way to send', async () => {
+  const { makeGmail } = await import('../src/lib/gmail.js');
+  const g = makeGmail(async () => 't');
+  assert.ok(!Object.keys(g).some((k) => /send/i.test(k)));
+  assert.equal(BUILT_IN_CLIENT_ID.endsWith('.apps.googleusercontent.com'), true);
+});
+
 test('no secrets are committed in source or build', () => {
   for (const dir of ['../src/', '../static/']) {
     for (const f of readdirSync(new URL(dir, import.meta.url), { recursive: true })) {
       if (!/\.(js|json|html|css)$/.test(String(f))) continue;
-      assert.doesNotMatch(readFileSync(new URL(dir + f, import.meta.url), 'utf8'), /sk-ant-[a-z0-9_-]{20,}|\d{6,}-[a-z0-9]{20,}\.apps\.googleusercontent\.com/i, f);
+      // Morrow's own OAuth client ID is public by design; any other client ID or key is not.
+      const text = readFileSync(new URL(dir + f, import.meta.url), 'utf8').replaceAll(BUILT_IN_CLIENT_ID, '');
+      assert.doesNotMatch(text, /sk-ant-[a-z0-9_-]{20,}|\d{6,}-[a-z0-9]{20,}\.apps\.googleusercontent\.com|client_secret|GOCSPX-/i, f);
     }
   }
 });

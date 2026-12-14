@@ -33,21 +33,26 @@ const res = await page.evaluate(() => chrome.runtime.sendMessage({ type: 'sort' 
 console.log('sort without setup ->', JSON.stringify(res));
 const redirect = await page.textContent('#redirect');
 console.log('redirect', redirect);
+await page.waitForTimeout(800);
+console.log('setup card shown', await page.isVisible('#setup'));
 if (shots) await page.screenshot({ path: `${shots}/options.png`, fullPage: true });
 
 // Seed a realistic day and render the side panel.
 const now = Date.now();
 const h = (x) => new Date().setHours(x, 0, 0, 0);
 await sw.evaluate(({ now, runs }) => chrome.storage.local.set({
-  settings: { anthropicKey: 'test', googleClientId: 'test', account: 'you@example.com' },
+  settings: { version: 4, onboarded: true, account: 'you@example.com' },
   state: {
     lastRun: runs[runs.length - 1].at, runs,
+    import: { active: true, days: 30, done: 120, total: 480, pageToken: 'x', counted: [] },
+    waiting: { w1: { threadId: 'w1', to: 'Ada Banda <ada@example.com>', subject: 'Proposal for the January routes', since: now - 4 * 864e5, followUpDraftId: 'f1' } },
     items: [
-      { id: '1', threadId: 'a', from: 'Bamboo Studios', subject: 'Final logo files due tomorrow', label: 'Clients', priority: 'urgent', summary: 'Jokob needs the final logo files before Wednesday noon.', draftId: 'd1', at: now - 40 * 60000 },
-      { id: '2', threadId: 'b', from: 'Andrew Mulenga', subject: 'Biennale venue walk-through', label: 'Important', priority: 'normal', summary: 'Asks whether Thursday at 10 suits you for the venue visit.', draftId: 'd2', at: now - 2 * 3600000 },
-      { id: '3', threadId: 'c', from: 'Hostinger', subject: 'Invoice #4471 paid', label: 'Money', priority: 'low', summary: 'Receipt for the yearly hosting renewal.', draftId: '', at: now - 3 * 3600000 },
-      { id: '4', threadId: 'd', from: 'Kayjo Enterprises', subject: 'Email not syncing on phone', label: 'Clients', priority: 'normal', summary: 'Mail stopped syncing on the new phone since Friday.', draftId: 'd4', at: now - 4 * 3600000 },
-      { id: '5', threadId: 'e', from: 'Dense Discovery', subject: 'Issue 318', label: 'Newsletters', priority: 'low', summary: '', draftId: '', at: now - 5 * 3600000 },
+      { id: '1', threadId: 'a', from: 'Bamboo Studios', subject: 'Final logo files due tomorrow', status: 'needs_reply', priority: 'urgent', summary: 'Jokob needs the final logo files before Wednesday noon.', draftId: 'd1', at: now, date: now - 40 * 60000 },
+      { id: '2', threadId: 'b', from: 'Andrew Mulenga', subject: 'Biennale venue walk-through', status: 'needs_reply', priority: 'normal', summary: 'Asks whether Thursday at 10 suits you for the venue visit.', draftId: 'd2', smartLabel: '📅 Calendar', at: now, date: now - 2 * 3600000 },
+      { id: '3', threadId: 'c', from: 'Hostinger', subject: 'Invoice #4471 due', status: 'todo', priority: 'normal', summary: 'Pay the yearly hosting renewal by Friday.', smartLabel: '💰 Finance & Invoices', draftId: '', at: now, date: now - 3 * 3600000 },
+      { id: '4', threadId: 'd', from: 'Kayjo Enterprises', subject: 'Email not syncing on phone', label: 'Clients', priority: 'normal', summary: 'Mail stopped syncing on the new phone since Friday.', draftId: 'd4', at: now, date: now - 4 * 3600000 },
+      { id: '5', threadId: 'e', from: 'Dense Discovery', subject: 'Issue 318', status: 'promotion', priority: 'low', summary: '', draftId: '', at: now, date: now - 5 * 3600000 },
+      { id: '6', threadId: 'f', from: 'Google', subject: 'Security alert', status: 'fyi', smartLabel: '🔔 App Notifications', priority: 'low', summary: 'A new sign-in on Windows.', draftId: '', at: now, date: now - 6 * 3600000 },
     ],
   },
 }), { now, runs: [{ at: h(7), sorted: 6, drafts: 2 }, { at: h(9), sorted: 3, drafts: 1 }, { at: Math.min(now - 60000, h(11)), sorted: 4, drafts: 0 }] });
@@ -61,6 +66,13 @@ for (const scheme of ['light', 'dark']) {
   await p.waitForSelector('.group');
   if (shots) await p.screenshot({ path: `${shots}/panel-${scheme}.png`, fullPage: true });
   console.log(`panel ${scheme}: groups`, await p.$$eval('.group h2', (n) => n.map((x) => x.textContent).join(' | ')));
+  console.log(`panel ${scheme}: import`, await p.textContent('.import p'));
+  if (scheme === 'light') {
+    // Open the redo box on the first draft.
+    await p.click('button.link');
+    await p.waitForSelector('.redo');
+    if (shots) await p.screenshot({ path: `${shots}/panel-redo.png`, fullPage: true });
+  }
   await p.close();
 }
 const badge = await sw.evaluate(() => chrome.action.getBadgeText({}));

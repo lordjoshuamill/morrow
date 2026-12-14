@@ -1,14 +1,29 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { matchRule } from '../src/lib/rules.js';
+import { matchRule, ruleDecision } from '../src/lib/rules.js';
+import { splitAddresses } from '../src/lib/mime.js';
+import { withDefaults } from '../src/lib/settings.js';
 import { costPerEmail, monthlyEstimate, formatUSD } from '../src/lib/cost.js';
 import { buildAuthUrl, parseRedirect } from '../src/lib/auth.js';
 
-test('rules match by sender, subject or either, case-insensitively', () => {
+test('filters match by sender, subject or either, case-insensitively', () => {
   const e = { from: 'Zanaco <alerts@zanaco.co.zm>', fromEmail: 'alerts@zanaco.co.zm', subject: 'Statement ready' };
-  const rules = [{ field: 'subject', contains: 'invoice', label: 'Money' }, { field: 'from', contains: 'ZANACO', label: 'Money' }];
-  assert.equal(matchRule(e, rules).label, 'Money');
-  assert.equal(matchRule(e, [{ field: 'from', contains: '', label: 'X' }]), null);
+  const rules = [{ field: 'subject', contains: 'invoice', target: 'status:todo' }, { field: 'from', contains: 'ZANACO', target: 'status:todo' }];
+  assert.equal(matchRule(e, rules).field, 'from');
+  assert.equal(matchRule(e, [{ field: 'from', contains: '', target: 'status:todo' }]), null);
+});
+
+test('a filter targets a status or a smart label', () => {
+  const s = withDefaults({});
+  assert.deepEqual([ruleDecision({ target: 'status:todo' }, s).status, ruleDecision({ target: 'status:todo' }, s).smartLabel], ['todo', '']);
+  const smart = ruleDecision({ target: 'smart:📅 Calendar' }, s);
+  assert.deepEqual([smart.status, smart.smartLabel, smart.byRule, smart.draft], ['fyi', '📅 Calendar', true, '']);
+  assert.equal(ruleDecision({ target: 'smart:Gone' }, s).smartLabel, '');
+});
+
+test('splits address lists, keeping quoted names together', () => {
+  assert.deepEqual(splitAddresses('"Banda, Ada" <ada@x.com>, b@y.co'), ['ada@x.com', 'b@y.co']);
+  assert.deepEqual(splitAddresses(''), []);
 });
 
 test('cost estimates order the models sensibly', () => {

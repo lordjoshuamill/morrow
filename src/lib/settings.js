@@ -1,3 +1,7 @@
+import { BUILT_IN_CLIENT_ID } from '../config.js';
+
+export const VERSION = 4;
+
 export const PROVIDERS = {
   ollama: { name: 'Ollama', note: 'Free and open source. Runs a model you choose on this computer.' },
   chrome: { name: "Chrome's built-in AI", note: "Free. Google's Gemini Nano, built into Chrome. Needs about 16 GB of memory and 22 GB of free disk." },
@@ -14,35 +18,118 @@ export const DEFAULT_MODEL = 'claude-opus-5-5';
 
 export const SWATCHES = ['#C2410C', '#B45309', '#4D7C0F', '#0F766E', '#1D4ED8', '#7C3AED', '#BE185D', '#57534E'];
 
-export const DEFAULT_LABELS = [
-  { name: 'Important', color: '#C2410C', description: 'Mail from a real person that needs my attention or a decision soon.' },
-  { name: 'Clients', color: '#1D4ED8', description: 'Client and project work: briefs, feedback, approvals, deliverables.' },
-  { name: 'Money', color: '#4D7C0F', description: 'Invoices, payments, quotes, bank and billing mail.' },
-  { name: 'Updates', color: '#0F766E', description: 'Useful updates I should know about but needn\'t act on.' },
-  { name: 'Newsletters', color: '#7C3AED', description: 'Newsletters, digests and reading.' },
-  { name: 'Notifications', color: '#57534E', description: 'Automatic notices, receipts, sign-in alerts and promotions.' },
+// Every email gets exactly one status. Waiting is set by Morrow, not the AI.
+export const STATUSES = ['needs_reply', 'todo', 'fyi', 'promotion'];
+export const STATUS_KEYS = [...STATUSES, 'waiting'];
+
+export const DEFAULT_STATUS_LABELS = {
+  needs_reply: { name: '↩️ Needs Reply', color: '#C2410C', description: 'A real person is waiting on an answer from me.' },
+  todo: { name: '📋 To Do', color: '#1D4ED8', description: 'I need to do something, but not write back: pay, sign, book, read closely, decide.' },
+  fyi: { name: '📌 FYI', color: '#0F766E', description: 'Worth knowing, nothing to do: updates, confirmations, mail where I am only copied.' },
+  promotion: { name: '🏷️ Promotion', color: '#7C3AED', description: 'Marketing, sales pitches, newsletters and offers.' },
+  waiting: { name: '⏳ Waiting', color: '#B45309', description: 'I wrote last and am waiting for an answer.' },
+};
+
+export const DEFAULT_SMART_LABELS = [
+  { name: '💰 Finance & Invoices', color: '#4D7C0F', description: 'Payments, invoices, receipts, subscriptions, anything for accounting.' },
+  { name: '📅 Calendar', color: '#1D4ED8', description: 'Meeting invites, schedule changes, event confirmations.' },
+  { name: '🔔 App Notifications', color: '#57534E', description: 'Automatic notices from apps and services, sign-in alerts.' },
 ];
 
+export const VOICE_PRESETS = {
+  friendly: { name: 'Friendly', text: 'Warm and friendly. Plain words, a little personal, never gushing.' },
+  professional: { name: 'Professional', text: 'Polite and professional. Clear, complete sentences. No slang.' },
+  brief: { name: 'Brief', text: 'Very brief. One to three short sentences. Straight to the point.' },
+};
+
+export const CHECK_OPTIONS = [5, 15, 30, 60, 120];
+export const IMPORT_OPTIONS = [7, 30, 90];
+
 export const DEFAULTS = {
+  version: VERSION,
   anthropicKey: '',
   googleClientId: '',
   account: '',
+  onboarded: false,
+  styleSkipped: false,
   provider: 'ollama',
   model: DEFAULT_MODEL,
   ollamaUrl: 'http://localhost:11434',
   ollamaModel: '',
-  labels: DEFAULT_LABELS,
+  statusLabels: DEFAULT_STATUS_LABELS,
+  smartLabels: DEFAULT_SMART_LABELS,
+  instructions: [],
+  // Filters: { field: 'from' | 'subject' | 'any', contains, target: 'status:todo' | 'smart:<name>' }
   rules: [],
-  voice: { name: '', signOff: '', notes: 'Warm, direct and brief. Plain words. No filler.', sample: '' },
-  everyMinutes: 120,
+  voice: { preset: 'friendly', name: '', signOff: '', notes: '', sample: '' },
+  everyMinutes: 0, // 0 means the provider's default
+  importDays: 30,
+  followUps: true,
+  followUpDays: 3,
   digestTime: '07:30',
   dailyCap: 60,
   paused: false,
 };
 
-export function withDefaults(saved = {}) {
-  return { ...DEFAULTS, ...saved, voice: { ...DEFAULTS.voice, ...(saved.voice || {}) } };
+const OLD_DEFAULT_LABELS = ['important', 'clients', 'money', 'updates', 'newsletters', 'notifications'];
+// Where 0.3 filters pointed at the old default labels.
+const OLD_LABEL_TARGETS = {
+  important: 'status:todo',
+  clients: 'status:todo',
+  money: `smart:${DEFAULT_SMART_LABELS[0].name}`,
+  updates: 'status:fyi',
+  newsletters: 'status:promotion',
+  notifications: `smart:${DEFAULT_SMART_LABELS[2].name}`,
+};
+
+const clone = (o) => JSON.parse(JSON.stringify(o));
+
+// Settings saved by Morrow 0.3 and earlier: flat labels under "Morrow/", rules that point at a label.
+function migrate(saved) {
+  const out = { ...saved };
+  if (Array.isArray(saved.labels)) {
+    const kept = saved.labels.filter((l) => l?.name && !OLD_DEFAULT_LABELS.includes(l.name.toLowerCase()));
+    out.smartLabels = kept.length ? kept.map(({ name, color, description }) => ({ name, color, description: description || '' })) : clone(DEFAULT_SMART_LABELS);
+    out.rules = (saved.rules || []).map((r) => {
+      const key = String(r.label || '').toLowerCase();
+      const target = OLD_LABEL_TARGETS[key] || (kept.some((l) => l.name === r.label) ? `smart:${r.label}` : 'status:fyi');
+      return { field: r.field || 'from', contains: r.contains || '', target };
+    });
+  }
+  delete out.labels;
+  // The old schedule (every 1 to 8 hours, 2 by default) gives way to the near-real-time default.
+  // Someone who picked hourly keeps it.
+  out.everyMinutes = saved.everyMinutes === 60 ? 60 : 0;
+  if (saved.voice && saved.voice.notes === 'Warm, direct and brief. Plain words. No filler.') out.voice = { ...saved.voice, notes: '' };
+  // Anyone already connected has been through setup.
+  if (saved.onboarded === undefined) out.onboarded = !!saved.account;
+  out.version = VERSION;
+  return out;
 }
+
+export function withDefaults(saved = {}) {
+  const s = saved && (saved.version || 0) < VERSION && Object.keys(saved).length ? migrate(saved) : { ...(saved || {}) };
+  const statusLabels = {};
+  for (const k of STATUS_KEYS) statusLabels[k] = { ...DEFAULT_STATUS_LABELS[k], ...(s.statusLabels?.[k] || {}) };
+  return {
+    ...clone(DEFAULTS),
+    ...s,
+    version: VERSION,
+    statusLabels,
+    smartLabels: Array.isArray(s.smartLabels) ? s.smartLabels : clone(DEFAULT_SMART_LABELS),
+    instructions: Array.isArray(s.instructions) ? s.instructions.filter((x) => String(x).trim()) : [],
+    rules: Array.isArray(s.rules) ? s.rules : [],
+    voice: { ...DEFAULTS.voice, ...(s.voice || {}) },
+  };
+}
+
+export const clientIdOf = (s) => s.googleClientId || BUILT_IN_CLIENT_ID;
+
+// Free providers check every 5 minutes, Claude every 15, unless the user picked a time.
+export const checkMinutes = (s) => s.everyMinutes || (s.provider === 'claude' ? 15 : 5);
+
+// The daily cap only matters when each email costs money.
+export const usesCap = (s) => s.provider === 'claude';
 
 export function aiReady(s) {
   if (s.provider === 'claude') return !!s.anthropicKey;

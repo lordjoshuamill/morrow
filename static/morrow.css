@@ -15,6 +15,7 @@
   --accent-ink: #ffffff;
   --urgent: #b42318;
   --ok: #3f6b2f;
+  --warn: #8a5a00;
   --font: "Instrument Sans", "Segoe UI", system-ui, sans-serif;
   --display: "Instrument Sans", "Segoe UI", system-ui, sans-serif;
   color-scheme: light dark;
@@ -30,6 +31,7 @@
     --accent-ink: #0d1430;
     --urgent: #ff8a80;
     --ok: #9fcf8a;
+    --warn: #e7b65c;
   }
 }
 * { box-sizing: border-box; }

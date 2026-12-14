@@ -96,3 +96,19 @@ export function parseMessage(msg) {
     internalDate: Number(msg.internalDate || 0),
   };
 }
+
+// "A <a@x.com>, b@y.com" -> ['a@x.com', 'b@y.com']. Commas inside quoted names are kept together.
+export function splitAddresses(value = '') {
+  const out = [];
+  let cur = '';
+  let quoted = false;
+  for (const ch of String(value)) {
+    if (ch === '"') quoted = !quoted;
+    if (ch === ',' && !quoted) {
+      out.push(cur);
+      cur = '';
+    } else cur += ch;
+  }
+  out.push(cur);
+  return out.map((a) => parseAddress(a).email).filter((e) => e.includes('@'));
+}
