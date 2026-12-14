@@ -186,7 +186,8 @@ export function tidy(state) {
 }
 
 // One sorting pass.
-export async function runCycle({ gmail, decide, settings, state, now = Date.now(), myEmail = '', onProgress = async () => {} }) {
+// shouldStop is checked before each email, so Pause takes effect within one email.
+export async function runCycle({ gmail, decide, settings, state, now = Date.now(), myEmail = '', onProgress = async () => {}, shouldStop = () => false }) {
   state = normalizeState(state);
   newDay(state, now);
   const ctx = { gmail, decide, settings, state, now, myEmail };
@@ -199,7 +200,9 @@ export async function runCycle({ gmail, decide, settings, state, now = Date.now(
   const results = [];
   let error = null;
 
+  let paused = false;
   for (const [n, ref] of batch.entries()) {
+    if (await shouldStop()) { paused = true; break; }
     try {
       const item = await sortOne(ctx, ref.id, { onError: (e) => (error = e) });
       if (item) results.push(item);
@@ -214,7 +217,7 @@ export async function runCycle({ gmail, decide, settings, state, now = Date.now(
 
   // Threads marked Needs Reply by hand, then Waiting and follow-ups.
   const extra = { manual: [], followUps: [] };
-  if (!error || !stopsPass(error)) {
+  if (!paused && (!error || !stopsPass(error))) {
     try {
       extra.manual = await manualDrafts(ctx);
       extra.followUps = await followUps(ctx);
@@ -236,5 +239,6 @@ export async function runCycle({ gmail, decide, settings, state, now = Date.now(
     error,
     waiting: Math.max(0, fresh.length - batch.length),
     capReached: space === 0 || fresh.length > space,
+    paused,
   };
 }

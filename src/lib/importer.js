@@ -9,7 +9,7 @@ export function startImport(state, days, now = Date.now()) {
 }
 
 // One batch. Mail older than seven days is labeled only (processEmail checks its age).
-export async function importStep({ gmail, decide, settings, state, now = Date.now(), myEmail = '', batch = IMPORT_BATCH, onProgress = async () => {} }) {
+export async function importStep({ gmail, decide, settings, state, now = Date.now(), myEmail = '', batch = IMPORT_BATCH, onProgress = async () => {}, shouldStop = () => false }) {
   state = normalizeState(state);
   newDay(state, now);
   const imp = state.import;
@@ -24,8 +24,15 @@ export async function importStep({ gmail, decide, settings, state, now = Date.no
   let finishedPage = true;
   let error = null;
   const results = [];
+  let paused = false;
   for (const ref of page.messages) {
     if (!seen.has(ref.id)) {
+      if (await shouldStop()) {
+        // Paused: keep this page's place and carry on from here on resume.
+        paused = true;
+        finishedPage = false;
+        break;
+      }
       if (space <= 0) {
         finishedPage = false;
         break;
@@ -60,5 +67,5 @@ export async function importStep({ gmail, decide, settings, state, now = Date.no
   imp.total = Math.max(imp.total, imp.done);
   tidy(state);
   state.lastError = error ? String(error.message || error) : '';
-  return { state, results, error, stopped: !!error && stopsPass(error), capReached: !finishedPage && !error };
+  return { state, results, error, stopped: !!error && stopsPass(error), capReached: !finishedPage && !error && !paused, paused };
 }

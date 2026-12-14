@@ -442,7 +442,21 @@ function sortWords() {
   const p = ui.state.progress;
   return ui.sorting || ui.status.running ? (p?.total ? `Sorting ${p.done} of ${p.total}` : 'Sorting') : 'Sort now';
 }
+const PAUSE_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6v12M15 6v12"/></svg>';
+const PLAY_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.5v13l10.5-6.5z"/></svg>';
+function renderPauseButton() {
+  const p = $('#pause');
+  const paused = !!ui.settings.paused;
+  p.innerHTML = paused ? PLAY_ICON : PAUSE_ICON; // Morrow's own fixed icons.
+  p.title = paused ? 'Resume sorting' : 'Pause sorting';
+  p.setAttribute('aria-label', p.title);
+  p.setAttribute('aria-pressed', String(paused));
+  p.classList.toggle('on', paused);
+  p.hidden = !ui.settings.account;
+}
+
 function renderSortButton() {
+  renderPauseButton();
   const b = $('#sort');
   const running = ui.sorting || ui.status.running;
   b.disabled = running;
@@ -1269,6 +1283,7 @@ $('#search').addEventListener('input', (e) => {
 });
 
 $('#settings').onclick = () => (ui.place === 'settings' ? closeSettings() : openSettings());
+$('#pause').onclick = () => setPaused(!ui.settings.paused);
 $('#today').onclick = () => {
   if (ui.view) back();
   ui.tab = ui.tab === 'today' ? 'all' : 'today';
@@ -1548,7 +1563,7 @@ function layoutFull() {
   document.title = 'Morrow';
   $('#expand').hidden = true;
   // Title bar: the app's name, then a round sort button and the avatar, as in Apple's own apps.
-  $('.top .actions').append($('#today'), $('#sort'), $('#settings'));
+  $('.top .actions').append($('#today'), $('#pause'), $('#sort'), $('#settings'));
   $('#today').hidden = true;
   $('#sort').className = 'icon-btn sort-btn';
   $('#date').classList.add('eyebrow');

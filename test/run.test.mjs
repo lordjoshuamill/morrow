@@ -155,3 +155,15 @@ test('no second draft in a thread Morrow already drafted for the same or a newer
   const again = await run(gmail, async () => reply(), { state });
   assert.equal(again.results.find((r) => r.id === '2').draftId !== '', true);
 });
+
+test('Pause stops a check between emails and skips the drafting extras', async () => {
+  const { runCycle, freshState } = await import('../src/lib/run.js');
+  const { withDefaults } = await import('../src/lib/settings.js');
+  const { fakeGmail, mail, NOW } = await import('./fake-gmail.mjs');
+  const gmail = fakeGmail(Array.from({ length: 6 }, (_, i) => mail(`p${i}`, { date: NOW - 3600e3 - i * 60e3 })));
+  let n = 0;
+  const decide = async () => ({ status: 'fyi', smartLabel: '', needsReply: false, priority: 'normal', summary: '' });
+  const out = await runCycle({ gmail, decide, settings: withDefaults({}), state: freshState(), now: NOW, shouldStop: () => n++ >= 2 });
+  assert.equal(out.paused, true);
+  assert.equal(out.results.length, 2);
+});

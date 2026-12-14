@@ -469,3 +469,6 @@ body.full.in-settings #overview, body.full.in-settings .reader { display: none !
 .import-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .import-pause { height: 28px; padding: 0 12px; flex: none; }
 .import.paused .meter i { background: var(--text-3); }
+#pause svg path { stroke-width: 2.2; }
+#pause.on { color: var(--accent); background: var(--accent-soft); }
+#pause.on svg path { fill: currentColor; stroke-linejoin: round; }

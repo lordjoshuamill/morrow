@@ -339,6 +339,9 @@ async function finish(state, drafts, error) {
   await setBadge(state);
 }
 
+// Pause stops a pass between emails. A Sort now made while paused runs once to the end.
+const isPaused = async () => !!(await getSettings()).paused;
+
 function sortNow() {
   return exclusive(async () => {
     const settings = await getSettings();
@@ -352,7 +355,7 @@ function sortNow() {
       }
       await wakeNow(state);
       const started = Date.now();
-      const out = await runCycle({ gmail: makeGmail(), decide: makeDecider(settings), settings, state, myEmail: myEmailOf(settings), onProgress: saver });
+      const out = await runCycle({ gmail: makeGmail(), decide: makeDecider(settings), settings, state, myEmail: myEmailOf(settings), onProgress: saver, shouldStop: async () => !settings.paused && (await isPaused()) });
       state = out.state;
       log.info(`Check done: ${out.results.length} sorted, ${out.drafts} drafts, ${out.waiting} waiting`, { ms: Date.now() - started, ai: aiName(settings) });
       if (out.error) logFailure('Check', out.error);
@@ -393,7 +396,7 @@ function importNow() {
     if (settings.paused) return { ok: true, paused: true, import: state.import };
     if (await needsSetup(settings, state)) return { ok: false, error: state.lastError };
     try {
-      const out = await importStep({ gmail: makeGmail(), decide: makeDecider(settings), settings, state, myEmail: myEmailOf(settings), onProgress: saver });
+      const out = await importStep({ gmail: makeGmail(), decide: makeDecider(settings), settings, state, myEmail: myEmailOf(settings), onProgress: saver, shouldStop: isPaused });
       state = out.state;
       log.info(`Older mail: ${out.results.length} sorted, ${state.import?.done || 0} of about ${state.import?.total || 0}`);
       if (out.error) logFailure('Sorting older mail', out.error);
