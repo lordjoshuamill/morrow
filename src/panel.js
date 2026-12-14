@@ -1,21 +1,12 @@
 import { withDefaults, aiReady } from './lib/settings.js';
 import { isSmallModel } from './lib/providers/ollama.js';
+import { makeEl, relTime, statusOf, groupItems, emailView, answerView, STATUS_NAMES, DAY } from './lib/view.js';
+
+export { relTime };
 
 const $ = (s) => document.querySelector(s);
-const el = (tag, attrs = {}, ...kids) => {
-  const n = document.createElement(tag);
-  for (const [k, v] of Object.entries(attrs)) {
-    if (v == null || v === false) continue;
-    if (k === 'class') n.className = v;
-    else if (k === 'style') n.style.cssText = v;
-    else if (k.startsWith('on')) n.addEventListener(k.slice(2), v);
-    else n.setAttribute(k, v);
-  }
-  for (const k of kids.flat()) if (k != null && k !== false) n.append(k);
-  return n;
-};
+const el = makeEl(document);
 
-const DAY = 24 * 3600 * 1000;
 const DAY_START = 6;
 const DAY_END = 24;
 const pos = (ts) => {
@@ -24,117 +15,124 @@ const pos = (ts) => {
   return Math.min(100, Math.max(0, ((h - DAY_START) / (DAY_END - DAY_START)) * 100));
 };
 
-export function relTime(ts, now = Date.now()) {
-  const mins = Math.round((now - ts) / 60000);
-  if (mins < 1) return 'just now';
-  if (mins < 60) return `${mins}m ago`;
-  const hrs = Math.round(mins / 60);
-  if (hrs < 24) return `${hrs}h ago`;
-  const days = Math.round(hrs / 24);
-  if (days < 7) return new Date(ts).toLocaleDateString(undefined, { weekday: 'short' });
-  return new Date(ts).toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
-}
-
 const clock = (ts) => new Date(ts).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
 const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+const send = (msg) => chrome.runtime.sendMessage(msg).catch((e) => ({ ok: false, error: e.message }));
 
 function threadLink(threadId, account) {
   const u = account ? `?authuser=${encodeURIComponent(account)}` : '';
   return `https://mail.google.com/mail/${u}#all/${threadId}`;
 }
 
-// Items saved by Morrow 0.3 have a label instead of a status.
-const statusOf = (i) => i.status || (i.draftId ? 'needs_reply' : 'fyi');
-
+const STATUS_CHOICES = ['needs_reply', 'todo', 'fyi', 'promotion'];
+const TABS = [
+  ['all', 'All'],
+  ['needs_reply', 'Needs reply'],
+  ['todo', 'To do'],
+  ['waiting', 'Waiting'],
+  ['fyi', 'FYI'],
+];
 const QUICK = [
   ['Shorter', 'Make it shorter.'],
   ['More formal', 'Make it more formal.'],
   ['Warmer', 'Make it warmer and friendlier.'],
+  ['Say no politely', 'Say no politely and kindly.'],
+  ['Ask for more time', 'Ask politely for a little more time before giving a full answer.'],
 ];
+const SUGGEST = ['What needs me today?', 'Anything about money?', 'Summarize this week'];
 
-let openRedo = '';
-let pending = '';
+// What the panel knows. The saved state comes from storage; the rest lives only while the panel is open.
+const ui = {
+  settings: withDefaults(),
+  state: {},
+  status: {},
+  tab: 'all',
+  query: '',
+  sorting: false,
+  view: null, // { id, email, loading, error, summary, busy, saveState }
+  opened: new Set(),
+  patches: new Map(), // id -> changes shown before Gmail confirms them
+  edits: new Map(), // id -> draft text the user typed but hasn't saved
+  chat: [], // { q, a, ids, error, pending }
+};
 
-async function act(type, payload, button) {
-  pending = payload.id;
-  if (button) {
-    button.disabled = true;
-    button.textContent = 'Writing';
+function items() {
+  return (ui.state.items || []).map((i) => (ui.patches.has(i.id) ? { ...i, ...ui.patches.get(i.id) } : i));
+}
+const itemById = (id) => items().find((i) => i.id === id);
+const colorOf = (status) => ui.settings.statusLabels[status]?.color || 'var(--muted)';
+
+// ---------- Notices and the undo toast ----------
+
+function showNotice(text, button, kind = 'error') {
+  const notice = $('#notice');
+  notice.hidden = false;
+  notice.className = `notice ${kind}`;
+  notice.replaceChildren(...[el('p', {}, text), button].filter(Boolean));
+  if (ui.view) toast(text);
+}
+
+let toastTimer = 0;
+function toast(text, undo) {
+  const t = $('#toast');
+  clearTimeout(toastTimer);
+  const kids = [el('span', {}, text)];
+  if (undo) {
+    kids.push(el('button', { type: 'button', class: 'link toast-undo', onclick: () => { hideToast(); undo(); } }, 'Undo'));
   }
-  const res = await chrome.runtime.sendMessage({ type, ...payload }).catch((e) => ({ ok: false, error: e.message }));
-  pending = '';
-  if (res?.ok) openRedo = '';
-  else showNotice(res?.error || 'Morrow could not write that draft');
-  render();
+  t.replaceChildren(...kids);
+  t.hidden = false;
+  toastTimer = setTimeout(hideToast, 6000);
+}
+function hideToast() {
+  clearTimeout(toastTimer);
+  $('#toast').hidden = true;
 }
 
-function redoBox(item) {
-  const input = el('input', { placeholder: 'Or say what to change', 'aria-label': 'What to change in the draft', maxlength: '300' });
-  const go = el('button', { class: 'primary small', type: 'submit' }, 'Redo');
-  const form = el('form', { class: 'redo' },
-    el('div', { class: 'chips' }, QUICK.map(([label, instruction]) =>
-      el('button', { type: 'button', class: 'chip', onclick: (e) => act('redraft', { id: item.id, instruction }, e.currentTarget) }, label))),
-    el('div', { class: 'row' }, input, go));
-  form.onsubmit = (e) => {
-    e.preventDefault();
-    if (input.value.trim()) act('redraft', { id: item.id, instruction: input.value.trim() }, go);
-  };
-  return form;
-}
+// ---------- Actions on one email ----------
 
-function row(item, settings) {
-  const status = statusOf(item);
-  const color = settings.statusLabels[status]?.color || 'var(--muted)';
-  const busy = pending === item.id;
-  const actions = [];
-  if (item.draftId) actions.push(el('span', { class: 'mark-ok' }, 'Draft ready'));
-  if (status === 'needs_reply' && item.draftId) {
-    actions.push(el('button', { class: 'link', type: 'button', disabled: busy, 'aria-expanded': String(openRedo === item.id),
-      onclick: () => { openRedo = openRedo === item.id ? '' : item.id; render(); } }, busy ? 'Writing' : 'Redo draft'));
-  } else if (!item.draftId && status !== 'promotion') {
-    actions.push(el('button', { class: 'link', type: 'button', disabled: busy, onclick: (e) => act('draftReply', { id: item.id }, e.currentTarget) }, busy ? 'Writing' : 'Draft reply'));
+// Run a Gmail action, showing its result straight away and putting it right if Gmail says no.
+async function act(type, id, patch, { toastText, undo } = {}) {
+  if (patch) ui.patches.set(id, { ...(ui.patches.get(id) || {}), ...patch });
+  if (toastText) toast(toastText, undo);
+  rerender();
+  const res = await send({ type, id, ...(patch?.status && type === 'setStatus' ? { status: patch.status } : {}) });
+  ui.patches.delete(id);
+  if (!res?.ok) {
+    hideToast();
+    showNotice(res?.error || 'Morrow could not do that');
   }
-  return el('li', {},
-    el('a', { href: threadLink(item.threadId, settings.account), target: '_blank', rel: 'noopener', title: 'Open in Gmail' },
-      el('span', { class: 'bar', style: `background:${color}` }),
-      el('span', { class: 'who' }, item.from || 'Unknown sender'),
-      el('span', { class: 'when num' }, relTime(item.date || item.at)),
-      el('span', { class: 'subject' }, item.subject),
-      item.summary ? el('span', { class: 'summary' }, item.summary) : null),
-    el('div', { class: 'item-actions' }, item.smartLabel ? el('span', { class: 'tag' }, item.smartLabel) : null, actions),
-    openRedo === item.id && !busy ? redoBox(item) : null);
+  await load();
+  return res;
 }
 
-function waitingRow(w, settings, now = Date.now()) {
-  const days = Math.max(0, Math.floor((now - w.since) / DAY));
-  const to = (w.to || '').replace(/<[^>]+>/g, '').replace(/"/g, '').split(',')[0].trim() || 'Someone';
-  return el('li', {},
-    el('a', { href: threadLink(w.threadId, settings.account), target: '_blank', rel: 'noopener', title: 'Open in Gmail' },
-      el('span', { class: 'bar', style: `background:${settings.statusLabels.waiting.color}` }),
-      el('span', { class: 'who' }, to),
-      el('span', { class: 'when num' }, days ? `${plural(days, 'day')}` : 'today'),
-      el('span', { class: 'subject' }, w.subject || '(no subject)')),
-    el('div', { class: 'item-actions' }, w.followUpDraftId ? el('span', { class: 'mark-ok' }, 'Follow-up drafted') : el('span', { class: 'muted small' }, days ? `Waiting ${plural(days, 'day')} for a reply` : 'Waiting for a reply')));
+function setStatus(id, status) {
+  const before = itemById(id);
+  if (!before || statusOf(before) === status) return;
+  const prev = statusOf(before);
+  act('setStatus', id, { status, done: false }, {
+    toastText: `Moved to ${STATUS_NAMES[status]}`,
+    undo: () => (prev === 'done' ? markDone(id, { quiet: true }) : setStatus(id, prev)),
+  });
 }
 
-function list(items, make, limit) {
-  const ul = el('ul', { class: 'mail' }, items.slice(0, limit).map(make));
-  if (items.length <= limit) return [ul];
-  const more = el('button', { class: 'quiet more', type: 'button' }, `Show ${items.length - limit} more`);
-  more.onclick = () => {
-    ul.replaceChildren(...items.map(make));
-    more.remove();
-  };
-  return [ul, more];
+function archive(id) {
+  if (!itemById(id)) return;
+  leaveIfOpen(id);
+  act('archive', id, { archived: true }, { toastText: 'Archived', undo: () => act('unarchive', id, { archived: false }) });
 }
 
-function section(title, items, make, { cls = '', limit = 6, collapsed = false } = {}) {
-  const count = el('span', { class: 'num' }, String(items.length));
-  if (collapsed) {
-    return el('details', { class: `group ${cls}` }, el('summary', {}, el('h2', {}, title, count)), list(items, make, limit));
-  }
-  return el('section', { class: `group ${cls}` }, el('h2', {}, title, count), list(items, make, limit));
+function markDone(id, { quiet = false } = {}) {
+  if (!itemById(id)) return;
+  leaveIfOpen(id);
+  act('markDone', id, { done: true, archived: true }, quiet ? {} : { toastText: 'Marked done', undo: () => act('unarchive', id, { done: false, archived: false }) });
 }
+
+function leaveIfOpen(id) {
+  if (ui.view?.id === id) back();
+}
+
+// ---------- The overview ----------
 
 function drawStrip(state, nextRun) {
   const strip = $('#strip');
@@ -157,89 +155,541 @@ function headline(drafts, state, nextRun) {
   return parts.join('. ').replace('. next', ', next') + '.';
 }
 
-function showNotice(text, button) {
-  const notice = $('#notice');
-  notice.hidden = false;
-  notice.className = 'notice error';
-  notice.replaceChildren(...[el('p', {}, text), button].filter(Boolean));
-}
-
 function importBlock(imp) {
   const total = Math.max(imp.total || 0, imp.done || 0);
   const pct = total ? Math.round((imp.done / total) * 100) : 0;
   return el('section', { class: 'import', 'aria-live': 'polite' },
     el('p', {}, el('b', {}, 'Sorting your inbox: '), `${imp.done} of about ${total}`),
-    el('div', { class: 'meter', role: 'progressbar', 'aria-valuemin': '0', 'aria-valuemax': '100', 'aria-valuenow': String(pct) }, el('i', { style: `width:${pct}%` })),
+    el('div', { class: 'meter', role: 'progressbar', 'aria-label': 'Sorting progress', 'aria-valuemin': '0', 'aria-valuemax': '100', 'aria-valuenow': String(pct) }, el('i', { style: `width:${pct}%` })),
     el('p', { class: 'muted small' }, `Going back ${imp.days} days, newest first. Mail older than a week is labeled, not drafted.`));
 }
 
-async function render() {
-  // Don't pull the redo box out from under someone typing in it.
-  if (document.activeElement?.closest?.('.redo')) return;
-  const { settings: raw, state = {} } = await chrome.storage.local.get(['settings', 'state']);
-  const settings = withDefaults(raw);
-  const status = await chrome.runtime.sendMessage({ type: 'status' }).catch(() => ({}));
-  const nextRun = settings.paused ? 0 : status?.nextRun || 0;
+function row(item) {
+  const status = statusOf(item);
+  const isNew = !ui.opened.has(item.id);
+  return el('li', { class: isNew ? 'new' : '' },
+    el('button', { type: 'button', class: 'open', 'data-row': '', 'data-id': item.id, onclick: () => openEmail(item.id),
+      'aria-label': `${isNew ? 'New. ' : ''}${item.from || 'Unknown sender'}: ${item.subject || '(no subject)'}. ${STATUS_NAMES[status] || ''}${item.draftId ? ', draft ready' : ''}` },
+      el('span', { class: 'bar', style: `background:${colorOf(status)}` }),
+      el('span', { class: 'who' }, isNew ? el('i', { class: 'unread', 'aria-hidden': 'true' }) : null, item.from || 'Unknown sender'),
+      el('span', { class: 'when num' }, relTime(item.date || item.at)),
+      el('span', { class: 'subject' }, item.priority === 'urgent' ? el('span', { class: 'urgent' }, 'Urgent') : null, item.subject || '(no subject)'),
+      item.summary ? el('span', { class: 'summary' }, item.summary) : null,
+      item.draftId || item.smartLabel
+        ? el('span', { class: 'item-tags' }, item.draftId ? el('span', { class: 'mark-ok' }, 'Draft ready') : null, item.smartLabel ? el('span', { class: 'tag' }, item.smartLabel) : null)
+        : null));
+}
 
-  $('#date').textContent = new Date().toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long' });
+function waitingRow(w, now = Date.now()) {
+  const days = Math.max(0, Math.floor((now - w.since) / DAY));
+  const to = (w.to || '').replace(/<[^>]+>/g, '').replace(/"/g, '').split(',')[0].trim() || 'Someone';
+  return el('li', {},
+    el('a', { class: 'open', 'data-row': '', href: threadLink(w.threadId, ui.settings.account), target: '_blank', rel: 'noopener', title: 'Open in Gmail' },
+      el('span', { class: 'bar', style: `background:${colorOf('waiting')}` }),
+      el('span', { class: 'who' }, to),
+      el('span', { class: 'when num' }, days ? plural(days, 'day') : 'today'),
+      el('span', { class: 'subject' }, w.subject || '(no subject)'),
+      el('span', { class: 'item-tags' }, w.followUpDraftId ? el('span', { class: 'mark-ok' }, 'Follow-up drafted') : el('span', { class: 'muted' }, days ? `Waiting ${plural(days, 'day')} for a reply` : 'Waiting for a reply'))));
+}
+
+function list(rows, limit) {
+  const ul = el('ul', { class: 'mail' }, rows.slice(0, limit));
+  if (rows.length <= limit) return [ul];
+  const more = el('button', { class: 'quiet more', type: 'button' }, `Show ${rows.length - limit} more`);
+  more.onclick = () => {
+    ul.replaceChildren(...rows);
+    more.remove();
+  };
+  return [ul, more];
+}
+
+function section(title, rows, { cls = '', limit = 6, collapsed = false } = {}) {
+  const count = el('span', { class: 'num' }, String(rows.length));
+  if (collapsed) return el('details', { class: `group ${cls}` }, el('summary', {}, el('h2', {}, title, count)), list(rows, limit));
+  return el('section', { class: `group ${cls}` }, el('h2', {}, title, count), list(rows, limit));
+}
+
+function skeleton(n = 3) {
+  return el('ul', { class: 'mail skeleton', 'aria-hidden': 'true' },
+    Array.from({ length: n }, () => el('li', {}, el('span', { class: 'sk sk-who' }), el('span', { class: 'sk sk-line' }), el('span', { class: 'sk sk-line short' }))));
+}
+
+const EMPTY = {
+  all: ['A quiet inbox', 'New mail is sorted every few minutes. Tap Sort now to check straight away.'],
+  needs_reply: ['Nobody is waiting on you', 'Replies Morrow thinks you owe will show up here, with a draft ready.'],
+  todo: ['Nothing to do', 'Bills to pay, forms to sign and things to book land here.'],
+  waiting: ['Not waiting on anyone', 'Threads where you wrote last show up here until someone answers.'],
+  fyi: ['Nothing to read', 'Updates and confirmations that need nothing from you land here.'],
+};
+
+function renderTabs(groups) {
+  const counts = { all: groups.needs_reply.length + groups.todo.length + groups.waiting.length + groups.fyi.length + groups.promotion.length, ...Object.fromEntries(Object.entries(groups).map(([k, v]) => [k, v.length])) };
+  $('#tabs').replaceChildren(...TABS.map(([key, label]) =>
+    el('button', { type: 'button', role: 'tab', id: `tab-${key}`, 'aria-selected': String(ui.tab === key), 'aria-controls': 'main', tabindex: ui.tab === key ? '0' : '-1',
+      class: ui.tab === key ? 'tab on' : 'tab', onclick: () => { ui.tab = key; renderOverview(); } },
+      label, el('span', { class: 'count num' }, String(counts[key])))));
+  $('#main').setAttribute('aria-labelledby', `tab-${ui.tab}`);
+}
+
+function renderOverview() {
+  const { state } = ui;
+  const now = Date.now();
   const main = $('#main');
-  main.replaceChildren();
+  const focusedId = document.activeElement?.closest?.('#main') ? document.activeElement.dataset.id || document.activeElement.getAttribute('href') : null;
+  const groups = groupItems({ ...state, items: items() }, { now, query: ui.query });
+  renderTabs(groups);
+  const running = ui.sorting || ui.status.running;
+  $('#loading').hidden = !running;
+
+  const out = [];
+  if (state.import?.active) out.push(importBlock(state.import));
+  const make = (i) => row(i);
+  const t = ui.tab;
+  if (t === 'all') {
+    if (groups.needs_reply.length) out.push(section('Needs reply', groups.needs_reply.map(make), { cls: 'first' }));
+    if (groups.todo.length) out.push(section('To do', groups.todo.map(make)));
+    if (groups.waiting.length) out.push(section('Waiting', groups.waiting.map((w) => waitingRow(w, now))));
+    if (groups.fyi.length) out.push(section('FYI', groups.fyi.map(make), { collapsed: !ui.query, limit: 10 }));
+    if (groups.promotion.length) out.push(section('Promotions', groups.promotion.map(make), { collapsed: !ui.query, limit: 10 }));
+  } else {
+    const rows = t === 'waiting' ? groups.waiting.map((w) => waitingRow(w, now)) : groups[t].map(make);
+    if (rows.length) out.push(section(TABS.find(([k]) => k === t)[1], rows, { cls: 'first', limit: 50 }));
+  }
+  const hasRows = out.some((n) => n.classList?.contains('group'));
+  if (!hasRows && running) out.push(skeleton());
+  else if (!hasRows && !state.import?.active) {
+    const [title, text] = ui.query ? ['No matches', `Nothing in the last two weeks matches “${ui.query}”.`] : EMPTY[t];
+    out.push(el('section', { class: 'empty' }, el('h2', {}, title), el('p', { class: 'muted' }, text)));
+  }
+  main.replaceChildren(...out);
+  if (focusedId) {
+    const back = [...main.querySelectorAll('[data-row]')].find((n) => (n.dataset.id || n.getAttribute('href')) === focusedId);
+    back?.focus();
+  }
+}
+
+function renderSortButton() {
+  const b = $('#sort');
+  const running = ui.sorting || ui.status.running;
+  const p = ui.state.progress;
+  b.disabled = running;
+  b.classList.toggle('busy', running);
+  b.replaceChildren(running ? el('span', { class: 'spin', 'aria-hidden': 'true' }) : '', running ? (p?.total ? `Sorting ${p.done} of ${p.total}` : 'Sorting') : 'Sort now');
+}
+
+// ---------- The email view ----------
+
+function back() {
+  if (!ui.view) return;
+  const id = ui.view.id;
+  ui.view = null;
+  $('#detail').hidden = true;
+  $('#detail').replaceChildren();
+  $('#overview').hidden = false;
+  $('#chat').hidden = !ready();
+  renderOverview();
+  const row = document.querySelector(`#main [data-id="${CSS.escape(id)}"]`);
+  (row || $('#search')).focus();
+}
+
+async function openEmail(id) {
+  const item = itemById(id);
+  if (!item) return;
+  if (ui.view?.id && ui.view.id !== id) stashEdit();
+  ui.view = { id, email: null, loading: true, error: '', summary: '', busy: '', saveState: '' };
+  ui.opened.add(id);
+  $('#overview').hidden = true;
+  $('#chat').hidden = true;
+  $('#detail').hidden = false;
+  hideToast();
+  renderDetail();
+  scrollTo(0, 0);
+  $('#detail h2')?.focus();
+  const res = await send({ type: 'openEmail', id });
+  if (ui.view?.id !== id) return;
+  ui.view.loading = false;
+  if (res?.ok) ui.view.email = res.email;
+  else ui.view.error = res?.error || 'Morrow could not load this email';
+  renderEmailPart();
+}
+
+function stashEdit() {
+  const t = $('#draft-text');
+  if (t && ui.view && ui.view.saveState === 'dirty') ui.edits.set(ui.view.id, t.value);
+}
+
+const refs = {};
+
+function renderDetail() {
+  const v = ui.view;
+  const item = itemById(v.id);
+  if (!item) return back();
+  const d = $('#detail');
+  refs.meta = el('div', { class: 'detail-meta' });
+  refs.actions = el('div', { class: 'detail-actions' });
+  refs.summary = el('section', { class: 'summary-card', 'aria-label': 'Summary' });
+  refs.email = el('section', { class: 'email-wrap', 'aria-label': 'Email text', 'aria-busy': 'true' });
+  refs.draft = el('section', { class: 'draft', 'aria-label': 'Draft reply' });
+  d.replaceChildren(
+    el('div', { class: 'detail-nav' },
+      el('button', { type: 'button', class: 'quiet back', onclick: back, 'aria-label': 'Back to inbox', title: 'Back (Esc)' }, el('span', { 'aria-hidden': 'true' }, '←'), 'Inbox'),
+      el('a', { class: 'button small', href: threadLink(item.threadId, ui.settings.account), target: '_blank', rel: 'noopener' }, 'Open in Gmail')),
+    el('h2', { class: 'detail-subject', tabindex: '-1' }, item.subject || '(no subject)'),
+    refs.meta, refs.actions, refs.summary, refs.email, refs.draft);
+  renderDetailMeta();
+  renderSummary();
+  renderEmailPart();
+  renderDraft();
+}
+
+function chip(text, color, cls = '') {
+  return el('span', { class: `chip-label ${cls}` }, color ? el('i', { class: 'dot', style: `background:${color}`, 'aria-hidden': 'true' }) : null, text);
+}
+
+function renderDetailMeta() {
+  const item = itemById(ui.view.id);
+  if (!item) return;
+  const status = statusOf(item);
+  const when = item.date || item.at;
+  refs.meta.replaceChildren(...[
+    chip(STATUS_NAMES[status] || 'Sorted', colorOf(status), 'status'),
+    item.smartLabel ? chip(item.smartLabel, '', 'smart') : null,
+    item.priority === 'urgent' ? chip('Urgent', '', 'urgent') : null,
+    el('span', { class: 'muted small when', title: when ? new Date(when).toLocaleString() : '' }, relTime(when)),
+  ].filter(Boolean));
+  const statusBtns = STATUS_CHOICES.map((s) =>
+    el('button', { type: 'button', class: `seg${status === s ? ' on' : ''}`, 'aria-pressed': String(status === s), onclick: () => setStatus(item.id, s) },
+      el('i', { class: 'dot', style: `background:${colorOf(s)}`, 'aria-hidden': 'true' }), STATUS_NAMES[s]));
+  refs.actions.replaceChildren(
+    el('div', { class: 'segs', role: 'group', 'aria-label': 'Status' }, statusBtns),
+    el('div', { class: 'row-btns' },
+      el('button', { type: 'button', class: 'small', onclick: () => archive(item.id), title: 'Archive (e)' }, 'Archive'),
+      status === 'needs_reply' || status === 'todo' ? el('button', { type: 'button', class: 'small', onclick: () => markDone(item.id) }, 'Mark done') : null));
+}
+
+function renderSummary() {
+  const item = itemById(ui.view.id);
+  const text = ui.view.summary || item?.summary || '';
+  refs.summary.replaceChildren(
+    el('p', { class: 'eyebrow' }, ui.view.summary ? 'Summary' : 'In short'),
+    ui.view.busy === 'summarize' ? el('p', { class: 'muted' }, 'Summarizing…') : el('p', {}, text || 'No summary yet.'));
+}
+
+function renderEmailPart() {
+  const v = ui.view;
+  if (!v || !refs.email) return;
+  refs.email.setAttribute('aria-busy', String(v.loading));
+  if (v.loading) refs.email.replaceChildren(el('div', { class: 'skeleton-block' }, el('span', { class: 'sk sk-line' }), el('span', { class: 'sk sk-line' }), el('span', { class: 'sk sk-line short' })));
+  else if (v.error) refs.email.replaceChildren(el('p', { class: 'muted' }, v.error));
+  else refs.email.replaceChildren(emailView(document, v.email));
+}
+
+function saveLabel(s) {
+  return { dirty: 'Unsaved changes', saving: 'Saving…', saved: 'Saved', writing: 'Writing…' }[s] || '';
+}
+
+function renderDraft() {
+  const v = ui.view;
+  const item = itemById(v.id);
+  if (!item) return;
+  const busy = !!v.busy;
+  const hasDraft = !!(item.draftId || item.draftText);
+  const kids = [el('div', { class: 'draft-head' }, el('h3', {}, 'Draft reply'), el('span', { class: `save-state ${v.saveState}`, id: 'save-state', 'aria-live': 'polite' }, saveLabel(v.busy === 'redraft' || v.busy === 'draft' ? 'writing' : v.saveState)))];
+  if (hasDraft) {
+    const text = el('textarea', { id: 'draft-text', rows: '7', 'aria-label': 'Draft reply text', spellcheck: 'true', disabled: busy || undefined });
+    text.value = ui.edits.get(v.id) ?? item.draftText ?? '';
+    if (ui.edits.has(v.id)) v.saveState = 'dirty';
+    text.addEventListener('input', () => {
+      v.saveState = 'dirty';
+      ui.edits.set(v.id, text.value);
+      updateSaveState();
+    });
+    text.addEventListener('keydown', (e) => {
+      if ((e.metaKey || e.ctrlKey) && e.key === 's') {
+        e.preventDefault();
+        saveDraft();
+      }
+    });
+    kids.push(text, el('div', { class: 'draft-foot' },
+      el('button', { type: 'button', class: 'primary', id: 'save-draft', onclick: saveDraft, disabled: busy || undefined }, 'Save to Gmail'),
+      el('span', { class: 'muted small' }, 'Saved in the thread. Morrow never sends.')));
+  } else {
+    kids.push(el('div', { class: 'no-draft' },
+      el('p', { class: 'muted' }, busy ? 'Writing a reply…' : 'No draft yet.'),
+      el('button', { type: 'button', class: 'primary', onclick: writeReply, disabled: busy || undefined }, busy ? 'Writing' : 'Write a reply')));
+  }
+  kids.push(askMorrowBox(item, busy));
+  refs.draft.replaceChildren(...kids);
+  updateSaveState();
+}
+
+function updateSaveState() {
+  const s = $('#save-state');
+  if (!s || !ui.view) return;
+  const state = ui.view.busy === 'redraft' || ui.view.busy === 'draft' ? 'writing' : ui.view.saveState;
+  s.textContent = saveLabel(state);
+  s.className = `save-state ${state}`;
+}
+
+function askMorrowBox(item, busy) {
+  const input = el('input', { id: 'ask-morrow', placeholder: 'Or say what to change', 'aria-label': 'Ask Morrow to change the draft', maxlength: '300', autocomplete: 'off', disabled: busy || undefined });
+  const go = el('button', { class: 'primary small', type: 'submit', disabled: busy || undefined }, 'Rewrite');
+  const form = el('form', { class: 'ask-morrow' },
+    el('p', { class: 'eyebrow' }, 'Ask Morrow'),
+    el('div', { class: 'chips' },
+      QUICK.map(([label, instruction]) => el('button', { type: 'button', class: 'chip', disabled: busy || undefined, onclick: () => rewrite(instruction) }, label)),
+      el('button', { type: 'button', class: 'chip alt', disabled: busy || undefined, onclick: summarizeOne }, 'Summarize')),
+    el('div', { class: 'row' }, input, go));
+  form.onsubmit = (e) => {
+    e.preventDefault();
+    if (input.value.trim()) rewrite(input.value.trim());
+  };
+  return form;
+}
+
+async function busyCall(kind, msg, done) {
+  const v = ui.view;
+  v.busy = kind;
+  renderDraft();
+  if (kind === 'summarize') renderSummary();
+  const res = await send(msg);
+  if (ui.view !== v) return;
+  v.busy = '';
+  if (res?.ok) done(res);
+  else toast(res?.error || 'Morrow could not do that');
+  renderDraft();
+  renderSummary();
+}
+
+function rewrite(instruction) {
+  const id = ui.view.id;
+  const previous = $('#draft-text')?.value;
+  busyCall('redraft', { type: 'redraft', id, instruction, previous }, () => {
+    ui.edits.delete(id);
+    ui.view.saveState = '';
+    const box = $('#ask-morrow');
+    if (box) box.value = '';
+    toast('New draft saved to Gmail');
+  });
+}
+
+function writeReply() {
+  const id = ui.view.id;
+  busyCall('draft', { type: 'draftReply', id }, () => toast('Draft saved to Gmail'));
+}
+
+function summarizeOne() {
+  busyCall('summarize', { type: 'summarize', id: ui.view.id }, (res) => (ui.view.summary = res.summary));
+}
+
+async function saveDraft() {
+  const v = ui.view;
+  const t = $('#draft-text');
+  if (!v || !t || v.busy) return;
+  const text = t.value;
+  v.saveState = 'saving';
+  updateSaveState();
+  const res = await send({ type: 'saveDraft', id: v.id, text });
+  if (ui.view !== v) return;
+  if (res?.ok) {
+    if (t.value === text) {
+      ui.edits.delete(v.id);
+      v.saveState = 'saved';
+    } else v.saveState = 'dirty';
+  } else {
+    v.saveState = 'dirty';
+    toast(res?.error || 'Morrow could not save the draft');
+  }
+  updateSaveState();
+}
+
+// ---------- Ask about your inbox ----------
+
+function renderChat() {
+  const log = $('#chat-log');
+  const all = ui.state.items || [];
+  log.replaceChildren(...ui.chat.map((t) => el('div', { class: 'turn' },
+    el('p', { class: 'q' }, t.q),
+    t.pending ? el('p', { class: 'muted thinking' }, el('span', { class: 'spin', 'aria-hidden': 'true' }), 'Looking through your inbox…')
+      : t.error ? el('p', { class: 'chat-error' }, t.error)
+        : answerView(document, t.a, t.ids.map((id) => all.find((i) => i.id === id)).filter(Boolean), openEmail))));
+  if (ui.chat.length) log.append(el('button', { type: 'button', class: 'link clear', onclick: () => { ui.chat = []; renderChat(); } }, 'Clear'));
+  log.hidden = !ui.chat.length;
+  $('#chat-suggest').replaceChildren(...(ui.chat.length ? [] : SUGGEST.map((q) => el('button', { type: 'button', class: 'chip', onclick: () => askInbox(q) }, q))));
+  log.scrollTop = log.scrollHeight;
+}
+
+async function askInbox(question) {
+  const q = String(question || '').trim();
+  if (!q || ui.chat.some((t) => t.pending)) return;
+  const history = ui.chat.filter((t) => t.a).slice(-4).map((t) => ({ q: t.q, a: t.a }));
+  const turn = { q, pending: true, ids: [] };
+  ui.chat = [...ui.chat, turn].slice(-12);
+  $('#ask-input').value = '';
+  renderChat();
+  const res = await send({ type: 'ask', question: q, history });
+  turn.pending = false;
+  if (res?.ok) Object.assign(turn, { a: res.answer, ids: res.itemIds || [] });
+  else turn.error = res?.error || 'Morrow could not answer that';
+  renderChat();
+}
+
+$('#ask-form').onsubmit = (e) => {
+  e.preventDefault();
+  askInbox($('#ask-input').value);
+};
+
+// ---------- Loading and rendering ----------
+
+const ready = () => aiReady(ui.settings) && !!ui.settings.account;
+
+async function load() {
+  const { settings: raw, state = {} } = await chrome.storage.local.get(['settings', 'state']);
+  ui.settings = withDefaults(raw);
+  ui.state = state;
+  for (const id of state.opened || []) ui.opened.add(id);
+  ui.status = (await send({ type: 'status' })) || {};
+  rerender();
+}
+
+function rerender() {
+  renderSortButton();
+  if (ui.view) {
+    if (!itemById(ui.view.id)) return back();
+    renderDetailMeta();
+    // Leave the editor alone while someone is typing or has unsaved changes.
+    if (ui.view.saveState !== 'dirty' && !document.activeElement?.closest?.('.draft')) renderDraft();
+    return;
+  }
+  renderPage();
+}
+
+function renderPage() {
+  const { settings, state } = ui;
+  const nextRun = settings.paused ? 0 : ui.status?.nextRun || 0;
+  $('#date').textContent = new Date().toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long' });
   $('#notice').hidden = true;
 
-  if (!aiReady(settings) || !settings.account) {
+  if (!ready()) {
     $('#line').textContent = 'Not set up yet.';
-    main.append($('#setup').content.cloneNode(true));
-    main.querySelector('[data-open-settings]').onclick = () => chrome.runtime.openOptionsPage();
+    $('#tools').hidden = true;
+    $('#chat').hidden = true;
+    $('#main').replaceChildren($('#setup').content.cloneNode(true));
+    $('#main').querySelector('[data-open-settings]').onclick = () => chrome.runtime.openOptionsPage();
     drawStrip({}, 0);
     return;
   }
+  $('#tools').hidden = false;
+  $('#chat').hidden = false;
 
   if (state.needsAuth) showNotice('Gmail needs you to sign in again.', el('button', { onclick: () => chrome.runtime.openOptionsPage() }, 'Reconnect Gmail'));
   else if (state.lastError) showNotice(`The last check stopped: ${state.lastError}`);
   else if (settings.provider === 'ollama' && isSmallModel(settings.ollamaModel)) {
-    showNotice(`${settings.ollamaModel} is a very small model, so labels and drafts will be rough. Pick a bigger one, such as qwen2.5:3b, in Settings.`, el('button', { onclick: () => chrome.runtime.openOptionsPage() }, 'Open settings'));
-    $('#notice').className = 'notice';
+    showNotice(`${settings.ollamaModel} is a very small model, so labels and drafts will be rough. Pick a bigger one, such as qwen2.5:3b, in Settings.`, el('button', { onclick: () => chrome.runtime.openOptionsPage() }, 'Open settings'), '');
   }
-
-  const now = Date.now();
-  const waiting = Object.values(state.waiting || {}).sort((a, b) => a.since - b.since);
-  const waitingThreads = new Set(waiting.map((w) => w.threadId));
-  const recent = (state.items || [])
-    .filter((i) => !i.skipped && (i.date || i.at) >= now - 14 * DAY)
-    .sort((a, b) => (b.date || b.at) - (a.date || a.at));
-  const by = (s) => recent.filter((i) => statusOf(i) === s);
-  const urgentFirst = (a, b) => (b.priority === 'urgent') - (a.priority === 'urgent');
-  const needsReply = by('needs_reply').filter((i) => !waitingThreads.has(i.threadId)).sort(urgentFirst);
-  const todo = by('todo').sort(urgentFirst);
-  const fyi = by('fyi');
-
-  $('#line').textContent = headline(needsReply.filter((i) => i.draftId).length, state, nextRun);
+  const drafts = groupItems({ ...state, items: items() }).needs_reply.filter((i) => i.draftId).length;
+  $('#line').textContent = headline(drafts, state, nextRun);
   drawStrip(state, nextRun);
-  if (state.import?.active) main.append(importBlock(state.import));
-
-  const make = (i) => row(i, settings);
-  if (needsReply.length) main.append(section('Needs reply', needsReply, make, { cls: 'first' }));
-  if (todo.length) main.append(section('To do', todo, make));
-  if (waiting.length) main.append(section('Waiting', waiting, (w) => waitingRow(w, settings, now)));
-  if (fyi.length) main.append(section('FYI', fyi, make, { collapsed: true, limit: 10 }));
-  if (!needsReply.length && !todo.length && !waiting.length && !fyi.length && !state.import?.active) {
-    main.append(el('section', { class: 'empty' }, el('h2', {}, 'A quiet inbox'), el('p', { class: 'muted' }, 'New mail is sorted every few minutes. Tap Sort now to check straight away.')));
-  }
+  renderOverview();
+  if (!$('#chat-log').childElementCount && !$('#chat-suggest').childElementCount) renderChat();
 }
+
+// ---------- Keyboard ----------
+
+function rowsInList() {
+  return [...document.querySelectorAll('#main [data-row]')].filter((n) => n.offsetParent !== null);
+}
+
+function moveFocus(step) {
+  const rows = rowsInList();
+  if (!rows.length) return;
+  const i = rows.indexOf(document.activeElement);
+  const next = rows[i < 0 ? (step > 0 ? 0 : rows.length - 1) : Math.min(rows.length - 1, Math.max(0, i + step))];
+  next.focus();
+  next.scrollIntoView({ block: 'nearest' });
+}
+
+document.addEventListener('keydown', (e) => {
+  if (e.metaKey || e.ctrlKey || e.altKey) return;
+  const t = e.target;
+  const typing = t instanceof HTMLElement && (t.matches('input, textarea, select') || t.isContentEditable);
+  if (e.key === 'Escape') {
+    if (ui.view) {
+      e.preventDefault();
+      stashEdit();
+      back();
+    } else if (t === $('#search')) {
+      if (t.value) {
+        t.value = '';
+        ui.query = '';
+        renderOverview();
+      } else t.blur();
+    } else if (typing) t.blur();
+    return;
+  }
+  if (typing) return;
+  if (ui.view) {
+    if (e.key === 'e') {
+      e.preventDefault();
+      archive(ui.view.id);
+    } else if (e.key === 'r') {
+      e.preventDefault();
+      $('#ask-morrow')?.focus();
+    }
+    return;
+  }
+  if (!ready()) return;
+  if (e.key === '/') {
+    e.preventDefault();
+    $('#search').focus();
+  } else if (e.key === 'j' || e.key === 'ArrowDown') {
+    e.preventDefault();
+    moveFocus(1);
+  } else if (e.key === 'k' || e.key === 'ArrowUp') {
+    e.preventDefault();
+    moveFocus(-1);
+  } else if (e.key === 'e') {
+    const id = document.activeElement?.dataset?.id;
+    if (id) {
+      e.preventDefault();
+      const rows = rowsInList();
+      const next = rows[rows.indexOf(document.activeElement) + 1]?.dataset.id;
+      archive(id);
+      if (next) document.querySelector(`#main [data-id="${CSS.escape(next)}"]`)?.focus();
+    }
+  } else if (e.key === 'r') {
+    e.preventDefault();
+    $('#ask-input').focus();
+  }
+});
+
+// Arrow keys move between tabs, as tabs do.
+$('#tabs').addEventListener('keydown', (e) => {
+  if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+  e.preventDefault();
+  e.stopPropagation();
+  const i = TABS.findIndex(([k]) => k === ui.tab);
+  ui.tab = TABS[(i + (e.key === 'ArrowRight' ? 1 : TABS.length - 1)) % TABS.length][0];
+  renderOverview();
+  $(`#tab-${ui.tab}`).focus();
+});
+
+$('#search').addEventListener('input', (e) => {
+  ui.query = e.target.value.trim();
+  renderOverview();
+});
 
 $('#settings').onclick = () => chrome.runtime.openOptionsPage();
 $('#sort').onclick = async () => {
-  const b = $('#sort');
-  b.disabled = true;
-  b.textContent = 'Sorting';
-  const res = await chrome.runtime.sendMessage({ type: 'sort' }).catch((e) => ({ ok: false, error: e.message }));
-  b.disabled = false;
-  b.textContent = 'Sort now';
-  await render();
+  ui.sorting = true;
+  rerender();
+  const res = await send({ type: 'sort' });
+  ui.sorting = false;
+  await load();
   if (res && !res.ok && res.error) showNotice(res.error);
 };
 
-chrome.storage.onChanged.addListener((_c, area) => area === 'local' && render());
-chrome.runtime.sendMessage({ type: 'seen' }).catch(() => {});
-render();
-setInterval(render, 60000);
+chrome.storage.onChanged.addListener((_c, area) => area === 'local' && load());
+send({ type: 'seen' });
+load();
+setInterval(load, 60000);

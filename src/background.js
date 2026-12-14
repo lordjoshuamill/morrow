@@ -1,7 +1,8 @@
 import { withDefaults, MODELS, aiReady, clientIdOf, checkMinutes } from './lib/settings.js';
 import { runCycle, freshState } from './lib/run.js';
 import { startImport, importStep } from './lib/importer.js';
-import { redraft, draftReply, learnStyle } from './lib/drafts.js';
+import { redraft, draftReply, saveDraft, learnStyle } from './lib/drafts.js';
+import { readEmail, markOpened, setStatus, archive, unarchive, markDone, summarize, ask } from './lib/inbox.js';
 import { removeDrafts, clearLabels } from './lib/cleanup.js';
 import { makeGmail as baseGmail, GmailAuthError } from './lib/gmail.js';
 import { buildAuthUrl, parseRedirect } from './lib/auth.js';
@@ -251,6 +252,24 @@ function panelDraft(fn, args) {
   });
 }
 
+// Panel actions on one email that change Gmail labels and Morrow's list. They wait their turn
+// behind a running check so the saved state is never written twice at once.
+function panelAction(fn, args) {
+  return exclusive(async () => {
+    const settings = await getSettings();
+    const out = await fn({ gmail: makeGmail(), settings, state: await getState(), ...args });
+    await setState(out.state);
+    return { ok: true, item: out.item, prev: out.prev };
+  });
+}
+
+async function openEmail(id) {
+  const email = await readEmail(makeGmail(), id);
+  // Remembering that it was opened can wait for a running check; the email can't.
+  exclusive(async () => setState(markOpened(await getState(), id))).catch(() => {});
+  return { ok: true, email };
+}
+
 async function digest() {
   const state = await getState();
   const since = Date.now() - 24 * 3600 * 1000;
@@ -319,9 +338,36 @@ chrome.runtime.onMessage.addListener((msg, _sender, reply) => {
       case 'importStep':
         return importNow();
       case 'redraft':
-        return panelDraft(redraft, { id: msg.id, instruction: String(msg.instruction || '').slice(0, 500) });
+        return panelDraft(redraft, { id: msg.id, instruction: String(msg.instruction || '').slice(0, 500), previous: typeof msg.previous === 'string' ? msg.previous : undefined });
       case 'draftReply':
         return panelDraft(draftReply, { id: msg.id });
+      case 'openEmail':
+        return openEmail(String(msg.id || ''));
+      case 'saveDraft':
+        return panelAction(saveDraft, { id: msg.id, text: String(msg.text ?? '') });
+      case 'setStatus':
+        return panelAction(setStatus, { id: msg.id, status: msg.status });
+      case 'archive':
+        return panelAction(archive, { id: msg.id });
+      case 'unarchive':
+        return panelAction(unarchive, { id: msg.id });
+      case 'markDone':
+        return panelAction(markDone, { id: msg.id });
+      case 'summarize':
+        return exclusive(async () => {
+          const settings = await getSettings();
+          const out = await summarize({ gmail: makeGmail(), decide: makeDecider(settings), state: await getState(), id: msg.id });
+          await setState(out.state);
+          return { ok: true, summary: out.summary };
+        });
+      case 'ask':
+        return exclusive(async () => {
+          const settings = await getSettings();
+          if (!aiReady(settings)) return { ok: false, error: 'Finish setup in Settings first' };
+          const out = await ask({ decide: makeDecider(settings), state: await getState(), question: msg.question, history: msg.history });
+          await setState(out.state);
+          return { ok: true, answer: out.answer, itemIds: out.itemIds };
+        });
       case 'startOver': {
         // Started from the settings page, after the user confirms. Edited drafts are kept.
         const out = await exclusive(async () => {

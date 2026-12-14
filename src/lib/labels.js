@@ -14,9 +14,12 @@ export async function labelId(gmail, state, name, refresh = false, create = true
   return state.labelIds[key] || '';
 }
 
+// Gmail's own labels, used by id. Morrow never creates a label with one of these names.
+export const SYSTEM_LABELS = new Set(['INBOX', 'UNREAD', 'STARRED', 'IMPORTANT']);
+
 async function ids(gmail, state, names, refresh, create = true) {
   const out = [];
-  for (const n of names.filter(Boolean)) out.push(await labelId(gmail, state, n, refresh, create));
+  for (const n of names.filter(Boolean)) out.push(SYSTEM_LABELS.has(n) ? n : await labelId(gmail, state, n, refresh, create));
   return out.filter(Boolean);
 }
 

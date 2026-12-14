@@ -13,10 +13,16 @@ export function mail(id, { from = 'Ada <ada@x.com>', to = 'Me <me@x.com>', cc = 
   return { id, threadId, labelIds: [...labels], internalDate: String(date), snippet: body, payload: { mimeType: 'text/plain', headers, body: { data: toBase64Url(body) } } };
 }
 
+// The text of a raw reply Morrow built.
+const bodyOf = (raw) => {
+  const text = Buffer.from(raw.replace(/-/g, '+').replace(/_/g, '/'), 'base64').toString('utf8').split('\r\n\r\n').slice(1).join('');
+  return Buffer.from(text.replace(/\r\n/g, ''), 'base64').toString('utf8').replace(/\r\n/g, '\n');
+};
+
 export function fakeGmail(messages = [], { labels = [{ id: 'INBOX', name: 'INBOX' }], now = NOW } = {}) {
   const store = [...messages];
   const allLabels = [...labels];
-  const calls = { modify: [], threadModify: [], drafts: [], created: [], deleted: [], lists: [] };
+  const calls = { modify: [], threadModify: [], drafts: [], updated: [], created: [], deleted: [], lists: [] };
   let n = 0;
   const byDateDesc = (a, b) => Number(b.internalDate) - Number(a.internalDate);
   const matches = (m, q, labelIds) => {
@@ -77,11 +83,16 @@ export function fakeGmail(messages = [], { labels = [{ id: 'INBOX', name: 'INBOX
       if (!(id in gmail.draftText)) throw Object.assign(new Error('Gmail 404'), { status: 404 });
       return { id, message: { id: `dm-${id}`, labelIds: ['DRAFT'], payload: { mimeType: 'text/plain', headers: [], body: { data: toBase64Url(gmail.draftText[id]) } } } };
     },
+    updateDraft: async (id, raw, threadId) => {
+      calls.updated.push({ id, raw, threadId });
+      if (!(id in gmail.draftText)) throw Object.assign(new Error('Gmail 404'), { status: 404 });
+      gmail.draftText[id] = bodyOf(raw);
+      return { id };
+    },
     createDraft: async (raw, threadId) => {
       const id = `d${calls.drafts.length + 1}-${threadId}`;
       calls.drafts.push({ id, raw, threadId });
-      const text = Buffer.from(raw.replace(/-/g, '+').replace(/_/g, '/'), 'base64').toString('utf8').split('\r\n\r\n').slice(1).join('');
-      gmail.draftText[id] = Buffer.from(text.replace(/\r\n/g, ''), 'base64').toString('utf8').replace(/\r\n/g, '\n');
+      gmail.draftText[id] = bodyOf(raw);
       store.push({ id: `dm-${id}`, threadId, labelIds: ['DRAFT'], internalDate: String(now), payload: { headers: [] } });
       return { id };
     },

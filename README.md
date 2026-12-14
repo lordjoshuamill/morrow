@@ -33,7 +33,13 @@ Morrow signs in with its own Google OAuth client, so there is no Google Cloud se
 - **Smart labels** you describe in plain English. The AI adds at most one per email. The defaults are `💰 Finance & Invoices`, `📅 Calendar` and `🔔 App Notifications`; add, edit or delete your own.
 - **Drafts for Needs Reply mail**, written in your voice and saved in the thread, addressed to the sender (never to a Reply-To address). If you add the Needs Reply label to a thread yourself, Morrow drafts a reply on its next check.
 - **Follow-ups.** When nobody has answered your email after 3 days (you can change this, or turn it off), Morrow drafts one short, polite follow-up in that thread to the people you wrote to.
-- **Redo a draft** from the side panel: Shorter, More formal, Warmer, or your own instruction. Morrow replaces only drafts it made itself. To Do and FYI items have a Draft reply button.
+- **An inbox you can work in.** The side panel lists your mail by status, with tabs for Needs reply, To do, Waiting, FYI and All, a search box that filters by sender, subject or summary as you type, and new mail in bold until you open it.
+- **Read an email in the panel.** Tap one to see who sent it, its status and smart label, Morrow's summary and the email's text, fetched fresh from Gmail as plain text (no images or remote content load). Earlier messages in the thread fold away behind **Show earlier messages**. **Open in Gmail** takes you to the thread.
+- **Edit the draft in place.** The reply draft opens in an editor. **Save to Gmail** updates Morrow's own draft in the thread instead of making another one, still addressed to the sender. A draft you save from the panel counts as yours, so **Start over** keeps it. No draft yet? **Write a reply**.
+- **Ask Morrow** under the draft: tap Shorter, More formal, Warmer, Say no politely or Ask for more time, or type what you want ("say yes but Thursday instead"), and the new draft appears in the editor. **Summarize** asks the AI for two or three sentences about the email. Morrow replaces only drafts it made itself.
+- **Quick actions**: move an email to Needs Reply, To Do, FYI or Promotion (Morrow swaps its Gmail labels), **Archive** it, or **Mark done** (the Needs Reply or To Do label comes off and it's archived). Each shows a toast with **Undo** for 6 seconds. Morrow never deletes email.
+- **Ask about your inbox.** A chat box at the bottom of the panel answers questions like "what needs me today?" or "anything from the bank?" from Morrow's own list (sender, subject, summary, status, label, date and priority of up to 80 recent emails, never the full text), with the emails it mentions one tap away. The conversation lasts until you close the panel.
+- **Keyboard**: `j`/`k` or the arrow keys move through the list, `Enter` opens, `e` archives, `/` searches, `r` jumps to the Ask box, `Esc` goes back.
 - **Rules in plain English** for the AI, such as "Say no politely to sales pitches" or "Anything from my bank is To Do", and free **filters** that sort mail by sender or subject without the AI.
 - **Near-real-time.** Morrow checks for new mail every 5 minutes with the free AIs and every 15 with Claude (you can pick 5, 15, 30, 60 or 120). Each check only reads mail it hasn't seen.
 - **Importing older mail** at setup, or later from **Sort older mail** under Rhythm. Mail older than a week is labeled but not drafted.
@@ -50,7 +56,7 @@ With Chrome's built-in AI or Ollama, Morrow costs nothing: the Gmail API and the
 
 - Your keys stay in `chrome.storage.local` in this browser.
 - With the free options, email text never leaves your computer. With Claude, it goes only to Anthropic's API. Morrow has no server.
-- Morrow asks Google only for the `gmail.modify` scope. It reads, labels, and saves or replaces its own drafts. There is no send code.
+- Morrow asks Google only for the `gmail.modify` scope. It reads, labels, archives when you ask, and saves, updates or replaces its own drafts. There is no send code.
 - The Google OAuth client ID in `src/config.js` is public by design (it appears in every sign-in URL). It is not a secret.
 
 ## Chrome Web Store
@@ -62,7 +68,7 @@ With Chrome's built-in AI or Ollama, Morrow costs nothing: the Gmail API and the
 ```bash
 npm test                       # build, then unit tests
 CHROME=/path/to/chrome npm run smoke   # loads dist/ unpacked in Chromium and renders both pages
-CHROME=/path/to/chrome PROVIDER=chrome npm run e2e   # sort, hand-marked draft, follow-up, import and redraft in Chromium with Gmail and the AI faked (chrome, ollama or claude)
+CHROME=/path/to/chrome PROVIDER=chrome npm run e2e   # sort, hand-marked draft, follow-up, import, redraft and the panel (open, edit and save, Ask Morrow, status, archive, inbox chat) in Chromium with Gmail and the AI faked (chrome, ollama or claude)
 ```
 
-Code layout: `src/lib` holds the logic (MIME parsing, prompts for every mode, filters, labels, reply drafts, the sort pass in `run.js`, Waiting and follow-ups in `threads.js`, importing in `importer.js`, panel drafts and style learning in `drafts.js`), `src/background.js` wires it to Chrome, `src/panel.js` and `src/options.js` are the two pages, and `static/` holds the HTML, CSS, manifest and icons.
+Code layout: `src/lib` holds the logic (MIME parsing, prompts for every mode, filters, labels, reply drafts, the sort pass in `run.js`, Waiting and follow-ups in `threads.js`, importing in `importer.js`, panel drafts, saving edits and style learning in `drafts.js`, the panel's email actions, summaries and inbox questions in `inbox.js`, and the panel's testable views in `view.js`), `src/background.js` wires it to Chrome, `src/panel.js` and `src/options.js` are the two pages, and `static/` holds the HTML, CSS, manifest and icons.

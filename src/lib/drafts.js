@@ -1,6 +1,9 @@
 // Drafts the user asks for from the side panel, and learning their style from sent mail.
 import { parseMessage, trimQuoted } from './mime.js';
 import { countUse, createReply, normalizeState } from './run.js';
+import { buildReplyRaw } from './reply.js';
+
+export const MAX_DRAFT = 4000;
 
 function findItem(state, id) {
   const item = state.items.find((i) => i.id === id);
@@ -9,11 +12,13 @@ function findItem(state, id) {
 }
 
 // Write the reply again. The old draft is deleted only when Morrow made it.
-export async function redraft({ gmail, decide, state, id, instruction = '', now = Date.now() }) {
+// previous is the text in the panel's editor, which may have changes the user hasn't saved yet.
+export async function redraft({ gmail, decide, state, id, instruction = '', previous, now = Date.now() }) {
   state = normalizeState(state);
   const item = findItem(state, id);
   const email = parseMessage(await gmail.getMessage(id));
-  const d = await decide(email, { mode: 'redraft', instruction, previousDraft: item.draftText });
+  const previousDraft = typeof previous === 'string' && previous.trim() ? previous.slice(0, MAX_DRAFT) : item.draftText;
+  const d = await decide(email, { mode: 'redraft', instruction, previousDraft });
   countUse(state, d);
   if (d.skipped || !d.draft) throw new Error('The AI did not write a new draft. Try again.');
   const mine = item.draftId && state.drafted[item.threadId] === item.draftId;
@@ -26,8 +31,36 @@ export async function redraft({ gmail, decide, state, id, instruction = '', now 
     }
   }
   const draftId = await createReply(gmail, email, d.draft);
-  Object.assign(item, { draftId, draftText: d.draft.slice(0, 4000), redraftedAt: now });
+  // The AI wrote this one, so it is Morrow's draft again, not the user's.
+  Object.assign(item, { draftId, draftText: d.draft.slice(0, MAX_DRAFT), redraftedAt: now, userEdited: false });
   state.drafted[item.threadId] = draftId;
+  return { state, item };
+}
+
+// "Save to Gmail" in the panel's draft editor. Morrow's own draft is updated in place; a draft
+// Morrow didn't make is never touched, so a new one is made instead. The reply goes to the sender.
+// The saved text is the user's own version: Start over keeps it.
+export async function saveDraft({ gmail, state, id, text, now = Date.now() }) {
+  state = normalizeState(state);
+  const item = findItem(state, id);
+  const body = String(text ?? '').replace(/\r\n/g, '\n').slice(0, MAX_DRAFT);
+  if (!body.trim()) throw new Error('The draft is empty');
+  const email = parseMessage(await gmail.getMessage(id));
+  const raw = buildReplyRaw({ to: email.from, subject: email.subject, inReplyTo: email.messageId, references: email.references, body });
+  let draftId = '';
+  const mine = item.draftId && state.drafted[item.threadId] === item.draftId;
+  if (mine) {
+    try {
+      draftId = (await gmail.updateDraft(item.draftId, raw, email.threadId))?.id || item.draftId;
+    } catch (e) {
+      // Sent or deleted in Gmail since: save a new draft instead.
+      if (e?.status !== 404) throw e;
+    }
+  }
+  if (!draftId) draftId = (await gmail.createDraft(raw, email.threadId)).id;
+  Object.assign(item, { draftId, draftText: body, userEdited: true, savedAt: now });
+  state.drafted[item.threadId] = draftId;
+  if (!state.replyHandled.includes(item.threadId)) state.replyHandled.push(item.threadId);
   return { state, item };
 }
 
@@ -41,7 +74,7 @@ export async function draftReply({ gmail, decide, state, id, now = Date.now() })
   countUse(state, d);
   if (d.skipped || !d.draft) throw new Error('The AI did not write a draft. Try again.');
   const draftId = await createReply(gmail, email, d.draft);
-  Object.assign(item, { draftId, draftText: d.draft.slice(0, 4000), draftedAt: now });
+  Object.assign(item, { draftId, draftText: d.draft.slice(0, MAX_DRAFT), draftedAt: now });
   state.drafted[item.threadId] = draftId;
   if (!state.replyHandled.includes(item.threadId)) state.replyHandled.push(item.threadId);
   return { state, item };

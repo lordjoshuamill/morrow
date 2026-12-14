@@ -3,6 +3,8 @@ import { buildPrompt, parseDecision } from '../prompt.js';
 
 // The on-device model has a small context window, so send less of each email.
 export const CHROME_MAX_BODY = 2500;
+// For the same reason, a question about the inbox reads fewer emails.
+export const CHROME_ASK_ITEMS = 30;
 const LANG = [{ type: 'text', languages: ['en'] }];
 
 export const chromeAIOptions = (system) => ({
@@ -28,11 +30,12 @@ export async function classifyChromeAI(email, settings, LM = globalThis.Language
       ? "This computer can't run Chrome's built-in AI. Pick Ollama or Claude in Settings"
       : "Chrome's built-in AI is still downloading. Open Settings to finish it"), { status: 503 });
   }
+  if (opts.mode === 'ask') opts = { ...opts, maxItems: Math.min(opts.maxItems || CHROME_ASK_ITEMS, CHROME_ASK_ITEMS) };
   const p = buildPrompt(email, settings, opts, CHROME_MAX_BODY);
   const session = await LM.create(chromeAIOptions(p.system));
   try {
     const text = await session.prompt(p.user, { responseConstraint: p.schema });
-    return parseDecision(text, settings, p.mode);
+    return parseDecision(text, settings, p.mode, opts);
   } finally {
     session.destroy?.();
   }

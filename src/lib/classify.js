@@ -1,5 +1,5 @@
 import Anthropic from '@anthropic-ai/sdk';
-import { buildPrompt, parseDecision, normalizeDecision, smartNames } from './prompt.js';
+import { buildPrompt, parseDecision, normalizeFor } from './prompt.js';
 
 // Models with server-side refusal fallback support.
 const FALLBACK_MODELS = new Set(['claude-opus-5-5', 'claude-sonnet-5-5']);
@@ -28,7 +28,7 @@ export async function classify(client, email, settings, opts = {}) {
   const mode = opts.mode || 'sort';
   const req = buildRequest(email, settings, opts);
   const res = req.betas ? await client.beta.messages.create(req) : await client.messages.create(req);
-  if (res.stop_reason === 'refusal') return { ...normalizeDecision({}, smartNames(settings), mode), skipped: 'refusal', usage: res.usage };
+  if (res.stop_reason === 'refusal') return { ...normalizeFor({}, settings, mode, opts), skipped: 'refusal', usage: res.usage };
   const text = res.content.filter((b) => b.type === 'text').map((b) => b.text).join('');
-  return { ...parseDecision(text, settings, mode), usage: res.usage };
+  return { ...parseDecision(text, settings, mode, opts), usage: res.usage };
 }

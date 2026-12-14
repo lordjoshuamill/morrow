@@ -20,7 +20,10 @@ What you get
 - Reply drafts in your tone. Morrow can learn it from a few of your sent emails.
 - Follow-up drafts when nobody has answered you after a few days, addressed to the people you wrote to.
 - Mark any thread Needs Reply in Gmail and Morrow drafts a reply for it.
-- A side panel with what needs a reply, your to-dos and what you're waiting on. Redo any draft: shorter, more formal, warmer, or your own words.
+- A side panel you can work in: search, tabs for what needs a reply, your to-dos and what you're waiting on, and each email's text, summary and draft in one place.
+- Edit a draft and save it straight back to Gmail, or ask Morrow to change it: shorter, more formal, warmer, say no politely, ask for more time, or your own words.
+- Move an email to another status, archive it or mark it done, with Undo.
+- Ask your inbox questions like "what needs me today?" and get an answer with the emails one tap away.
 - Rules in plain English for the AI, and free filters by sender or subject.
 - Sorts the mail already in your inbox when you set it up, going back 7, 30 or 90 days.
 - A notification for urgent mail, and a morning note when drafts are waiting.
@@ -38,7 +41,7 @@ Setup takes a few minutes: connect Gmail with one click, check your AI, and pick
 
 **Graphic assets:**
 - Store icon: `store/store-icon-128.png`
-- Screenshots (1280x800): `store/screenshot-1-morning.png`, `store/screenshot-2-drafts.png`, `store/screenshot-3-free-ai.png`, `store/screenshot-4-labels.png`
+- Screenshots (1280x800): `store/screenshot-1-morning.png`, `store/screenshot-2-email.png`, `store/screenshot-3-ask.png`, `store/screenshot-4-free-ai.png`, `store/screenshot-5-labels.png`
 - Small promo tile (440x280): `store/promo-small-440x280.png`
 
 ## Privacy practices tab
