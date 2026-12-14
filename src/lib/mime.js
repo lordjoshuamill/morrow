@@ -17,24 +17,48 @@ export function header(payload, name) {
   return h ? h.value : '';
 }
 
-const ENTITIES = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ' };
+const ENTITIES = {
+  amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ', ensp: ' ', emsp: ' ', thinsp: ' ',
+  zwnj: '', zwj: '', shy: '', lrm: '', rlm: '',
+  ndash: '–', mdash: '—', hellip: '…', bull: '•', middot: '·',
+  lsquo: '‘', rsquo: '’', sbquo: '‚', ldquo: '“', rdquo: '”', bdquo: '„', laquo: '«', raquo: '»',
+  copy: '©', reg: '®', trade: '™', deg: '°', times: '×', divide: '÷',
+  euro: '€', pound: '£', yen: '¥', cent: '¢',
+};
+
+// Gmail's snippets and some plain-text emails carry HTML codes like &#39; and &zwnj;.
+export function decodeEntities(text = '') {
+  return String(text).replace(/&(#\d+|#x[0-9a-f]+|[a-z]+\d*);/gi, (m, e) => {
+    if (e[0] === '#') {
+      const n = e[1].toLowerCase() === 'x' ? parseInt(e.slice(2), 16) : parseInt(e.slice(1), 10);
+      return Number.isFinite(n) && n > 0 && n <= 0x10ffff ? String.fromCodePoint(n) : m;
+    }
+    return ENTITIES[e.toLowerCase()] ?? m;
+  });
+}
+
+// Characters that show nothing. Marketing mail pads its preview text with hundreds of them.
+// The joiner used inside emoji (U+200D) is kept.
+const INVISIBLE = /[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180e\u200b\u200c\u200e\u200f\u202a-\u202e\u2060-\u2064\u206a-\u206f\u3164\ufeff\uffa0]/g;
+
+// Readable text: codes decoded, invisible padding gone, runs of spaces and blank lines tidied.
+export function cleanText(text = '') {
+  return decodeEntities(text)
+    .replace(INVISIBLE, '')
+    .replace(/\u00a0/g, ' ')
+    .replace(/[ \t]{2,}/g, ' ')
+    .replace(/[ \t]+\n/g, '\n')
+    .replace(/\n[ \t]+/g, '\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
 
 export function htmlToText(html = '') {
-  return html
+  return cleanText(html
     .replace(/<(script|style|head)[\s\S]*?<\/\1>/gi, '')
     .replace(/<br\s*\/?>/gi, '\n')
     .replace(/<\/(p|div|li|tr|h[1-6])>/gi, '\n')
-    .replace(/<[^>]+>/g, '')
-    .replace(/&(#\d+|#x[0-9a-f]+|\w+);/gi, (m, e) => {
-      if (e[0] === '#') {
-        const n = e[1].toLowerCase() === 'x' ? parseInt(e.slice(2), 16) : parseInt(e.slice(1), 10);
-        return Number.isFinite(n) ? String.fromCodePoint(n) : m;
-      }
-      return ENTITIES[e.toLowerCase()] ?? m;
-    })
-    .replace(/[ \t]+\n/g, '\n')
-    .replace(/\n{3,}/g, '\n\n')
-    .trim();
+    .replace(/<[^>]+>/g, ''));
 }
 
 function findPart(part, mime) {
@@ -49,7 +73,7 @@ function findPart(part, mime) {
 
 export function extractBody(payload) {
   const plain = findPart(payload, 'text/plain');
-  if (plain) return b64urlToString(plain.body.data).trim();
+  if (plain) return cleanText(b64urlToString(plain.body.data));
   const html = findPart(payload, 'text/html');
   if (html) return htmlToText(b64urlToString(html.body.data));
   return '';
@@ -90,14 +114,14 @@ export function parseMessage(msg) {
     replyTo: header(p, 'Reply-To'),
     to: header(p, 'To'),
     cc: header(p, 'Cc'),
-    subject: header(p, 'Subject') || '(no subject)',
+    subject: cleanText(header(p, 'Subject')) || '(no subject)',
     date: header(p, 'Date'),
     messageId: header(p, 'Message-ID') || header(p, 'Message-Id'),
     references: header(p, 'References'),
     listUnsubscribe: header(p, 'List-Unsubscribe'),
     precedence: header(p, 'Precedence'),
     autoSubmitted: header(p, 'Auto-Submitted'),
-    snippet: msg.snippet || '',
+    snippet: cleanText(msg.snippet || ''),
     body: trimQuoted(extractBody(p)),
     internalDate: Number(msg.internalDate || 0),
   };

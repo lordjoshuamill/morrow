@@ -1,5 +1,6 @@
 import { withDefaults, aiReady } from './lib/settings.js';
 import { isSmallModel } from './lib/providers/ollama.js';
+import { cleanText } from './lib/mime.js';
 import { makeEl, relTime, statusOf, groupItems, emailView, answerView, STATUS_NAMES, DAY } from './lib/view.js';
 
 export { relTime };
@@ -60,8 +61,11 @@ const ui = {
   chat: [], // { q, a, ids, error, pending }
 };
 
+// Mail sorted by older versions can still hold codes like &#39; in its subject or summary.
+const tidy = (i) => ({ ...i, from: cleanText(i.from || ''), subject: cleanText(i.subject || ''), summary: cleanText(i.summary || '') });
+
 function items() {
-  return (ui.state.items || []).map((i) => (ui.patches.has(i.id) ? { ...i, ...ui.patches.get(i.id) } : i));
+  return (ui.state.items || []).map((i) => tidy(ui.patches.has(i.id) ? { ...i, ...ui.patches.get(i.id) } : i));
 }
 const itemById = (id) => items().find((i) => i.id === id);
 const colorOf = (status) => ui.settings.statusLabels[status]?.color || 'var(--muted)';
