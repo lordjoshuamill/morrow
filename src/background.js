@@ -2,6 +2,7 @@ import { withDefaults, MODELS, aiReady, clientIdOf, checkMinutes } from './lib/s
 import { runCycle, freshState } from './lib/run.js';
 import { startImport, importStep } from './lib/importer.js';
 import { redraft, draftReply, learnStyle } from './lib/drafts.js';
+import { removeDrafts, clearLabels } from './lib/cleanup.js';
 import { makeGmail as baseGmail, GmailAuthError } from './lib/gmail.js';
 import { buildAuthUrl, parseRedirect } from './lib/auth.js';
 import { makeClient, classify } from './lib/classify.js';
@@ -29,6 +30,9 @@ async function allowOllama() {
   });
 }
 allowOllama().catch(() => {});
+
+// The account and its send-as aliases, so mail the user sent from another address isn't sorted.
+const myEmailOf = (s) => [s.account, ...(s.aliases || [])].filter(Boolean).join(',');
 
 let offscreenReady = null;
 async function ensureOffscreen() {
@@ -173,7 +177,12 @@ function sortNow() {
     let state = await getState();
     if (await needsSetup(settings, state)) return { ok: false, error: state.lastError };
     try {
-      const out = await runCycle({ gmail: makeGmail(), decide: makeDecider(settings), settings, state, myEmail: settings.account, onProgress: saver });
+      if (!settings.aliases) {
+        // Connected before Morrow knew about send-as addresses: look them up once.
+        settings.aliases = await makeGmail().listOwnAddresses().catch(() => []);
+        await local.set({ settings: { ...(await getSettings()), aliases: settings.aliases } });
+      }
+      const out = await runCycle({ gmail: makeGmail(), decide: makeDecider(settings), settings, state, myEmail: myEmailOf(settings), onProgress: saver });
       state = out.state;
       state.waitingCount = out.waiting;
       const startOfDay = new Date().setHours(0, 0, 0, 0);
@@ -209,7 +218,7 @@ function importNow() {
     }
     if (await needsSetup(settings, state)) return { ok: false, error: state.lastError };
     try {
-      const out = await importStep({ gmail: makeGmail(), decide: makeDecider(settings), settings, state, myEmail: settings.account, onProgress: saver });
+      const out = await importStep({ gmail: makeGmail(), decide: makeDecider(settings), settings, state, myEmail: myEmailOf(settings), onProgress: saver });
       state = out.state;
       await finish(state, out.results.filter((r) => r.draftId).length, out.error);
       if (!state.import.active) chrome.alarms.clear('import');
@@ -291,7 +300,8 @@ chrome.runtime.onMessage.addListener((msg, _sender, reply) => {
         await authFlow(true);
         const p = await makeGmail().profile();
         const settings = await getSettings();
-        await local.set({ settings: { ...settings, account: p.emailAddress } });
+        const aliases = await makeGmail().listOwnAddresses().catch(() => []);
+        await local.set({ settings: { ...settings, account: p.emailAddress, aliases } });
         const state = await getState();
         await setState({ ...state, needsAuth: false, lastError: '' });
         // After the first connect, start sorting the mail already in the inbox.
@@ -312,6 +322,22 @@ chrome.runtime.onMessage.addListener((msg, _sender, reply) => {
         return panelDraft(redraft, { id: msg.id, instruction: String(msg.instruction || '').slice(0, 500) });
       case 'draftReply':
         return panelDraft(draftReply, { id: msg.id });
+      case 'startOver': {
+        // Started from the settings page, after the user confirms. Edited drafts are kept.
+        const out = await exclusive(async () => {
+          const settings = await getSettings();
+          let state = await getState();
+          const gmail = makeGmail();
+          const d = msg.drafts ? await removeDrafts({ gmail, state }) : { state, deleted: 0, kept: 0 };
+          state = d.state;
+          const l = msg.labels ? await clearLabels({ gmail, state, settings }) : { state, cleared: 0 };
+          state = { ...l.state, import: null, lastError: '' };
+          await setState(state);
+          return { deleted: d.deleted, kept: d.kept, cleared: l.cleared };
+        });
+        if (msg.labels && msg.resort) beginImport((await getSettings()).importDays);
+        return { ok: true, ...out };
+      }
       case 'learnStyle': {
         const out = await learnStyle({ gmail: makeGmail() });
         if (out.count) {

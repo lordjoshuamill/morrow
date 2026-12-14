@@ -75,7 +75,8 @@ export function buildOllamaRequest(email, settings, opts = {}) {
     stream: true,
     keep_alive: '30m',
     format: p.schema,
-    options: { temperature: 0.2 },
+    // A cap on length and a nudge against repeating keep small local models from looping.
+    options: { temperature: 0.2, num_predict: 700, repeat_penalty: 1.15 },
     messages: [
       { role: 'system', content: p.system },
       { role: 'user', content: p.user },
@@ -96,7 +97,7 @@ export async function classifyOllama(email, settings, fetchImpl = fetch, opts = 
     res = await fetchImpl(`${base}/api/chat`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(buildOllamaRequest(email, settings, opts)),
+      body: JSON.stringify(buildOllamaRequest(trimForLocal(email), settings, opts)),
     });
   } catch {
     throw new OllamaError('Ollama is not running on this computer', 'not_running');
@@ -104,6 +105,12 @@ export async function classifyOllama(email, settings, fetchImpl = fetch, opts = 
   if (res.status === 403) throw new OllamaError('Ollama is blocking Morrow. Set OLLAMA_ORIGINS to chrome-extension://* and restart Ollama', 'blocked');
   if (!res.ok) throw new OllamaError(`Ollama answered ${res.status}: ${(await res.text()).slice(0, 120)}`, 'http', res.status === 404 ? 503 : res.status);
   return parseDecision(await readOllamaText(res), settings, opts.mode || 'sort');
+}
+
+// Local models are slow on long input, so they read less of each email.
+export const OLLAMA_MAX_BODY = 3000;
+export function trimForLocal(email) {
+  return { ...email, body: String(email.body || '').slice(0, OLLAMA_MAX_BODY) };
 }
 
 // Reads Ollama's reply: one JSON object per line when streaming, or a single object.
@@ -119,7 +126,8 @@ export async function readOllamaText(res) {
     } catch {
       continue;
     }
-    if (j.error) throw new OllamaError(`Ollama: ${String(j.error).slice(0, 160)}`, 'http', 503);
+    // A failure on one email (the model looped or ran out of room) skips that email, not the whole check.
+    if (j.error) throw new OllamaError(`Ollama: ${String(j.error).slice(0, 160)}`, 'model', 500);
     out += j.message?.content || '';
   }
   return out;

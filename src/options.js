@@ -481,4 +481,24 @@ async function init() {
   document.querySelectorAll('main section').forEach((s) => io.observe(s));
 }
 
-init();
+// Start over: the user picks what to undo and confirms before anything is deleted.
+function bindStartOver() {
+  const btn = $('#startOverBtn');
+  const status = $('#startOverStatus');
+  btn.onclick = async () => {
+    const drafts = $('#so_drafts').checked;
+    const labels = $('#so_labels').checked;
+    if (!drafts && !labels) return;
+    const what = [drafts && 'delete the unedited drafts Morrow wrote', labels && "take Morrow's labels off and sort your mail again"].filter(Boolean).join(' and ');
+    if (!confirm(`Morrow will ${what}. Drafts you've edited stay. Go ahead?`)) return;
+    btn.disabled = true;
+    status.textContent = 'Working…';
+    const res = await chrome.runtime.sendMessage({ type: 'startOver', drafts, labels, resort: labels }).catch((e) => ({ ok: false, error: e.message }));
+    btn.disabled = false;
+    status.textContent = res?.ok
+      ? [drafts && `${res.deleted} drafts deleted${res.kept ? `, ${res.kept} edited ones kept` : ''}`, labels && `${res.cleared} emails unlabeled and sorting again`].filter(Boolean).join('. ') + '.'
+      : res?.error || 'Something went wrong';
+  };
+}
+
+init().then(bindStartOver, bindStartOver);

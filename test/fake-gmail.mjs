@@ -48,7 +48,7 @@ export function fakeGmail(messages = [], { labels = [{ id: 'INBOX', name: 'INBOX
   const apply = (m, add, remove) => {
     m.labelIds = [...new Set([...m.labelIds.filter((l) => !remove.includes(l)), ...add])];
   };
-  return {
+  const gmail = {
     calls,
     store,
     labels: allLabels,
@@ -71,19 +71,29 @@ export function fakeGmail(messages = [], { labels = [{ id: 'INBOX', name: 'INBOX
       calls.threadModify.push({ id, add, remove });
       for (const m of store.filter((x) => x.threadId === id)) apply(m, add, remove);
     },
+    // The draft's text, decoded from the raw message Morrow built (or changed by a test, to stand for an edit).
+    draftText: {},
+    getDraft: async (id) => {
+      if (!(id in gmail.draftText)) throw Object.assign(new Error('Gmail 404'), { status: 404 });
+      return { id, message: { id: `dm-${id}`, labelIds: ['DRAFT'], payload: { mimeType: 'text/plain', headers: [], body: { data: toBase64Url(gmail.draftText[id]) } } } };
+    },
     createDraft: async (raw, threadId) => {
       const id = `d${calls.drafts.length + 1}-${threadId}`;
       calls.drafts.push({ id, raw, threadId });
+      const text = Buffer.from(raw.replace(/-/g, '+').replace(/_/g, '/'), 'base64').toString('utf8').split('\r\n\r\n').slice(1).join('');
+      gmail.draftText[id] = Buffer.from(text.replace(/\r\n/g, ''), 'base64').toString('utf8').replace(/\r\n/g, '\n');
       store.push({ id: `dm-${id}`, threadId, labelIds: ['DRAFT'], internalDate: String(now), payload: { headers: [] } });
       return { id };
     },
     deleteDraft: async (id) => {
       calls.deleted.push(id);
+      delete gmail.draftText[id];
       const i = store.findIndex((m) => m.id === `dm-${id}`);
       if (i >= 0) store.splice(i, 1);
       return null;
     },
   };
+  return gmail;
 }
 
 export const labelName = (gmail, id) => gmail.labels.find((l) => l.id === id)?.name;

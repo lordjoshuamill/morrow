@@ -13,7 +13,7 @@ const run = (gmail, decide, extra = {}) => runCycle({ gmail, decide, settings, s
 test('labels every new email with one status, drafts only when a reply is needed, and never sends', async () => {
   const gmail = fakeGmail([
     mail('1', { subject: 'Can we meet?' }),
-    mail('2', { from: 'News <news@x.com>', subject: 'Weekly digest' }),
+    mail('2', { from: 'Ana <ana@x.com>', subject: 'Photos from Saturday' }),
     mail('3', { from: 'My Bank <alerts@bank.com>', subject: 'Statement' }),
     mail('4', { from: 'Me <me@x.com>', subject: 'Note to self' }),
   ]);

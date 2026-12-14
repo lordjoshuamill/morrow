@@ -21,6 +21,7 @@
         <a href="#voice">Your voice</a>
         <a href="#rhythm">Rhythm</a>
         <a href="#ai">AI</a>
+        <a href="#startover">Start over</a>
       </nav>
       <p class="promise muted">Morrow labels mail and writes drafts. It never sends anything.</p>
     </aside>
@@ -194,6 +195,13 @@
           </label>
           <p class="muted small" id="spent"></p>
         </div>
+      </section>
+      <section id="startover">
+        <h2>Start over</h2>
+        <p class="lead muted">Undo Morrow's sorting if it got things wrong, for example after switching to a better model. Drafts you've edited are always kept.</p>
+        <label class="check"><input type="checkbox" id="so_drafts" checked /> Delete the drafts Morrow wrote that you haven't changed</label>
+        <label class="check"><input type="checkbox" id="so_labels" checked /> Take Morrow's labels off sorted mail and sort it again</label>
+        <div class="row"><button type="button" id="startOverBtn">Start over</button><span class="muted small" id="startOverStatus" role="status"></span></div>
       </section>
     </main>
   </div>

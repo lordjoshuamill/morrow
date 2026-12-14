@@ -54,6 +54,9 @@ export function makeGmail(getToken, fetchImpl = fetch, onAuthFail = async () => 
     modifyMessage: (id, add, remove) => modify('messages', id, add, remove),
     modifyThread: (id, add, remove) => modify('threads', id, add, remove),
     createDraft: (raw, threadId) => call('/drafts', post({ message: { raw, threadId } })),
+    getDraft: (id) => call(`/drafts/${id}?format=full`),
     deleteDraft: (id) => call(`/drafts/${id}`, { method: 'DELETE' }),
+    // The addresses this account sends as, so Morrow never sorts or answers the user's own mail.
+    listOwnAddresses: () => call('/settings/sendAs').then((r) => (r?.sendAs || []).map((a) => String(a.sendAsEmail || '').toLowerCase()).filter(Boolean)),
   };
 }

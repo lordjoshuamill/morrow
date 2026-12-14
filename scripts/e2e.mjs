@@ -48,6 +48,7 @@ await ctx.route('https://gmail.googleapis.com/**', async (route) => {
   const p = u.pathname.replace('/gmail/v1/users/me', '');
   const json = (o) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(o) });
   const body = () => JSON.parse(req.postData() || '{}');
+  if (p.endsWith('/settings/sendAs')) return json({ sendAs: [{ sendAsEmail: 'me@example.com' }] });
   if (/send/.test(p)) { hits.send++; return json({}); }
   if (p === '/messages') {
     const all = store.filter((m) => matches(m, u.searchParams.get('q') || '', u.searchParams.getAll('labelIds'))).sort((a, b) => b.internalDate - a.internalDate);
@@ -197,9 +198,9 @@ const followUp = draftIn('t3')[0]?.raw || '';
 const checks = {
   'first sort ok': res.ok && res.sorted === 2 && res.drafts === 3 && res.followUps === 1,
   'second sort finds nothing new': again.ok && again.sorted === 0 && again.drafts === 0 && callsAfterSecond === callsAfterFirst,
-  [`four ${provider} calls on the first pass (2 sorts, 1 hand-marked draft, 1 follow-up)`]: callsAfterFirst === 4,
+  [`three ${provider} calls on the first pass (1 sort, 1 hand-marked draft, 1 follow-up; the newsletter needs no AI)`]: callsAfterFirst === 3,
   'existing Needs Reply label reused by name': m1?.addLabelIds[0] === 'JNR' && !hits.created.some((n) => /needs reply/i.test(n)),
-  'status and smart label in one modify': nameOf(m2?.addLabelIds[0]) === '🏷️ Promotion' && nameOf(m2?.addLabelIds[1]) === '📅 Calendar',
+  'newsletter labeled without the AI, status and smart label in one modify': nameOf(m2?.addLabelIds[0]) === '📌 FYI' && nameOf(m2?.addLabelIds[1]) === '🔔 App Notifications',
   'new labels are top-level': hits.created.length > 0 && hits.created.every((n) => !n.includes('/')),
   'reply draft in its thread, to the sender (not Reply-To)': draftsBeforeRedo === 3 && /^To: Jokob <jokob@bamboo.example>/.test(draftIn('t1')[0].raw),
   'hand-marked Needs Reply thread drafted once': draftIn('t4').length === 1 && /^To: Chanda <chanda@x.example>/.test(draftIn('t4')[0].raw),

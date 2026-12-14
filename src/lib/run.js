@@ -7,6 +7,7 @@ import { GmailAuthError } from './gmail.js';
 import { relabel, statusLabelName } from './labels.js';
 import { usesCap } from './settings.js';
 import { manualDrafts, followUps } from './threads.js';
+import { automatedDecision } from './automated.js';
 
 export const MAX_PER_RUN = 15;
 export const DAY = 24 * 3600 * 1000;
@@ -70,7 +71,9 @@ export function countUse(state, d) {
   if (d?.cost) state.spentToday += d.cost;
 }
 
-export const isMine = (email, myEmail) => (email.labelIds || []).includes('SENT') || (!!myEmail && email.fromEmail === myEmail.toLowerCase());
+// myEmail may list several addresses (the account and its send-as aliases), separated by commas.
+export const myAddresses = (myEmail = '') => String(myEmail).toLowerCase().split(',').map((a) => a.trim()).filter(Boolean);
+export const isMine = (email, myEmail) => (email.labelIds || []).includes('SENT') || myAddresses(myEmail).includes(String(email.fromEmail || '').toLowerCase());
 
 export function markReplyHandled(state, threadId) {
   if (!state.replyHandled.includes(threadId)) state.replyHandled.push(threadId);
@@ -117,7 +120,9 @@ function alreadyDrafted(state, email) {
 export async function processEmail({ gmail, decide, settings, state, now }, email) {
   const rule = matchRule(email, settings.rules);
   let d;
+  const auto = rule ? null : automatedDecision(email, settings);
   if (rule) d = ruleDecision(rule, settings);
+  else if (auto) d = auto;
   else {
     d = await decide(email);
     countUse(state, d);

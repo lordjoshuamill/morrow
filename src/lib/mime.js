@@ -91,6 +91,8 @@ export function parseMessage(msg) {
     messageId: header(p, 'Message-ID') || header(p, 'Message-Id'),
     references: header(p, 'References'),
     listUnsubscribe: header(p, 'List-Unsubscribe'),
+    precedence: header(p, 'Precedence'),
+    autoSubmitted: header(p, 'Auto-Submitted'),
     snippet: msg.snippet || '',
     body: trimQuoted(extractBody(p)),
     internalDate: Number(msg.internalDate || 0),

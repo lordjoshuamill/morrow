@@ -1,4 +1,5 @@
 import { withDefaults, aiReady } from './lib/settings.js';
+import { isSmallModel } from './lib/providers/ollama.js';
 
 const $ = (s) => document.querySelector(s);
 const el = (tag, attrs = {}, ...kids) => {
@@ -195,6 +196,10 @@ async function render() {
 
   if (state.needsAuth) showNotice('Gmail needs you to sign in again.', el('button', { onclick: () => chrome.runtime.openOptionsPage() }, 'Reconnect Gmail'));
   else if (state.lastError) showNotice(`The last check stopped: ${state.lastError}`);
+  else if (settings.provider === 'ollama' && isSmallModel(settings.ollamaModel)) {
+    showNotice(`${settings.ollamaModel} is a very small model, so labels and drafts will be rough. Pick a bigger one, such as qwen2.5:3b, in Settings.`, el('button', { onclick: () => chrome.runtime.openOptionsPage() }, 'Open settings'));
+    $('#notice').className = 'notice';
+  }
 
   const now = Date.now();
   const waiting = Object.values(state.waiting || {}).sort((a, b) => a.since - b.since);
