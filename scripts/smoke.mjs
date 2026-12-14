@@ -26,7 +26,8 @@ console.log('alarms', alarms.join(','));
 // Sorting with no setup should fail politely, not throw.
 const page = await ctx.newPage();
 page.on('pageerror', (e) => errors.push(`options: ${e.message}`));
-page.on('console', (m) => m.type() === 'error' && errors.push(`options console: ${m.text()}`));
+// Ollama isn't running on test machines, so its refused connection is expected.
+page.on('console', (m) => m.type() === 'error' && !/ERR_CONNECTION_REFUSED/.test(m.text()) && errors.push(`options console: ${m.text()}`));
 await page.goto(`chrome-extension://${id}/options.html`);
 const res = await page.evaluate(() => chrome.runtime.sendMessage({ type: 'sort' }));
 console.log('sort without setup ->', JSON.stringify(res));

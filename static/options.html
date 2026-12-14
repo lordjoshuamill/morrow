@@ -96,13 +96,8 @@
 
       <section id="ai">
         <h2>AI</h2>
-        <p class="lead muted">Choose what reads your mail. The first two are free and keep your email on this computer.</p>
+        <p class="lead muted">Choose what reads your mail. Ollama and Chrome's built-in AI are free and keep your email on this computer.</p>
         <div id="providerList" class="models" role="radiogroup" aria-label="AI provider"></div>
-
-        <div class="provider-panel" data-for="chrome">
-          <p id="chromeStatus" class="muted">Checking this computer</p>
-          <div class="row"><button type="button" id="chromeDownload" hidden>Download the model</button></div>
-        </div>
 
         <div class="provider-panel" data-for="ollama">
           <p class="muted small">Install Ollama, then run <code>ollama pull qwen3:4b</code> or <code>ollama pull gemma3:4b</code> once. Keep Ollama open while Chrome is open.</p>
@@ -113,6 +108,11 @@
             </label>
           </div>
           <div class="row"><button type="button" id="ollamaRefresh">Check Ollama</button><span id="ollamaStatus" class="muted small"></span></div>
+        </div>
+
+        <div class="provider-panel" data-for="chrome">
+          <p id="chromeStatus" class="muted">Checking this computer</p>
+          <div class="row"><button type="button" id="chromeDownload" hidden>Download the model</button></div>
         </div>
 
         <div class="provider-panel" data-for="claude">

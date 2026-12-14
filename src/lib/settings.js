@@ -1,6 +1,6 @@
 export const PROVIDERS = {
-  chrome: { name: "Chrome's built-in AI", note: 'Free. Runs on this computer with nothing to install. Needs about 16 GB of memory and 22 GB of free disk.' },
   ollama: { name: 'Ollama', note: 'Free and open source. Runs a model you choose on this computer.' },
+  chrome: { name: "Chrome's built-in AI", note: "Free. Google's Gemini Nano, built into Chrome. Needs about 16 GB of memory and 22 GB of free disk." },
   claude: { name: 'Claude', note: 'The best drafts. Paid per email to Anthropic.' },
 };
 
@@ -27,7 +27,7 @@ export const DEFAULTS = {
   anthropicKey: '',
   googleClientId: '',
   account: '',
-  provider: 'chrome',
+  provider: 'ollama',
   model: DEFAULT_MODEL,
   ollamaUrl: 'http://localhost:11434',
   ollamaModel: '',
@@ -46,6 +46,6 @@ export function withDefaults(saved = {}) {
 
 export function aiReady(s) {
   if (s.provider === 'claude') return !!s.anthropicKey;
-  if (s.provider === 'ollama') return !!s.ollamaModel;
+  // Ollama picks an installed model by itself when none is chosen.
   return true;
 }

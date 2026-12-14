@@ -1,19 +1,38 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { classifyOllama, buildOllamaRequest, listOllamaModels, isMetaModel } from '../src/lib/providers/ollama.js';
+import { classifyOllama, buildOllamaRequest, listOllamaModels, isMetaModel, pickModel } from '../src/lib/providers/ollama.js';
 import { classifyChromeAI, chromeAIStatus, CHROME_MAX_BODY } from '../src/lib/providers/chromeai.js';
 import { withDefaults, aiReady } from '../src/lib/settings.js';
 
 const email = { from: 'Ada <ada@x.com>', to: 'me', date: 'd', subject: 'Meet?', body: 'x'.repeat(5000) };
 const answer = { label: 'Important', needs_reply: true, priority: 'normal', summary: 'Ada asks to meet.', draft: 'Hi Ada, yes.' };
 
-test('free is the default and needs no key', () => {
+test('Ollama is the free default and needs no key', () => {
   const s = withDefaults({});
-  assert.equal(s.provider, 'chrome');
+  assert.equal(s.provider, 'ollama');
   assert.equal(aiReady(s), true);
-  assert.equal(aiReady({ ...s, provider: 'ollama' }), false);
-  assert.equal(aiReady({ ...s, provider: 'ollama', ollamaModel: 'gemma3:4b' }), true);
+  assert.equal(aiReady({ ...s, provider: 'chrome' }), true);
   assert.equal(aiReady({ ...s, provider: 'claude' }), false);
+});
+
+test('picks Qwen, then Gemma, never Meta', () => {
+  assert.equal(pickModel(['llama3:8b', 'gemma3:4b', 'qwen3:4b']), 'qwen3:4b');
+  assert.equal(pickModel(['llama3:8b', 'gemma3:4b']), 'gemma3:4b');
+  assert.equal(pickModel(['llama3:8b']), '');
+});
+
+test('with no model chosen, Ollama uses an installed one', async () => {
+  const calls = [];
+  const fake = async (u, init) => {
+    calls.push(u);
+    if (u.endsWith('/api/tags')) return new Response(JSON.stringify({ models: [{ name: 'llama3:8b' }, { name: 'qwen3:4b' }] }));
+    assert.equal(JSON.parse(init.body).model, 'qwen3:4b');
+    return new Response(JSON.stringify({ message: { content: JSON.stringify(answer) } }));
+  };
+  const d = await classifyOllama(email, withDefaults({}), fake);
+  assert.equal(d.label, 'Important');
+  assert.equal(calls.length, 2);
+  await assert.rejects(classifyOllama(email, withDefaults({}), async () => new Response(JSON.stringify({ models: [] }))), /ollama pull/);
 });
 
 test('Ollama request uses the JSON schema and no streaming', async () => {

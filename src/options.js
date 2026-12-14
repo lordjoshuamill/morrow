@@ -1,5 +1,5 @@
 import { withDefaults, MODELS, SWATCHES, PROVIDERS } from './lib/settings.js';
-import { listOllamaModels } from './lib/providers/ollama.js';
+import { listOllamaModels, pickModel } from './lib/providers/ollama.js';
 import { chromeAIStatus, chromeAIOptions } from './lib/providers/chromeai.js';
 import { monthlyEstimate, formatUSD } from './lib/cost.js';
 
@@ -176,8 +176,8 @@ async function refreshOllama(announce = true) {
     const names = await listOllamaModels(settings.ollamaUrl);
     select.replaceChildren(el('option', { value: '' }, names.length ? 'Pick a model' : 'No models yet'), ...names.map((n) => el('option', { value: n, ...(n === settings.ollamaModel ? { selected: '' } : {}) }, n)));
     if (!settings.ollamaModel && names.length) {
-      settings.ollamaModel = names[0];
-      select.value = names[0];
+      settings.ollamaModel = pickModel(names);
+      select.value = settings.ollamaModel;
       save();
     }
     status.textContent = names.length ? `Connected. ${names.length} ${names.length === 1 ? 'model' : 'models'} found.` : 'Connected, but no models yet. Run ollama pull qwen3:4b.';
