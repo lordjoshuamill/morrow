@@ -476,10 +476,18 @@ async function init() {
   });
 
   const links = [...document.querySelectorAll('nav a')];
-  const io = new IntersectionObserver((entries) => {
-    for (const e of entries) if (e.isIntersecting) links.forEach((a) => a.classList.toggle('on', a.getAttribute('href') === `#${e.target.id}`));
-  }, { rootMargin: '-40% 0px -55% 0px' });
-  document.querySelectorAll('main section').forEach((s) => io.observe(s));
+  // Highlight one link: the last section whose top has passed the upper third of the window.
+  const sections = links.map((a) => document.querySelector(a.getAttribute('href'))).filter(Boolean);
+  const mark = () => {
+    const line = innerHeight / 3;
+    let current = sections[0];
+    for (const s of sections) if (s.getBoundingClientRect().top <= line) current = s;
+    if (innerHeight + scrollY >= document.documentElement.scrollHeight - 2) current = sections[sections.length - 1];
+    links.forEach((a) => a.classList.toggle('on', a.getAttribute('href') === `#${current?.id}`));
+  };
+  addEventListener('scroll', mark, { passive: true });
+  addEventListener('resize', mark);
+  mark();
 }
 
 // Start over: the user picks what to undo and confirms before anything is deleted.

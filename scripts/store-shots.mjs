@@ -12,13 +12,13 @@ const ext = resolve('dist');
 writeFileSync('dist/store-frame.html', `<!doctype html><meta charset="utf-8"><link rel="stylesheet" href="morrow.css">
 <style>
 body{margin:0;width:1280px;height:800px;display:grid;grid-template-columns:1fr 420px;align-items:center;gap:72px;padding:0 96px;box-sizing:border-box;overflow:hidden}
-h1{font-size:54px;line-height:1.05;font-weight:500;letter-spacing:-.03em;max-width:12ch}
-p{font-size:19px;color:var(--muted);max-width:34ch;margin-top:20px;line-height:1.5}
-.frame{height:720px;border:1px solid var(--line);border-radius:14px;overflow:hidden;background:var(--paper);box-shadow:0 30px 60px -30px rgba(24,33,28,.35)}
+h1{font-size:56px;line-height:1.04;font-weight:700;letter-spacing:-.04em;max-width:12ch}
+p{font-size:20px;color:var(--muted);max-width:32ch;margin-top:18px;line-height:1.45}
+.frame{height:720px;border-radius:22px;overflow:hidden;background:var(--paper);box-shadow:var(--shadow)}
 iframe{border:0;width:100%;height:100%}
-.mark{width:44px;height:44px;fill:none;stroke:var(--accent);stroke-width:1.8;stroke-linecap:round;margin-bottom:28px}
+.app-mark{width:72px;height:72px;border-radius:16px;margin-bottom:30px;box-shadow:0 10px 28px rgba(28,76,214,.28)}
 </style>
-<div><svg class="mark" viewBox="0 0 24 24"><path d="M6.75 14.6a5.25 5.25 0 0 1 10.5 0"/><path d="M3 17.75h18"/></svg>
+<div><img class="app-mark" src="icons/icon128.png" alt="">
 <h1 id="h"></h1><p id="p"></p></div><div class="frame"><iframe src="panel.html"></iframe></div>
 <script src="store-frame.js"></script>`);
 writeFileSync('dist/store-frame.js', `const q=new URLSearchParams(location.search);document.getElementById('h').textContent=q.get('h');document.getElementById('p').textContent=q.get('p');`);
@@ -120,10 +120,10 @@ await page.evaluate(() => scrollTo(0, document.querySelector('#labels').getBound
 await page.screenshot({ path: 'store/screenshot-5-labels.png' });
 writeFileSync('dist/store-tile.html', `<!doctype html><meta charset="utf-8"><link rel="stylesheet" href="morrow.css">
 <style>body{margin:0;width:440px;height:280px;display:grid;place-items:center;overflow:hidden}
-div{display:flex;align-items:center;gap:14px;font:600 40px/1 var(--display);letter-spacing:-.02em}
-svg{width:56px;height:56px;fill:none;stroke:var(--accent);stroke-width:1.8;stroke-linecap:round}
-p{position:absolute;bottom:44px;width:100%;text-align:center;color:var(--muted);font-size:15px}</style>
-<div><svg viewBox="0 0 24 24"><path d="M6.75 14.6a5.25 5.25 0 0 1 10.5 0"/><path d="M3 17.75h18"/></svg>morrow</div><p>Your inbox, sorted by morning.</p>`);
+div{display:flex;align-items:center;gap:16px;font:700 42px/1 var(--display);letter-spacing:-.035em}
+img{width:64px;height:64px;border-radius:14px;box-shadow:0 8px 24px rgba(28,76,214,.28)}
+p{position:absolute;bottom:44px;width:100%;text-align:center;color:var(--muted);font-size:16px}</style>
+<div><img src="icons/icon128.png" alt="">Morrow</div><p>Your inbox, sorted by morning.</p>`);
 await page.setViewportSize({ width: 440, height: 280 });
 await page.goto(`chrome-extension://${id}/store-tile.html`);
 await page.waitForTimeout(400);
