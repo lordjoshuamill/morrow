@@ -27,6 +27,8 @@ A free Chrome extension that sorts your inbox by what needs you and leaves repli
 
 ## Highlights
 
+- **A friendly welcome**: a short, step-by-step setup for Gmail, your AI, your writing style, Google apps and your inbox, then a quick tour.
+
 - **One status for every email**: Needs Reply, To Do, FYI or Promotion, plus Waiting when you wrote last. Smart labels you describe in plain words do the rest.
 - **Drafts in your voice**, saved in the thread for you to review. Tap Shorter, Warmer or Say no politely, or say what to change.
 - **A full mail view** with Apple Mail style mailboxes (Today, Drafts ready, Urgent, Snoozed, Newsletters, Done) next to the side panel.
@@ -64,6 +66,10 @@ Morrow opens its settings page the first time it runs and walks you through four
 4. **Sort your inbox.** Pick how far back to go (7, 30 or 90 days) and Morrow sorts the mail already in your inbox, newest first, about 20 emails a minute. The side panel shows the progress.
 
 Morrow signs in with its own Google OAuth client, so there is no Google Cloud setup. If you'd rather use your own client, open **Advanced** under Gmail in settings: it shows the redirect URI to add to a Web application OAuth client (`https://fnjgbdkicgcibojcohcoolcnlgjmfkmb.chromiumapp.org/` for an unpacked install; the extension ID is fixed by the `key` in `static/manifest.json`). On a Google Workspace account, your admin may need to allow the app.
+
+<p align="center"><img src="docs/welcome.png" alt="Morrow's welcome screen for new users" width="640"></p>
+
+Morrow opens a short welcome the first time it runs. It walks you through these steps one at a time:
 
 <p align="center"><img src="docs/settings.png" alt="Morrow's settings, with the account card, Gmail and Google apps" width="760"></p>
 

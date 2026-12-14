@@ -5,6 +5,7 @@ import { monthlyEstimate, formatUSD } from './lib/cost.js';
 import { avatarEl, displayName } from './lib/avatar.js';
 import { makeLogger, catchUncaught } from './lib/log.js';
 import { GOOGLE_APPS, APP_KEYS, appsGranted } from './lib/auth.js';
+import { APP_ICONS } from './lib/appicons.js';
 
 const log = makeLogger('settings');
 catchUncaught(window, log);
@@ -202,12 +203,6 @@ function renderProviders() {
         el('span', {}, el('b', {}, p.name), el('br'), el('span', { class: 'muted' }, p.note)),
         el('span', { class: 'price' }, id === 'claude' ? el('span', {}, 'Paid') : el('span', { class: 'free' }, 'Free'))))
   );
-  $('#obProviders').replaceChildren(
-    ...Object.entries(PROVIDERS).map(([id, p]) =>
-      el('label', { class: 'pill' },
-        el('input', { type: 'radio', name: 'obProvider', value: id, checked: settings.provider === id, onchange: () => setProvider(id) }),
-        el('span', {}, p.name)))
-  );
   document.querySelectorAll('.provider-panel').forEach((n) => n.classList.toggle('on', n.dataset.for === settings.provider));
   checkAI();
 }
@@ -261,7 +256,6 @@ async function checkAI() {
   checking = (async () => {
     const r = await aiReport();
     aiOk = r.ok;
-    drawReport($('#obAi'), r);
     if (settings.provider === 'ollama') drawReport($('#ollamaCheck'), r);
     if (settings.provider === 'chrome') {
       $('#chromeStatus').textContent = r.text;
@@ -368,33 +362,9 @@ async function learn(button) {
   return true;
 }
 
-// The first-run stepper: shown until the user finishes or skips it.
+// Until setup is finished, a banner points to the welcome flow.
 function renderSetup() {
-  const card = $('#setup');
-  card.hidden = settings.onboarded;
-  if (settings.onboarded) return;
-  const done = {
-    connect: !!settings.account,
-    ai: aiOk,
-    style: !!settings.voice.sample || settings.styleSkipped,
-    import: !!state.import,
-  };
-  const summary = {
-    connect: settings.account ? `Connected as ${settings.account}` : '',
-    ai: aiOk ? `${PROVIDERS[settings.provider].name} is ready` : '',
-    style: settings.voice.sample ? 'Samples saved under Your voice' : settings.styleSkipped ? 'Skipped' : '',
-    import: importText(state.import),
-  };
-  const current = Object.keys(done).find((k) => !done[k]);
-  for (const li of card.querySelectorAll('[data-step]')) {
-    const k = li.dataset.step;
-    li.classList.toggle('done', done[k]);
-    li.classList.toggle('current', k === current);
-    li.querySelector('[data-summary]').textContent = summary[k];
-  }
-  $('#obDone').hidden = !!current;
-  $('#obConnect').textContent = settings.account ? 'Reconnect' : 'Connect Gmail';
-  $('#obDays').value = String(settings.importDays);
+  $('#setup').hidden = settings.onboarded;
 }
 
 async function connect(button) {
@@ -413,11 +383,6 @@ async function connect(button) {
 
 // ---------- Google apps ----------
 
-const APP_ICONS = {
-  calendar: '<svg viewBox="0 0 24 24" fill="none"><rect x="3.5" y="5" width="17" height="15.5" rx="3" fill="#fff" stroke="#1a73e8" stroke-width="1.6"/><path d="M3.5 9.5h17" stroke="#1a73e8" stroke-width="1.6"/><path d="M8 3.5v3M16 3.5v3" stroke="#1a73e8" stroke-width="1.6" stroke-linecap="round"/><text x="12" y="17.6" text-anchor="middle" font-size="7" font-weight="700" fill="#1a73e8" font-family="-apple-system,Segoe UI,sans-serif">31</text></svg>',
-  contacts: '<svg viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="9" fill="#1a73e8"/><circle cx="12" cy="10" r="3.2" fill="#fff"/><path d="M6.6 17.6c1.2-2.2 3.1-3.3 5.4-3.3s4.2 1.1 5.4 3.3" stroke="#fff" stroke-width="1.8" stroke-linecap="round"/></svg>',
-  drive: '<svg viewBox="0 0 24 24"><polygon points="8.5,3.5 15.5,3.5 22,14.5 15,14.5" fill="#f4b400"/><polygon points="8.5,3.5 12,9.5 5.5,20.5 2,14.5" fill="#0f9d58"/><polygon points="5.5,20.5 9,14.5 22,14.5 18.5,20.5" fill="#4285f4"/></svg>',
-};
 const appStatus = {};
 
 function appStateView(key) {
@@ -523,15 +488,8 @@ async function init() {
   bindText('instructions', () => settings.instructions.join('\n'), (v) => { settings.instructions = v.split('\n').map((x) => x.trim()).filter(Boolean); });
 
   $('#connectBtn').onclick = (e) => connect(e.currentTarget);
-  $('#obConnect').onclick = (e) => connect(e.currentTarget);
-  $('#obAiCheck').onclick = () => checkAI();
-  $('#obLearn').onclick = async (e) => { await learn(e.currentTarget); renderSetup(); };
   $('#learnBtn').onclick = (e) => learn(e.currentTarget);
-  $('#obSkipStyle').onclick = async () => { settings.styleSkipped = true; await save(true); renderSetup(); };
-  $('#obImport').onclick = (e) => startImport($('#obDays').value, e.currentTarget);
   $('#importBtn').onclick = (e) => startImport($('#importDays').value, e.currentTarget);
-  $('#obFinish').onclick = async () => { settings.onboarded = true; await save(true); renderSetup(); scrollTo({ top: 0 }); };
-  $('#obSkip').onclick = async () => { settings.onboarded = true; await save(true); renderSetup(); };
 
   $('#addSmart').onclick = () => {
     settings.smartLabels.push({ name: 'New label', color: SWATCHES[settings.smartLabels.length % SWATCHES.length], description: '' });

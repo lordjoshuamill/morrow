@@ -1129,7 +1129,7 @@ function renderPage() {
     $('#tools').hidden = true;
     $('#chat').hidden = true;
     $('#main').replaceChildren($('#setup').content.cloneNode(true));
-    $('#main').querySelector('[data-open-settings]').onclick = () => chrome.runtime.openOptionsPage();
+    $('#main').querySelector('[data-open-settings]').onclick = () => chrome.tabs.create({ url: chrome.runtime.getURL('welcome.html') });
     drawStrip({}, 0);
     return;
   }

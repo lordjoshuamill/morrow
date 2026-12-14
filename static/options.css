@@ -188,3 +188,12 @@ nav a.on .nav-ic { box-shadow: 0 0 0 1.5px rgba(255,255,255,.7); }
 .app-state .pill::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
 .app-row input[type=checkbox]:disabled { opacity: .5; cursor: progress; }
 .app-state .quiet { height: auto; padding: 0; font-size: 12.5px; }
+
+/* The banner that points to the welcome flow until setup is finished. */
+.setup-banner { display: flex; align-items: center; gap: 16px; }
+.setup-banner[hidden] { display: none; }
+.setup-banner > div { flex: 1; }
+.setup-banner h2 { font-size: 17px; margin: 0; }
+.setup-banner p { margin: 4px 0 0; font-size: 13px; }
+.setup-banner .app-mark { border-radius: 10px; }
+@media (max-width: 640px) { .setup-banner { flex-wrap: wrap; } }

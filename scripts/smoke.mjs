@@ -37,6 +37,48 @@ await page.waitForTimeout(800);
 console.log('setup card shown', await page.isVisible('#setup'));
 if (shots) await page.screenshot({ path: `${shots}/options.png`, fullPage: true });
 
+// The welcome flow: opened on install, one step at a time, and it marks setup as done at the end.
+{
+  const isWelcome = (p) => p.url().includes('/welcome.html');
+  let openedOnInstall = ctx.pages().some(isWelcome);
+  if (!openedOnInstall) openedOnInstall = !!(await ctx.waitForEvent('page', { predicate: isWelcome, timeout: 4000 }).catch(() => null));
+  console.log('welcome opened on install', openedOnInstall);
+  if (!openedOnInstall) errors.push('the welcome page did not open on install');
+  const w = await ctx.newPage();
+  w.on('pageerror', (e) => errors.push(`welcome: ${e.message}`));
+  w.on('console', (m) => m.type() === 'error' && !/ERR_CONNECTION_REFUSED/.test(m.text()) && errors.push(`welcome console: ${m.text()}`));
+  await w.setViewportSize({ width: 1100, height: 860 });
+  await w.goto(`chrome-extension://${id}/welcome.html`);
+  await w.waitForSelector('.card h1');
+  const titles = [];
+  const shot = async (name) => { titles.push(await w.textContent('.card h1')); await w.waitForTimeout(500); if (shots) await w.screenshot({ path: `${shots}/welcome-${name}.png` }); };
+  await shot('1-welcome');
+  if (shots) await w.screenshot({ path: 'docs/welcome.png' });
+  await w.click('#next');
+  await shot('2-connect');
+  await sw.evaluate(() => chrome.storage.local.get('settings').then(({ settings }) => chrome.storage.local.set({ settings: { ...(settings || {}), account: 'you@example.com', profile: { name: 'Alex Banda', photo: '' } } })));
+  await w.waitForSelector('#account');
+  await shot('3-connected');
+  await w.click('#next');
+  await w.waitForFunction(() => document.querySelector('#aiStatus')?.textContent && document.querySelector('#aiStatus').textContent !== 'Checking…');
+  await shot('4-ai');
+  await w.click('#next');
+  await shot('5-voice');
+  await w.click('#skip');
+  await shot('6-apps');
+  await w.click('#next');
+  await shot('7-sort');
+  await w.click('#skip');
+  await shot('8-tour');
+  await w.emulateMedia({ colorScheme: 'dark' });
+  await shot('9-tour-dark');
+  const onboarded = await sw.evaluate(() => chrome.storage.local.get('settings').then((s) => s.settings.onboarded));
+  console.log('welcome steps', titles.join(' | '), 'onboarded', onboarded);
+  if (!onboarded || titles.length !== 9) errors.push('the welcome flow did not reach the end');
+  await sw.evaluate(() => chrome.storage.local.get('settings').then(({ settings }) => chrome.storage.local.set({ settings: { ...settings, account: '', onboarded: false, profile: { name: '', photo: '' } } })));
+  await w.close();
+}
+
 // Seed a realistic day and render the side panel.
 const now = Date.now();
 const h = (x) => new Date().setHours(x, 0, 0, 0);

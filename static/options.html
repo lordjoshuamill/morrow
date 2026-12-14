@@ -34,54 +34,13 @@
     </aside>
 
     <main>
-      <section id="setup" class="setup-card" hidden>
+      <section id="setup" class="setup-card setup-banner" hidden>
+        <img class="app-mark" src="icons/icon48.png" width="40" height="40" alt="" />
         <div>
-          <h2>Set up Morrow</h2>
-          <p class="muted">Four short steps. You can change everything later, further down this page.</p>
+          <h2>Finish setting up Morrow</h2>
+          <p class="muted">A few short steps: Gmail, your AI, your voice and your inbox.</p>
         </div>
-        <ol class="steps onboarding">
-          <li data-step="connect">
-            <h3>Connect Gmail</h3>
-            <p class="muted small" data-summary></p>
-            <div class="step-body">
-              <p class="muted">Sign in with Google and allow Morrow to read, label and draft. It can't send.</p>
-              <div class="row"><button class="primary" id="obConnect" type="button">Connect Gmail</button></div>
-            </div>
-          </li>
-          <li data-step="ai">
-            <h3>Check your AI</h3>
-            <p class="muted small" data-summary></p>
-            <div class="step-body">
-              <div class="seg" id="obProviders" role="radiogroup" aria-label="AI"></div>
-              <div class="ai-check" id="obAi"></div>
-              <div class="row"><button type="button" id="obAiCheck">Check again</button></div>
-            </div>
-          </li>
-          <li data-step="style">
-            <h3>Learn your writing style</h3>
-            <p class="muted small" data-summary></p>
-            <div class="step-body">
-              <p class="muted">Morrow reads a few of your latest sent emails so drafts sound like you. The samples stay on this computer and you can edit them below.</p>
-              <div class="row"><button class="primary" type="button" id="obLearn">Learn from my sent mail</button><button class="quiet" type="button" id="obSkipStyle">Skip</button></div>
-            </div>
-          </li>
-          <li data-step="import">
-            <h3>Sort your inbox</h3>
-            <p class="muted small" data-summary></p>
-            <div class="step-body">
-              <p class="muted">Morrow labels the mail already in your inbox, newest first, about 20 a minute. Mail older than a week is labeled but not drafted.</p>
-              <div class="row">
-                <select id="obDays" aria-label="How far back"><option value="7">Last 7 days</option><option value="30">Last 30 days</option><option value="90">Last 90 days</option></select>
-                <button class="primary" type="button" id="obImport">Start</button>
-              </div>
-            </div>
-          </li>
-        </ol>
-        <div class="done-note" id="obDone" hidden>
-          <p><b>You're set.</b> Morrow checks for new mail every few minutes while Chrome is open. Click the Morrow icon in Chrome's toolbar to open the side panel and see what needs you.</p>
-          <div class="row"><button class="primary" type="button" id="obFinish">Done</button></div>
-        </div>
-        <button class="quiet skip" type="button" id="obSkip">Skip setup</button>
+        <a class="button primary" id="obOpen" href="welcome.html">Continue setup</a>
       </section>
 
       <section id="connect">

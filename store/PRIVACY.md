@@ -1,6 +1,6 @@
 # Morrow privacy policy
 
-Last updated: 14 December 2026
+Last updated: 15 December 2026
 
 Morrow is a Chrome extension that labels new Gmail messages and saves reply drafts for you to review.
 
