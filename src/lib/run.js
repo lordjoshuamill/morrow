@@ -8,6 +8,8 @@ import { relabel, statusLabelName } from './labels.js';
 import { usesCap } from './settings.js';
 import { manualDrafts, followUps } from './threads.js';
 import { automatedDecision } from './automated.js';
+import { findPerson, personSkipsAI, personDecision, applyPerson } from './people.js';
+import { parseUnsubscribe } from './newsletters.js';
 
 export const MAX_PER_RUN = 15;
 export const DAY = 24 * 3600 * 1000;
@@ -96,6 +98,7 @@ export function makeItem(email, d, now, extra = {}) {
     id: email.id,
     threadId: email.threadId,
     from: email.fromName,
+    fromEmail: email.fromEmail || '',
     subject: email.subject,
     status: d.skipped ? '' : d.status,
     smartLabel: d.skipped ? '' : d.smartLabel || '',
@@ -107,6 +110,7 @@ export function makeItem(email, d, now, extra = {}) {
     skipped: d.skipped || '',
     date: email.internalDate || now,
     at: now,
+    ...(email.listUnsubscribe && parseUnsubscribe(email.listUnsubscribe) ? { unsub: parseUnsubscribe(email.listUnsubscribe) } : {}),
     ...extra,
   };
 }
@@ -119,20 +123,24 @@ function alreadyDrafted(state, email) {
 
 // Sort one email: one status label, at most one smart label, and a draft when it needs a reply.
 export async function processEmail({ gmail, decide, settings, state, now }, email) {
-  const rule = matchRule(email, settings.rules);
+  // A rule for this person comes first, then filters, then mail from machines, then the AI.
+  const person = findPerson(email, settings.people);
+  const rule = person ? null : matchRule(email, settings.rules);
   let d;
-  const auto = rule ? null : automatedDecision(email, settings);
-  if (rule) d = ruleDecision(rule, settings);
+  const auto = rule || person ? null : automatedDecision(email, settings);
+  if (person && personSkipsAI(person)) d = personDecision(person, settings, email);
+  else if (rule) d = ruleDecision(rule, settings);
   else if (auto) d = auto;
   else {
-    d = await decide(email);
+    d = await decide(email, person?.note ? { personNote: person.note } : undefined);
     countUse(state, d);
+    if (person) d = applyPerson(d, person, settings);
   }
   if (!d.skipped) await relabel(gmail, state, 'message', email.id, [statusLabelName(settings, d.status), d.smartLabel]);
 
   const item = makeItem(email, d, now);
   // A filter's Needs Reply is left for the hand-marked pass, which writes the draft.
-  if (d.status === 'needs_reply' && !d.byRule) markReplyHandled(state, email.threadId);
+  if (d.status === 'needs_reply' && (!d.byRule || d.noDraft)) markReplyHandled(state, email.threadId);
   const recent = !email.internalDate || now - email.internalDate <= DRAFT_MAX_AGE;
   if (recent && d.needsReply && d.draft && !alreadyDrafted(state, email)) {
     item.draftId = await createReply(gmail, email, d.draft);

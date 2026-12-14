@@ -64,6 +64,15 @@ ol.steps > li.done::before { content: "✓"; background: var(--green); color: #f
 .rule-row { display: grid; grid-template-columns: 140px 1fr 150px 32px; gap: 10px; align-items: center; padding: 10px 14px; position: relative; }
 .rule-row .arrow { display: none; }
 .rules:empty { background: none; }
+.people { display: grid; gap: 10px; }
+.people:empty::after { content: "No people rules yet."; color: var(--text-3); padding: 4px 0; }
+.person-row { display: grid; gap: 8px; padding: 12px 14px; border-radius: 14px; background: var(--fill); }
+.person-row input:not([type=checkbox]), .person-row select, .person-row textarea { background-color: var(--card); }
+.person-top { display: grid; grid-template-columns: 1fr 32px; gap: 10px; align-items: center; }
+.person-mid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.person-checks { display: flex; gap: 24px; }
+.person-checks label { display: flex; align-items: center; gap: 10px; font-weight: 500; }
+.person-row textarea { min-height: 52px; }
 .rules:empty::after { content: "No filters yet."; color: var(--text-3); padding: 4px 0; }
 .empty-row { padding: 12px 14px; }
 .label-row.fixed { grid-template-columns: 22px 170px 1fr 32px; }
@@ -132,7 +141,7 @@ ol.steps > li.done::before { content: "✓"; background: var(--green); color: #f
   .page { grid-template-columns: 1fr; gap: 24px; padding: 24px 16px 80px; }
   .side { position: static; }
   nav { display: none; }
-  .grid2, .rule-row { grid-template-columns: 1fr; }
+  .grid2, .rule-row, .person-mid { grid-template-columns: 1fr; }
   .label-row { grid-template-columns: 22px 1fr 32px; }
   .label-row textarea { grid-column: 2 / 3; }
 }

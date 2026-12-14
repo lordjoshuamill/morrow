@@ -41,7 +41,7 @@ if (shots) await page.screenshot({ path: `${shots}/options.png`, fullPage: true 
 const now = Date.now();
 const h = (x) => new Date().setHours(x, 0, 0, 0);
 await sw.evaluate(({ now, runs }) => chrome.storage.local.set({
-  settings: { version: 4, onboarded: true, account: 'you@example.com' },
+  settings: { version: 4, onboarded: true, account: 'you@example.com', people: [{ match: '@bamboo.example', urgent: true, note: 'A client. Keep replies short and warm.' }, { match: 'billing@zamtel.example', status: 'todo', smartLabel: '💰 Finance & Invoices', noDraft: true }] },
   state: {
     lastRun: runs[runs.length - 1].at, runs,
     import: { active: true, days: 30, done: 120, total: 480, pageToken: 'x', counted: [] },
@@ -51,8 +51,12 @@ await sw.evaluate(({ now, runs }) => chrome.storage.local.set({
       { id: '2', threadId: 'b', from: 'Andrew Mulenga', subject: 'Biennale venue walk-through', status: 'needs_reply', priority: 'normal', summary: 'Asks whether Thursday at 10 suits you for the venue visit.', draftId: 'd2', smartLabel: '📅 Calendar', at: now, date: now - 2 * 3600000 },
       { id: '3', threadId: 'c', from: 'Hostinger', subject: 'Invoice #4471 due', status: 'todo', priority: 'normal', summary: 'Pay the yearly hosting renewal by Friday.', smartLabel: '💰 Finance & Invoices', draftId: '', at: now, date: now - 3 * 3600000 },
       { id: '4', threadId: 'd', from: 'Kayjo Enterprises', subject: 'Email not syncing on phone', label: 'Clients', priority: 'normal', summary: 'Mail stopped syncing on the new phone since Friday.', draftId: 'd4', at: now, date: now - 4 * 3600000 },
-      { id: '5', threadId: 'e', from: 'Dense Discovery', subject: 'Issue 318', status: 'promotion', priority: 'low', summary: '', draftId: '', at: now, date: now - 5 * 3600000 },
+      { id: '5', threadId: 'e', from: 'Dense Discovery', fromEmail: 'hello@densediscovery.example', unsub: { url: 'https://densediscovery.example/unsubscribe?id=1' }, subject: 'Issue 318', status: 'promotion', priority: 'low', summary: '', draftId: '', at: now, date: now - 5 * 3600000 },
       { id: '6', threadId: 'f', from: 'Google', subject: 'Security alert', status: 'fyi', smartLabel: '🔔 App Notifications', priority: 'low', summary: 'A new sign-in on Windows.', draftId: '', at: now, date: now - 6 * 3600000 },
+      { id: '7', threadId: 'g', from: 'Zamtel Billing', fromEmail: 'billing@zamtel.example', subject: 'Your statement is ready', status: 'todo', priority: 'normal', summary: 'Check the December statement.', draftId: '', at: now, date: now - 26 * 3600000, snoozedUntil: now + 20 * 3600000, snoozedAt: now - 3600000, archived: false },
+      { id: '8', threadId: 'h', from: 'Dense Discovery', fromEmail: 'hello@densediscovery.example', subject: 'Issue 317', status: 'promotion', priority: 'low', summary: '', draftId: '', at: now, date: now - 8 * 864e5, unsub: { url: 'https://densediscovery.example/unsubscribe?id=1' } },
+      { id: '9', threadId: 'i', from: 'Dense Discovery', fromEmail: 'hello@densediscovery.example', subject: 'Issue 316', status: 'promotion', priority: 'low', summary: '', draftId: '', at: now, date: now - 15 * 864e5, unsub: { url: 'https://densediscovery.example/unsubscribe?id=1' }, archived: true },
+      { id: '10', threadId: 'j', from: 'Takealot', fromEmail: 'deals@takealot.example', subject: 'Weekend deals', status: 'promotion', priority: 'low', summary: '', draftId: '', at: now, date: now - 2 * 864e5, unsub: { mailto: 'leave@takealot.example' } },
     ],
   },
 }), { now, runs: [{ at: h(7), sorted: 6, drafts: 2 }, { at: h(9), sorted: 3, drafts: 1 }, { at: Math.min(now - 60000, h(11)), sorted: 4, drafts: 0 }] });
@@ -64,7 +68,20 @@ for (const scheme of ['light', 'dark']) {
   p.on('pageerror', (e) => errors.push(`panel: ${e.message}`));
   await p.goto(`chrome-extension://${id}/panel.html`);
   await p.waitForSelector('.group');
+  if (new Date().getHours() >= 5) {
+    // The brief opens by itself once a day.
+    const brief = await p.isVisible('.brief');
+    if (scheme === 'light' && !brief) errors.push('the morning brief should open the first time each day');
+    if (scheme === 'dark' && brief) errors.push('the morning brief should open only once a day');
+  }
+  if (scheme === 'dark') await p.click('#today');
+  await p.waitForSelector('.brief');
+  await p.waitForTimeout(500);
+  console.log(`panel ${scheme}: brief`, (await p.textContent('.brief .stats')).replace(/\s+/g, ' '));
   if (shots) await p.screenshot({ path: `${shots}/panel-${scheme}.png`, fullPage: true });
+  if (await p.isVisible('.brief .close')) await p.click('.brief .close');
+  else await p.click('#today');
+  if (await p.isVisible('.brief')) errors.push('the brief should hide when asked');
   console.log(`panel ${scheme}: groups`, await p.$$eval('.group h2', (n) => n.map((x) => x.textContent).join(' | ')));
   console.log(`panel ${scheme}: import`, await p.textContent('.import p'));
   console.log(`panel ${scheme}: tabs`, await p.$$eval('[role=tab]', (n) => n.map((x) => x.textContent).join(' | ')));
@@ -114,18 +131,68 @@ for (const scheme of ['light', 'dark']) {
   await p.focus('#sidebar [data-box="label:💰 Finance & Invoices"]');
   await p.keyboard.press('ArrowUp');
   console.log('full view: ArrowUp in the sidebar opens', await p.textContent('#list-head h2'));
+  await p.click('#sidebar [data-box="snoozed"]');
+  const snoozedRows = await p.$$eval('#main [data-row]', (n) => n.length);
+  console.log('full view: Snoozed rows', snoozedRows, '|', await p.textContent('#main .snoozed-when'));
+  if (snoozedRows !== 1) errors.push(`Snoozed should list 1 email, got ${snoozedRows}`);
+  if (await p.$('#main [data-id="7"]') === null) errors.push('the snoozed email should be in Snoozed');
+  await p.click('#sidebar [data-box="newsletters"]');
+  const senders = await p.$$eval('.nl', (n) => n.map((x) => x.querySelector('.nl-name').textContent + ':' + x.querySelector('.muted').textContent));
+  console.log('full view: Newsletters', senders.join(' | '));
+  if (senders.length !== 2 || !/^Dense Discovery:3 emails/.test(senders[0])) errors.push(`Newsletters should list Dense Discovery first with 3 emails, got ${senders.join(', ')}`);
+  const unsub = await p.$$eval('.nl a', (n) => n.map((a) => `${a.textContent}=${a.getAttribute('href')}|${a.target}|${a.rel}`));
+  console.log('full view: unsubscribe links', unsub.join(' ; '));
+  if (!unsub.some((u) => u.startsWith('Unsubscribe=https://densediscovery.example/') && u.includes('_blank|noopener'))) errors.push('the unsubscribe link should open the sender page in a new tab');
+  if (!unsub.some((u) => u.includes('https://mail.google.com/mail/?view=cm&fs=1&to=leave%40takealot.example'))) errors.push('a mailto-only sender should get a Gmail compose link');
+  await p.waitForTimeout(500);
+  if (shots) await p.screenshot({ path: `${shots}/full-newsletters.png` });
+  await p.click('#sidebar [data-box="today"]');
+  await p.waitForSelector('#main .brief');
+  await p.waitForTimeout(500);
+  if (shots) await p.screenshot({ path: `${shots}/full-today.png` });
   await p.click('#sidebar [data-box="all"]');
+  if (await p.$('#main [data-id="7"]')) errors.push('a snoozed email should not show in the inbox');
   await p.waitForTimeout(700);
   if (shots) await p.screenshot({ path: `${shots}/full-sidebar.png` });
+  const head = await p.evaluate(() => { const r = document.querySelector('.rail .top').getBoundingClientRect(); const d = document.querySelector('.rail .day').getBoundingClientRect(); return { top: Math.round(r.height), day: Math.round(d.height), sort: document.querySelector('#sort').className }; });
+  console.log('full view header', JSON.stringify(head));
+  if (head.top > 60 || head.day > 110) errors.push(`the full view header should be compact, got ${JSON.stringify(head)}`);
   await p.click('#main [data-id="2"]');
   await p.waitForSelector('#detail:not([hidden]) .draft');
   if (!(await p.isVisible('#main [data-id="1"]'))) errors.push('the list should stay visible with an email open');
   console.log('full view: open', await p.textContent('.detail-subject'), '| selected', await p.$$eval('li.sel', (n) => n.length));
+  await p.keyboard.press('s');
+  await p.waitForSelector('.pop .pop-item');
+  await p.waitForTimeout(400);
+  console.log('full view: snooze menu', await p.$$eval('.pop-item', (n) => n.map((x) => x.textContent).join(' | ')));
+  if (shots) await p.screenshot({ path: `${shots}/full-snooze.png` });
+  await p.keyboard.press('Escape');
+  if (await p.isVisible('.pop')) errors.push('Escape should close the snooze menu');
+  await p.click('#person-rule');
+  await p.waitForSelector('.sheet');
+  await p.waitForTimeout(400);
+  if (shots) await p.screenshot({ path: `${shots}/full-rule.png` });
+  await p.keyboard.press('Escape');
+  if (await p.isVisible('.sheet')) errors.push('Escape should close the rule sheet');
   await p.keyboard.press('j');
   await p.waitForFunction(() => document.querySelector('.detail-subject')?.textContent !== 'Biennale venue walk-through');
   console.log('full view: j opens', await p.textContent('.detail-subject'));
   await p.waitForTimeout(700);
   if (shots) await p.screenshot({ path: `${shots}/full-email.png` });
+  await p.close();
+}
+{
+  const p = await ctx.newPage();
+  await p.emulateMedia({ colorScheme: 'dark' });
+  await p.setViewportSize({ width: 1400, height: 880 });
+  p.on('pageerror', (e) => errors.push(`full view dark: ${e.message}`));
+  await p.goto(`chrome-extension://${id}/panel.html?view=full`);
+  await p.waitForSelector('.group');
+  await p.waitForTimeout(700);
+  if (shots) await p.screenshot({ path: `${shots}/full-dark.png` });
+  await p.click('#sidebar [data-box="newsletters"]');
+  await p.waitForTimeout(500);
+  if (shots) await p.screenshot({ path: `${shots}/full-newsletters-dark.png` });
   await p.close();
 }
 
@@ -138,6 +205,21 @@ for (const scheme of ['light', 'dark']) {
   const hidden = await p.$$eval('[role=tab]', (n) => n.filter((t) => { const r = t.getBoundingClientRect(); return r.right > innerWidth || r.left < 0; }).length);
   console.log('panel tabs out of view', hidden);
   if (hidden) errors.push(`${hidden} filters are cut off in the side panel`);
+  await p.close();
+}
+
+// Settings: People rules under Rules.
+{
+  const p = await ctx.newPage();
+  p.on('pageerror', (e) => errors.push(`options people: ${e.message}`));
+  await p.setViewportSize({ width: 1100, height: 900 });
+  await p.goto(`chrome-extension://${id}/options.html#rules`);
+  await p.waitForSelector('.person-row');
+  const people = await p.$$eval('.person-row input:not([type=checkbox])', (n) => n.map((x) => x.value));
+  console.log('settings people', people.join(' | '));
+  if (people.length !== 2) errors.push(`Settings should list 2 people rules, got ${people.length}`);
+  await p.waitForTimeout(400);
+  if (shots) await p.locator('#rules').screenshot({ path: `${shots}/options-people.png` });
   await p.close();
 }
 

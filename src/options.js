@@ -142,6 +142,27 @@ function renderRules() {
   );
 }
 
+// People rules: how Morrow treats one sender, a domain or a name.
+function renderPeople() {
+  const opt = (cur, v, t) => el('option', { value: v, ...(cur === v ? { selected: '' } : {}) }, t);
+  $('#peopleList').replaceChildren(
+    ...settings.people.map((r, i) =>
+      el('div', { class: 'person-row' },
+        el('div', { class: 'person-top' },
+          el('input', { value: r.match || '', placeholder: 'ada@bamboo.example, @bamboo.example or Ada Banda', 'aria-label': 'Sender, domain or name', maxlength: '120', oninput: (e) => { r.match = e.target.value.trim(); save(); } }),
+          el('button', { type: 'button', class: 'remove', title: 'Remove person', 'aria-label': 'Remove person', onclick: () => { settings.people.splice(i, 1); renderPeople(); save(); } }, '×')),
+        el('div', { class: 'person-mid' },
+          el('select', { 'aria-label': 'Always mark as', onchange: (e) => { r.status = e.target.value; save(); } },
+            opt(r.status, '', 'Let Morrow decide'), ['needs_reply', 'todo', 'fyi', 'promotion'].map((k) => opt(r.status, k, settings.statusLabels[k].name))),
+          el('select', { 'aria-label': 'Smart label', onchange: (e) => { r.smartLabel = e.target.value; save(); } },
+            opt(r.smartLabel, '', 'No fixed label'), settings.smartLabels.filter((l) => l.name).map((l) => opt(r.smartLabel, l.name, l.name)))),
+        el('div', { class: 'person-checks' },
+          el('label', {}, el('span', {}, 'Urgent'), el('input', { type: 'checkbox', checked: !!r.urgent, onchange: (e) => { r.urgent = e.target.checked; save(); } })),
+          el('label', {}, el('span', {}, 'Never draft'), el('input', { type: 'checkbox', checked: !!r.noDraft, onchange: (e) => { r.noDraft = e.target.checked; save(); } }))),
+        el('textarea', { rows: '2', maxlength: '300', placeholder: 'A note for the AI, for example: my landlord. Keep replies short and polite.', 'aria-label': 'Note for the AI', oninput: (e) => { r.note = e.target.value; save(); } }, r.note || '')))
+  );
+}
+
 function renderPresets() {
   $('#presetList').replaceChildren(
     ...Object.entries(VOICE_PRESETS).map(([id, p]) =>
@@ -438,6 +459,11 @@ async function init() {
     save();
     $('#smartList').lastElementChild.querySelector('input').select();
   };
+  $('#addPerson').onclick = () => {
+    settings.people.push({ match: '', status: '', urgent: false, smartLabel: '', noDraft: false, note: '' });
+    renderPeople();
+    $('#peopleList').lastElementChild.querySelector('input').focus();
+  };
   $('#addRule').onclick = () => {
     settings.rules.push({ field: 'from', contains: '', target: 'status:fyi' });
     renderRules();
@@ -473,6 +499,16 @@ async function init() {
   renderStatusLabels();
   renderSmartLabels();
   renderRules();
+  renderPeople();
+  // A rule added from an email shows up here straight away.
+  chrome.storage.onChanged.addListener((c, area) => {
+    if (area !== 'local' || !c.settings?.newValue || document.activeElement?.closest?.('#peopleList')) return;
+    const fresh = withDefaults(c.settings.newValue).people;
+    if (JSON.stringify(fresh) !== JSON.stringify(settings.people.filter((r) => r.match))) {
+      settings.people = fresh;
+      renderPeople();
+    }
+  });
   renderPresets();
   renderModels();
   renderEvery();

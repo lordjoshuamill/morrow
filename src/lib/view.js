@@ -50,9 +50,9 @@ export function groupItems(state = {}, { now = Date.now(), query = '', days = 14
   const waiting = Object.values(state.waiting || {}).sort((a, b) => a.since - b.since);
   const waitingThreads = new Set(waiting.map((w) => w.threadId));
   const recent = (state.items || [])
-    .filter((i) => !i.skipped && !i.archived && !i.done && (i.date || i.at) >= now - days * DAY)
+    .filter((i) => !i.skipped && !i.archived && !i.done && !i.snoozedUntil && (i.wokeAt || i.date || i.at) >= now - days * DAY)
     .filter((i) => matchesQuery(i, query))
-    .sort((a, b) => (b.date || b.at) - (a.date || a.at));
+    .sort((a, b) => (b.wokeAt || b.date || b.at) - (a.wokeAt || a.date || a.at));
   const by = (s) => recent.filter((i) => statusOf(i) === s);
   const urgentFirst = (a, b) => (b.priority === 'urgent') - (a.priority === 'urgent');
   return {
@@ -107,18 +107,21 @@ export function answerView(doc, answer, items = [], onOpen = () => {}) {
 
 // Morrow's extra mailboxes for the full view's sidebar, beyond the status groups:
 // drafts ready, urgent, done, archived, and one per smart label.
+const live = (i) => !i.done && !i.archived && !i.snoozedUntil;
 export const EXTRA_BOXES = {
-  drafts: { name: 'Drafts ready', test: (i) => !!i.draftId && !i.done && !i.archived },
-  urgent: { name: 'Urgent', test: (i) => i.priority === 'urgent' && !i.done && !i.archived },
+  drafts: { name: 'Drafts ready', test: (i) => !!i.draftId && live(i) },
+  urgent: { name: 'Urgent', test: (i) => i.priority === 'urgent' && live(i) },
+  snoozed: { name: 'Snoozed', test: (i) => !!i.snoozedUntil, all: true, order: (a, b) => a.snoozedUntil - b.snoozedUntil },
   done: { name: 'Done', test: (i) => !!i.done },
-  archived: { name: 'Archived', test: (i) => !!i.archived && !i.done },
+  archived: { name: 'Archived', test: (i) => !!i.archived && !i.done && !i.snoozedUntil },
 };
 
 export function boxItems(state = {}, key = '', { now = Date.now(), query = '', days = 30 } = {}) {
   const label = key.startsWith('label:') ? key.slice(6) : '';
-  const test = label ? (i) => i.smartLabel === label && !i.done && !i.archived : EXTRA_BOXES[key]?.test;
+  const box = EXTRA_BOXES[key];
+  const test = label ? (i) => i.smartLabel === label && live(i) : box?.test;
   if (!test) return [];
   return (state.items || [])
-    .filter((i) => !i.skipped && (i.date || i.at) >= now - days * DAY && test(i) && matchesQuery(i, query))
-    .sort((a, b) => (b.date || b.at) - (a.date || a.at));
+    .filter((i) => !i.skipped && (box?.all || (i.wokeAt || i.date || i.at) >= now - days * DAY) && test(i) && matchesQuery(i, query))
+    .sort(box?.order || ((a, b) => (b.wokeAt || b.date || b.at) - (a.wokeAt || a.date || a.at)));
 }

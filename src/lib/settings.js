@@ -1,4 +1,5 @@
 import { BUILT_IN_CLIENT_ID } from '../config.js';
+import { normalizePerson } from './people.js';
 
 export const VERSION = 4;
 
@@ -61,12 +62,15 @@ export const DEFAULTS = {
   instructions: [],
   // Filters: { field: 'from' | 'subject' | 'any', contains, target: 'status:todo' | 'smart:<name>' }
   rules: [],
+  people: [],
   voice: { preset: 'friendly', name: '', signOff: '', notes: '', sample: '' },
   everyMinutes: 0, // 0 means the provider's default
   importDays: 30,
   followUps: true,
   followUpDays: 3,
   digestTime: '07:30',
+  // One AI sentence on top of the morning brief.
+  briefAI: true,
   dailyCap: 60,
   paused: false,
 };
@@ -119,6 +123,7 @@ export function withDefaults(saved = {}) {
     smartLabels: Array.isArray(s.smartLabels) ? s.smartLabels : clone(DEFAULT_SMART_LABELS),
     instructions: Array.isArray(s.instructions) ? s.instructions.filter((x) => String(x).trim()) : [],
     rules: Array.isArray(s.rules) ? s.rules : [],
+    people: Array.isArray(s.people) ? s.people.map(normalizePerson).filter((r) => r.match) : [],
     voice: { ...DEFAULTS.voice, ...(s.voice || {}) },
   };
 }

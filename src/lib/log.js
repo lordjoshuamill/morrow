@@ -74,6 +74,11 @@ export function makeLogger(where, storage = globalThis.chrome?.storage?.local) {
 
 // Errors nobody caught, in a page or the service worker.
 export function catchUncaught(target, log) {
-  target.addEventListener?.('error', (e) => log.error('Uncaught error', `${e.message || e.error?.message || e} @ ${e.filename || ''}:${e.lineno || ''}`));
+  target.addEventListener?.('error', (e) => {
+    const text = String(e.message || e.error?.message || e);
+    // Browsers report this harmless layout notice as an error; logging it would only add noise.
+    if (/ResizeObserver loop/.test(text)) return;
+    log.error('Uncaught error', `${text} @ ${e.filename || ''}:${e.lineno || ''}`);
+  });
   target.addEventListener?.('unhandledrejection', (e) => log.error('Unhandled rejection', e.reason?.stack || e.reason?.message || String(e.reason)));
 }

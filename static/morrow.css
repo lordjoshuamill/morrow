@@ -14,6 +14,7 @@
   --red-soft: rgba(255, 59, 48, 0.1);
   --green: #34c759;
   --orange: #ff9500;
+  --indigo: #5856d6;
   --fill: rgba(120, 120, 128, 0.12);
   --fill-2: rgba(120, 120, 128, 0.2);
   --hair: rgba(0, 0, 0, 0.08);
@@ -53,6 +54,7 @@
     --red-soft: rgba(255, 69, 58, 0.16);
     --green: #30d158;
     --orange: #ff9f0a;
+    --indigo: #5e5ce6;
     --fill: rgba(120, 120, 128, 0.24);
     --fill-2: rgba(120, 120, 128, 0.36);
     --hair: rgba(255, 255, 255, 0.1);

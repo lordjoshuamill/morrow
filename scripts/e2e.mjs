@@ -25,7 +25,7 @@ const msg = (id, threadId, from, subject, body, ageDays, labelIds = ['INBOX'], e
 const store = [
   // Markup in the text must reach the panel as text only, and the quoted history folds away.
   msg('m1', 't1', 'Jokob <jokob@bamboo.example>', 'Final files', 'Can you send the final files by tomorrow? <img src=x onerror="window.__pwned=1">\n\nOn Mon, Dec 14, 2026 Jokob wrote:\n> Earlier note about the logo.', 0.1, ['INBOX'], [{ name: 'Reply-To', value: 'someone@else.example' }]),
-  msg('m2', 't2', 'News <news@x.example>', 'Weekly digest', 'Top stories', 0.2, ['INBOX'], [{ name: 'List-Unsubscribe', value: '<x>' }]),
+  msg('m2', 't2', 'News <news@x.example>', 'Weekly digest', 'Top stories', 0.2, ['INBOX'], [{ name: 'List-Unsubscribe', value: '<https://x.example/unsub?u=1>, <mailto:leave@x.example>' }]),
   msg('m3a', 't3', 'Ada <ada@x.example>', 'Proposal', 'Could you send the proposal?', 6),
   { ...msg('m3', 't3', 'Me <me@example.com>', 'Re: Proposal', 'Here is the proposal. Does it work for you?', 5, ['SENT']),
     payload: { mimeType: 'text/plain', headers: [{ name: 'From', value: 'Me <me@example.com>' }, { name: 'To', value: 'Ada <ada@x.example>' }, { name: 'Cc', value: 'boss@x.example' }, { name: 'Subject', value: 'Re: Proposal' }, { name: 'Message-ID', value: '<m3@x>' }], body: { data: b64('Here is the proposal.') } } },
@@ -33,6 +33,7 @@ const store = [
   msg('m5', 't5', 'Old User <olduser@x.example>', 'Ages ago', 'olduser asks something from weeks back', 20),
 ];
 const hits = { pulls: [], send: 0, drafts: [], updated: [], deleted: [], modify: [], threadModify: [], created: [], ai: 0, modes: [] };
+const draftIn = (t) => hits.drafts.filter((d) => d.threadId === t);
 
 const matches = (m, q, labelIds) => {
   if (m.labelIds.includes('DRAFT')) return false;
@@ -113,7 +114,7 @@ const fakeAI = `function (system, text) {
     status: needs ? 'needs_reply' : /digest/.test(t) ? 'promotion' : 'fyi',
     smart_label: /digest/.test(t) ? '📅 Calendar' : 'none',
     priority: /jokob/.test(t) ? 'urgent' : 'normal',
-    summary: 'Summary.',
+    summary: /note about this sender\. Follow it: Pat is my landlord/.test(system) ? 'Noted.' : 'Summary.',
     draft: mode === 'followup' ? 'Just checking in on the proposal.' : mode === 'redraft' ? 'Short reply.' : 'Hi, I will send them tomorrow morning.',
   } };
 }`;
@@ -181,7 +182,7 @@ let [sw] = ctx.serviceWorkers();
 if (!sw) sw = await ctx.waitForEvent('serviceworker');
 // Settings in the 0.3 shape, so the migration runs too.
 await sw.evaluate((provider) => Promise.all([
-  chrome.storage.local.set({ settings: { provider, anthropicKey: 'sk-test', account: 'me@example.com', model: 'claude-haiku-5-5', ollamaModel: 'gemma3:4b', everyMinutes: 120 } }),
+  chrome.storage.local.set({ settings: { provider, anthropicKey: 'sk-test', account: 'me@example.com', model: 'claude-haiku-5-5', ollamaModel: 'gemma3:4b', everyMinutes: 120, briefAI: false } }),
   chrome.storage.session.set({ auth: { token: 'tok', expiresAt: Date.now() + 3600e3 } }),
 ]), provider);
 if (provider === 'chrome') {
@@ -342,6 +343,68 @@ await page.keyboard.press('Escape');
 await page.waitForSelector('#overview:not([hidden])');
 const modes = await modesSeen();
 
+// Rule for this sender, from the email view: everything from @bamboo.example becomes urgent To Do, never drafted.
+await page.click('#tab-all');
+await page.click('#main [data-id="m1"]');
+await page.waitForSelector('#person-rule');
+await page.click('#person-rule');
+await page.waitForSelector('.sheet');
+await page.check('.sheet input[name=pmatch][value="@bamboo.example"]');
+await page.selectOption('#p-status', 'todo');
+await page.click('.sheet .check:has-text("Mark as urgent")');
+await page.click('.sheet .check:has-text("Never write a draft")');
+await page.click('#p-save');
+await page.waitForSelector('.sheet', { state: 'detached' });
+const peopleSaved = await sw.evaluate(() => chrome.storage.local.get('settings').then((s) => s.settings.people));
+await page.keyboard.press('Escape');
+await page.waitForSelector('#overview:not([hidden])');
+// A second person, with a note for the AI.
+await send({ type: 'addPersonRule', rule: { match: 'pat@note.example', note: 'Pat is my landlord. Keep replies short.' } });
+store.push(msg('m7', 't7', 'Jokob <jokob@bamboo.example>', 'Invoice for December', 'Please find the invoice attached. jokob', 0.01));
+store.push(msg('m8', 't8', 'Pat <pat@note.example>', 'Rent', 'Is the rent coming this week?', 0.01));
+const callsBeforePeople = await aiCalls();
+const draftsBeforePeople = hits.drafts.length;
+const peopleSort = await send({ type: 'sort' });
+const callsAfterPeople = await aiCalls();
+const items7 = (await stateNow()).items;
+const m7 = items7.find((i) => i.id === 'm7');
+const m8 = items7.find((i) => i.id === 'm8');
+const m6Now = items7.find((i) => i.id === 'm6');
+const people = { m6: m6Now?.summary, saved: peopleSaved, ok: peopleSort.ok, m7, m8, calls: callsAfterPeople - callsBeforePeople, t7drafts: draftIn('t7').length, t8drafts: hits.drafts.length - draftsBeforePeople - draftIn('t7').length };
+
+// Snooze from the email view: s, then Tomorrow. The conversation leaves the inbox.
+await page.reload();
+await page.click('#tab-needs_reply');
+await page.waitForSelector('#main [data-id="m4"]');
+await page.click('#main [data-id="m4"]');
+await page.waitForSelector('#snooze-btn');
+await page.keyboard.press('s');
+await page.waitForSelector('.pop [data-snooze="tomorrow"]');
+await page.click('.pop [data-snooze="tomorrow"]');
+await page.waitForSelector('#overview:not([hidden])');
+await page.waitForTimeout(500);
+const snoozeMove = hits.threadModify.filter((m) => m.id === 't4').at(-1);
+const snoozed = { move: snoozeMove, item: (await stateNow()).items.find((i) => i.id === 'm4'), inList: !!(await page.$('#main [data-id="m4"]')), labels: [...store.find((m) => m.id === 'm4').labelIds] };
+// Time passes: the wake check brings it back, unread, at the top.
+await sw.evaluate(() => chrome.storage.local.get('state').then(({ state }) => chrome.storage.local.set({ state: { ...state, items: state.items.map((i) => (i.id === 'm4' ? { ...i, snoozedUntil: Date.now() - 1000 } : i)) } })));
+const wake = await send({ type: 'wake' });
+const woke = { res: wake, move: hits.threadModify.filter((m) => m.id === 't4').at(-1), state: await stateNow(), labels: [...store.find((m) => m.id === 'm4').labelIds] };
+
+// Newsletters: the sender's own unsubscribe page in a new tab, and Archive all with Undo.
+await page.reload();
+await page.click('#today');
+await page.waitForSelector('.brief');
+await page.click('.brief-links button:has-text("Newsletters")');
+await page.waitForSelector('.nl');
+const nl = { links: await page.$$eval('.nl a', (n) => n.map((a) => `${a.getAttribute('href')}|${a.target}|${a.rel}`)), names: await page.$$eval('.nl-name', (n) => n.map((x) => x.textContent)) };
+await page.click('.nl button:has-text("Archive all")');
+await page.waitForSelector('#toast:not([hidden]) .toast-undo');
+await page.waitForTimeout(500);
+nl.archive = hits.threadModify.filter((m) => m.id === 't2').at(-1);
+await page.click('#toast .toast-undo');
+await page.waitForTimeout(800);
+nl.undo = hits.threadModify.filter((m) => m.id === 't2').at(-1);
+
 // Get a model: the Download button pulls through Ollama and then uses the new model.
 let pullOk = provider !== 'ollama';
 if (provider === 'ollama') {
@@ -363,7 +426,6 @@ if (provider === 'ollama') {
 const state = await sw.evaluate(() => chrome.storage.local.get('state').then((s) => s.state));
 const alarms = await sw.evaluate(() => chrome.alarms.getAll().then((a) => Object.fromEntries(a.map((x) => [x.name, x.periodInMinutes]))));
 
-const draftIn = (t) => hits.drafts.filter((d) => d.threadId === t);
 const nameOf = (id) => labels.find((l) => l.id === id)?.name;
 const m1 = hits.modify.find((m) => m.id === 'm1');
 const m2 = hits.modify.find((m) => m.id === 'm2');
@@ -396,6 +458,15 @@ const checks = {
   'panel: inbox chat answers with tappable emails, made-up ids dropped': chat.text === 'Jokob is waiting on the final files.' && chat.refs.join() === 'm1' && chat.opened === 'Final files',
   'panel: HTML email shows in a sandbox with no scripts and no pictures until asked': htmlView.sandbox === 'allow-same-origin allow-popups allow-popups-to-escape-sandbox' && htmlView.heading === 'Your parcel is on its way' && htmlView.pixelsBefore === 0 && htmlView.pwned === 0 && htmlView.scripts === 0 && htmlView.links.join() === 'https://shop.example/track|_blank,|_blank' && htmlView.fits,
   'panel: Show images loads the pictures for that email, Plain text switches back': htmlView.pixelsAfter === 1 && !htmlView.cssLoaded && htmlView.plain === 'Your parcel is on its way',
+  'rule for this sender: saved from the email view for the whole domain': people.saved?.some((r) => r.match === '@bamboo.example' && r.status === 'todo' && r.urgent && r.noDraft),
+  'people rule applies without the AI: urgent To Do, no draft': people.ok && people.m7?.status === 'todo' && people.m7.priority === 'urgent' && !people.m7.draftId && people.t7drafts === 0,
+  // Two AI calls: Pat's email, and the parcel email added to the inbox earlier. Jokob's skips the AI.
+  'people note reaches the AI for that sender only': people.m8?.summary === 'Noted.' && people.m6 === 'Summary.' && people.calls === 2 && people.m7?.summary !== 'Summary.',
+  'snooze takes the conversation out of the inbox until a set time': snoozed.move?.removeLabelIds?.join() === 'INBOX' && snoozed.item?.snoozedUntil > Date.now() && !snoozed.inList && !snoozed.labels.includes('INBOX'),
+  'wake puts it back in the inbox, unread, at the top': woke.res?.woke === 1 && woke.move?.addLabelIds?.join() === 'INBOX,UNREAD' && woke.state.items[0].id === 'm4' && !woke.state.items[0].snoozedUntil && woke.state.items[0].wokeAt > 0 && woke.labels.includes('INBOX') && woke.labels.includes('UNREAD'),
+  'snooze wake alarm runs every 5 minutes': alarms.wake === 5,
+  'newsletters: unsubscribe opens the sender page in a new tab': nl.names.includes('News') && nl.links.some((l) => l === 'https://x.example/unsub?u=1|_blank|noopener noreferrer'),
+  'newsletters: Archive all archives, Undo puts it back': nl.archive?.removeLabelIds?.join() === 'INBOX' && nl.undo?.addLabelIds?.includes('INBOX'),
   'nothing sent': hits.send === 0,
   'badge counts the drafts': badge === '3',
   'panel shows the inbox overview': sections.includes('Needs reply') && sections.includes('Waiting'),
@@ -407,5 +478,6 @@ const checks = {
 for (const [k, v] of Object.entries(checks)) console.log(v ? 'ok  ' : 'FAIL', k);
 if (!checks['panel: HTML email shows in a sandbox with no scripts and no pictures until asked'] || !checks['panel: Show images loads the pictures for that email, Plain text switches back']) console.log(JSON.stringify(htmlView));
 if (errors.length) console.log(errors.join('\n'));
+if (!Object.values(checks).every(Boolean)) console.log(JSON.stringify({ people, snoozed, woke: { res: woke.res, move: woke.move, first: woke.state.items[0], labels: woke.labels }, nl }, null, 1).slice(0, 4000));
 await ctx.close();
 process.exit(Object.values(checks).every(Boolean) ? 0 : 1);

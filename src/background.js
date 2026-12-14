@@ -4,6 +4,8 @@ import { startImport, importStep } from './lib/importer.js';
 import { redraft, draftReply, saveDraft, learnStyle } from './lib/drafts.js';
 import { readEmail, markOpened, setStatus, archive, unarchive, markDone, summarize, ask } from './lib/inbox.js';
 import { removeDrafts, clearLabels } from './lib/cleanup.js';
+import { snooze, unsnooze, wakeDue } from './lib/snooze.js';
+import { normalizePerson } from './lib/people.js';
 import { makeGmail as baseGmail, GmailAuthError } from './lib/gmail.js';
 import { buildAuthUrl, parseRedirect } from './lib/auth.js';
 import { makeClient, classify } from './lib/classify.js';
@@ -156,6 +158,8 @@ async function schedule() {
   const s = await getSettings();
   const state = await getState();
   await chrome.alarms.clearAll();
+  // Snoozed mail comes back on time even while sorting is paused.
+  chrome.alarms.create('wake', { delayInMinutes: 1, periodInMinutes: 5 });
   if (s.paused) return;
   chrome.alarms.create('sort', { delayInMinutes: 1, periodInMinutes: checkMinutes(s) });
   if (state.import?.active) chrome.alarms.create('import', { delayInMinutes: 1, periodInMinutes: 1 });
@@ -214,6 +218,7 @@ function sortNow() {
         settings.aliases = await makeGmail().listOwnAddresses().catch(() => []);
         await local.set({ settings: { ...(await getSettings()), aliases: settings.aliases } });
       }
+      await wakeNow(state);
       const started = Date.now();
       const out = await runCycle({ gmail: makeGmail(), decide: makeDecider(settings), settings, state, myEmail: myEmailOf(settings), onProgress: saver });
       state = out.state;
@@ -290,6 +295,61 @@ function panelDraft(fn, args) {
   });
 }
 
+// Brings back snoozed mail that is due. Runs inside an exclusive job; changes state in place.
+async function wakeNow(state) {
+  const due = (state.items || []).some((i) => i.snoozedUntil && i.snoozedUntil <= Date.now());
+  if (!due) return [];
+  const out = await wakeDue({ gmail: makeGmail(), state });
+  Object.assign(state, out.state);
+  if (out.woke.length) {
+    log.info(`Snoozed mail back: ${out.woke.length}`);
+    state.unseen = (state.unseen || 0) + out.woke.length;
+    chrome.notifications.create(`wake-${Date.now()}`, {
+      type: 'basic',
+      iconUrl: 'icons/icon128.png',
+      title: out.woke.length === 1 ? `Back from snooze: ${out.woke[0].from}` : `${out.woke.length} emails are back from snooze`,
+      message: out.woke.length === 1 ? out.woke[0].subject || '' : 'Open Morrow to see them.',
+    });
+  }
+  return out.woke;
+}
+
+function wakeTick() {
+  return exclusive(async () => {
+    const state = await getState();
+    try {
+      const woke = await wakeNow(state);
+      if (woke.length) {
+        await setState(state);
+        await setBadge(state);
+      }
+      return { ok: true, woke: woke.length };
+    } catch (e) {
+      logFailure('Snooze wake', e);
+      return { ok: false, error: String(e.message || e) };
+    }
+  });
+}
+
+async function archiveMany(ids, undo) {
+  return exclusive(async () => {
+    const settings = await getSettings();
+    let state = await getState();
+    let done = 0;
+    for (const id of ids) {
+      try {
+        state = (await (undo ? unarchive : archive)({ gmail: makeGmail(), settings, state, id })).state;
+        done += 1;
+      } catch (e) {
+        logFailure(undo ? 'Unarchive' : 'Archive', e);
+        if (e?.status === 429) break;
+      }
+    }
+    await setState(state);
+    return { ok: done > 0 || !ids.length, done };
+  });
+}
+
 // Panel actions on one email that change Gmail labels and Morrow's list. They wait their turn
 // behind a running check so the saved state is never written twice at once.
 function panelAction(fn, args) {
@@ -341,6 +401,7 @@ chrome.alarms.onAlarm.addListener((a) => {
   // Skip an import tick while another job is running; the next minute picks it up.
   if (a.name === 'import' && !busy) importNow();
   if (a.name === 'digest') digest();
+  if (a.name === 'wake') wakeTick();
 });
 
 chrome.notifications.onClicked.addListener(() => {
@@ -390,6 +451,23 @@ chrome.runtime.onMessage.addListener((msg, _sender, reply) => {
         return panelAction(archive, { id: msg.id });
       case 'unarchive':
         return panelAction(unarchive, { id: msg.id });
+      case 'snooze':
+        return panelAction(snooze, { id: msg.id, until: Number(msg.until) });
+      case 'unsnooze':
+        return panelAction(unsnooze, { id: msg.id });
+      case 'wake':
+        return wakeTick();
+      case 'archiveMany':
+        return archiveMany((Array.isArray(msg.ids) ? msg.ids : []).map(String).slice(0, 500), !!msg.undo);
+      case 'addPersonRule': {
+        const rule = normalizePerson(msg.rule || {});
+        if (!rule.match) return { ok: false, error: 'Type an address, a domain or a name' };
+        const settings = await getSettings();
+        const people = [...(settings.people || []).filter((r) => r.match.toLowerCase() !== rule.match.toLowerCase()), rule];
+        await local.set({ settings: { ...settings, people } });
+        log.info('People rule saved');
+        return { ok: true, rule };
+      }
       case 'markDone':
         return panelAction(markDone, { id: msg.id });
       case 'summarize':

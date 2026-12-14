@@ -75,6 +75,8 @@ await sw.evaluate(({ now }) => {
 }, { now });
 
 const page = await ctx.newPage();
+// The screenshots show the sorted list, so the morning brief counts as already seen today.
+await ctx.addInitScript(() => { const d = new Date(); localStorage.setItem('morrow.briefDay', `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`); });
 const frameAt = async (h, p) => {
   await page.goto(`chrome-extension://${id}/store-frame.html?h=${encodeURIComponent(h)}&p=${encodeURIComponent(p)}`);
   await page.waitForTimeout(900);

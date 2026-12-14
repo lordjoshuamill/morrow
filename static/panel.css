@@ -206,10 +206,28 @@ li.sel .open, li.sel .open:hover:not(:disabled) { background: var(--accent-soft)
 /* Full view in its own tab: filters on the left, the list in the middle, the open email on the right. */
 body.full { display: grid; grid-template-columns: 248px minmax(340px, 430px) minmax(0, 1fr); height: 100vh; overflow: hidden; padding: 0; background: var(--bg); }
 .full .rail { grid-column: 1; overflow-y: auto; padding: 0 16px 24px; border-right: 0.5px solid var(--hair); background: var(--bg); }
-.full .rail .top { position: static; margin: 0; padding: 18px 0 8px; background: none; backdrop-filter: none; -webkit-backdrop-filter: none; flex-wrap: wrap; row-gap: 12px; }
-.full .rail .actions { width: 100%; }
-.full .rail #sort { flex: 1; }
-.full .day h1 { font-size: 24px; }
+.full .rail .top { position: static; margin: 0; padding: 16px 2px 4px; background: none; backdrop-filter: none; -webkit-backdrop-filter: none; }
+.full .rail .brand { font-size: 15px; gap: 9px; }
+.full .rail .brand .app-mark { width: 22px; height: 22px; border-radius: 5px; }
+.full .rail .actions { gap: 6px; }
+/* A small round sort button that spins while it works. */
+.sort-btn { width: 30px; height: 30px; padding: 0; color: var(--text-2); background: transparent; }
+.sort-btn:hover:not(:disabled) { color: var(--accent); background: var(--fill); }
+.sort-btn svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.sort-btn.busy:disabled { opacity: 1; color: var(--accent); }
+.sort-btn.busy svg { animation: turn .9s linear infinite; }
+.full .rail #settings.has-avatar { width: 28px; height: 28px; }
+/* The day, in a quiet card: a small date, one line of status, a slim strip. */
+.full .day.day-card { margin: 12px 0 0; padding: 11px 12px 8px; border-radius: 12px; background: var(--card); box-shadow: inset 0 0 0 0.5px var(--hair); animation: fade .3s var(--ease) both; }
+.full .day h1.eyebrow { font: 600 11px/1.2 var(--font); letter-spacing: .05em; text-transform: uppercase; color: var(--text-2); margin: 0; }
+.full .day p { margin-top: 4px; font-size: 12.5px; line-height: 1.4; color: var(--text-2); }
+.full .day .strip { height: 14px; margin-top: 8px; }
+.full .day .strip .track, .full .day .strip .past { top: 5px; height: 3px; }
+.full .day .strip .run, .full .day .strip .next { top: 3px; width: 7px; height: 7px; margin-left: -3.5px; }
+.full .day .strip .run { box-shadow: 0 0 0 1.5px var(--text-3); }
+.full .day .strip .run.drafted { box-shadow: 0 0 0 1.5px var(--card); }
+.full .day .strip .now { top: 1px; height: 11px; width: 2px; margin-left: -1px; }
+.full .day .strip-scale { font-size: 10px; margin-top: 1px; }
 .full #overview { grid-column: 2; overflow-y: auto; padding: 0 16px; position: relative; border-right: 0.5px solid var(--hair); display: flex; flex-direction: column; min-height: 0; }
 .full #overview[hidden] { display: flex !important; }
 .full #main { flex: 1; padding-bottom: 20px; }
@@ -273,3 +291,59 @@ body.full { display: grid; grid-template-columns: 248px minmax(340px, 430px) min
 .full .tools { padding-top: 10px; }
 .full #main .group:first-child { margin-top: 12px; }
 .mb-ic.emoji { font-size: 14px; line-height: 1; }
+
+/* Snooze: the menu, the banner on a snoozed email, and the wake time in the list. */
+.pop-wrap { position: relative; display: flex; }
+.pop-wrap > button { flex: 1; }
+.detail-links { display: flex; gap: 16px; margin-top: -2px; }
+.detail-links .link { font-size: 12.5px; }
+.pop { position: absolute; top: calc(100% + 6px); left: 0; z-index: 8; width: 280px; padding: 6px; border-radius: 14px; background: var(--card); box-shadow: var(--shadow); display: grid; gap: 1px; animation: pop-in .18s var(--spring) both; transform-origin: top left; }
+@keyframes pop-in { from { opacity: 0; transform: scale(.96) translateY(-4px); } }
+.pop-title { font-size: 11px; font-weight: 600; letter-spacing: .05em; text-transform: uppercase; color: var(--text-3); padding: 6px 10px 4px; }
+.pop-item { width: 100%; height: 34px; justify-content: space-between; background: transparent; border-radius: 8px; padding: 0 10px; font-weight: 500; }
+.pop-item:hover:not(:disabled), .pop-item:focus-visible { background: var(--accent); color: #fff; outline: none; }
+.pop-item:hover .muted, .pop-item:focus-visible .muted { color: rgba(255,255,255,.85); }
+.pop-item:active:not(:disabled) { transform: none; }
+.pop-custom { display: grid; gap: 6px; padding: 8px 4px 4px; margin-top: 4px; border-top: 0.5px solid var(--hair); }
+.pop-custom input { width: 100%; padding: 6px 8px; font-size: 13px; border-radius: 8px; min-width: 0; }
+.pop-custom button { justify-self: end; }
+.snooze-banner { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 12px; border-radius: 12px; background: color-mix(in srgb, var(--indigo) 12%, transparent); color: var(--text); font-size: 13px; }
+.snoozed-when { color: var(--indigo) !important; font-weight: 500; }
+.mark-woke { color: var(--indigo); font-weight: 600; }
+
+/* A sheet: a small dialog over the page. */
+.sheet-back { position: fixed; inset: 0; z-index: 20; display: grid; place-items: center; padding: 16px; background: rgba(0,0,0,.28); animation: fade .2s var(--ease) both; }
+.sheet { width: min(420px, 100%); max-height: calc(100vh - 32px); overflow-y: auto; padding: 20px; border-radius: 18px; background: var(--bg-solid); box-shadow: var(--shadow); display: grid; gap: 16px; animation: pop-in .25s var(--spring) both; }
+.sheet h2 { font-size: 18px; }
+.sheet-body { display: grid; gap: 12px; }
+.sheet fieldset { border: 0; margin: 0; padding: 0; display: grid; gap: 6px; }
+.sheet legend { font-weight: 500; margin-bottom: 6px; padding: 0; }
+.sheet .radio { display: flex; align-items: center; gap: 8px; font-size: 13.5px; }
+.sheet .radio input { width: auto; accent-color: var(--accent); }
+.sheet .check { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-weight: 500; }
+.sheet-actions { display: flex; justify-content: flex-end; gap: 8px; }
+
+/* The morning brief. */
+.brief { margin-top: 14px; padding: 16px; border-radius: 16px; background: var(--card); box-shadow: inset 0 0 0 0.5px var(--hair); display: grid; gap: 12px; animation: rise .4s var(--ease) both; }
+.brief-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
+.brief-head .eyebrow { margin-bottom: 4px; }
+.brief-head h2 { font-size: 21px; font-weight: 700; letter-spacing: -0.025em; }
+.brief .close { width: 28px; height: 28px; font-size: 18px; font-weight: 400; color: var(--text-3); }
+.brief-line { font-size: 14px; color: var(--text); }
+.stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.stat { height: auto; padding: 10px 12px; border-radius: 12px; display: grid; justify-items: start; gap: 2px; background: var(--fill); font-weight: 500; color: var(--text-2); font-size: 12px; white-space: normal; text-align: left; }
+.stat b { font: 700 22px/1.1 var(--display); color: var(--text); letter-spacing: -0.02em; }
+.stat.zero b { color: var(--text-3); }
+.brief-top { margin: 0 -16px; border-radius: 0; box-shadow: none; background: transparent; }
+.brief-more { margin-top: -2px; }
+.brief-links { display: flex; gap: 16px; }
+.full .brief { margin-top: 12px; }
+
+/* Newsletters. */
+.nl-note { margin: 2px 0 10px; }
+.nl { display: flex; align-items: center; gap: 12px; padding: 12px 16px; }
+.nl-text { flex: 1; min-width: 0; display: grid; gap: 2px; }
+.nl-name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.nl-actions { display: flex; gap: 6px; flex: none; }
+.nl { flex-wrap: wrap; row-gap: 8px; }
+.nl-actions { width: 100%; padding-left: 44px; }

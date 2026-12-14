@@ -5,6 +5,9 @@ import { hasRemoteImages, emailDocument } from './lib/emailhtml.js';
 import { avatarEl, displayName } from './lib/avatar.js';
 import { makeLogger, catchUncaught } from './lib/log.js';
 import { makeEl, relTime, statusOf, groupItems, boxItems, EXTRA_BOXES, emailView, answerView, STATUS_NAMES, DAY } from './lib/view.js';
+import { snoozeChoices } from './lib/snooze.js';
+import { newsletterSenders, unsubscribeCompose } from './lib/newsletters.js';
+import { briefData, briefDue, greeting } from './lib/brief.js';
 
 export { relTime };
 
@@ -123,11 +126,11 @@ function hideToast() {
 // ---------- Actions on one email ----------
 
 // Run a Gmail action, showing its result straight away and putting it right if Gmail says no.
-async function act(type, id, patch, { toastText, undo } = {}) {
+async function act(type, id, patch, { toastText, undo, extra } = {}) {
   if (patch) ui.patches.set(id, { ...(ui.patches.get(id) || {}), ...patch });
   if (toastText) toast(toastText, undo);
   rerender();
-  const res = await send({ type, id, ...(patch?.status && type === 'setStatus' ? { status: patch.status } : {}) });
+  const res = await send({ type, id, ...(patch?.status && type === 'setStatus' ? { status: patch.status } : {}), ...extra });
   ui.patches.delete(id);
   if (!res?.ok) {
     hideToast();
@@ -157,6 +160,57 @@ function markDone(id, { quiet = false } = {}) {
   if (!itemById(id)) return;
   leaveIfOpen(id);
   act('markDone', id, { done: true, archived: true }, quiet ? {} : { toastText: 'Marked done', undo: () => act('unarchive', id, { done: false, archived: false }) });
+}
+
+// When a snoozed email comes back, in words: "3:00 PM", "Tomorrow, 8:00 AM", "Sat, 8:00 AM".
+function wakeWords(ts, now = Date.now()) {
+  const d = new Date(ts);
+  const days = Math.round((new Date(ts).setHours(0, 0, 0, 0) - new Date(now).setHours(0, 0, 0, 0)) / DAY);
+  const t = clock(ts);
+  if (days <= 0) return `Today, ${t}`;
+  if (days === 1) return `Tomorrow, ${t}`;
+  if (days < 7) return `${d.toLocaleDateString(undefined, { weekday: 'short' })}, ${t}`;
+  return `${d.toLocaleDateString(undefined, { day: 'numeric', month: 'short' })}, ${t}`;
+}
+
+function snoozeItem(id, until) {
+  if (!itemById(id)) return;
+  closePop();
+  leaveIfOpen(id);
+  act('snooze', id, { snoozedUntil: until }, {
+    extra: { until },
+    toastText: `Snoozed until ${wakeWords(until).replace(/^Today, /, '')}`,
+    undo: () => act('unsnooze', id, { snoozedUntil: 0 }),
+  });
+}
+
+function unsnoozeItem(id) {
+  if (!itemById(id)) return;
+  act('unsnooze', id, { snoozedUntil: 0, archived: false }, { toastText: 'Back in your inbox' });
+}
+
+// Archive many at once, for newsletter clean-up. Undo puts them all back.
+async function archiveIds(ids, what) {
+  const todo = ids.filter((id) => { const i = itemById(id); return i && !i.archived && !i.done; });
+  if (!todo.length) return toast('Nothing left to archive');
+  for (const id of todo) ui.patches.set(id, { ...(ui.patches.get(id) || {}), archived: true });
+  const undo = async () => {
+    for (const id of todo) ui.patches.set(id, { ...(ui.patches.get(id) || {}), archived: false });
+    rerender();
+    const r = await send({ type: 'archiveMany', ids: todo, undo: true });
+    for (const id of todo) ui.patches.delete(id);
+    if (!r?.ok) showNotice(r?.error || 'Morrow could not put them back');
+    await load();
+  };
+  toast(`Archived ${plural(todo.length, 'email')} from ${what}`, undo);
+  rerender();
+  const res = await send({ type: 'archiveMany', ids: todo });
+  for (const id of todo) ui.patches.delete(id);
+  if (!res?.ok) {
+    hideToast();
+    showNotice(res?.error || 'Morrow could not archive them');
+  }
+  await load();
 }
 
 function leaveIfOpen(id) {
@@ -202,11 +256,16 @@ function row(item) {
     el('button', { type: 'button', class: 'open', 'data-row': '', 'data-id': item.id, onclick: () => openEmail(item.id),
       'aria-label': `${isNew ? 'New. ' : ''}${item.from || 'Unknown sender'}: ${item.subject || '(no subject)'}. ${STATUS_NAMES[status] || ''}${item.draftId ? ', draft ready' : ''}` },
       el('span', { class: 'who' }, isNew ? el('i', { class: 'unread', 'aria-hidden': 'true' }) : null, item.from || 'Unknown sender'),
-      el('span', { class: 'when num' }, relTime(item.date || item.at)),
+      item.snoozedUntil
+        ? el('span', { class: 'when num snoozed-when', title: `Comes back ${new Date(item.snoozedUntil).toLocaleString()}` }, wakeWords(item.snoozedUntil))
+        : el('span', { class: 'when num' }, relTime(item.wokeAt || item.date || item.at)),
       el('span', { class: 'subject' }, item.priority === 'urgent' ? el('span', { class: 'urgent' }, 'Urgent') : null, item.subject || '(no subject)'),
       item.summary ? el('span', { class: 'summary' }, item.summary) : null,
-      item.draftId || item.smartLabel
-        ? el('span', { class: 'item-tags' }, item.draftId ? el('span', { class: 'mark-ok' }, 'Draft ready') : null, item.smartLabel ? el('span', { class: 'tag' }, item.smartLabel) : null)
+      item.draftId || item.smartLabel || (item.wokeAt && !item.snoozedUntil)
+        ? el('span', { class: 'item-tags' },
+          item.wokeAt && !item.snoozedUntil ? el('span', { class: 'mark-woke' }, 'Back from snooze') : null,
+          item.draftId ? el('span', { class: 'mark-ok' }, 'Draft ready') : null,
+          item.smartLabel ? el('span', { class: 'tag' }, item.smartLabel) : null)
         : null));
 }
 
@@ -252,13 +311,16 @@ const EMPTY = {
   promotion: ['No promotions', 'Newsletters and offers land here, out of your way.'],
   drafts: ['No drafts waiting', 'Replies Morrow writes for you show up here until you send or delete them in Gmail.'],
   urgent: ['Nothing urgent', 'Mail with a real deadline today or tomorrow shows up here.'],
+  snoozed: ['Nothing snoozed', 'Press s on an email to snooze it. It leaves your inbox and comes back, unread, at the time you pick.'],
+  newsletters: ['No newsletters yet', 'Senders of bulk mail in the last 30 days show up here, with a way to unsubscribe.'],
   done: ['Nothing done yet', 'Mail you mark done in Morrow lands here for 30 days.'],
   archived: ['Nothing archived', 'Mail you archive from Morrow lands here for 30 days.'],
   label: ['Nothing here yet', 'Mail Morrow gives this label in the last 30 days shows up here.'],
 };
 
 // The name of any mailbox key: a status tab, a Morrow box or a smart label.
-const boxName = (key) => (key === 'all' && FULL ? 'Inbox' : key.startsWith('label:') ? key.slice(6) : EXTRA_BOXES[key]?.name || TABS.find(([k]) => k === key)?.[1] || key);
+const VIEWS = { today: 'Today', newsletters: 'Newsletters' };
+const boxName = (key) => (key === 'all' && FULL ? 'Inbox' : key.startsWith('label:') ? key.slice(6) : VIEWS[key] || EXTRA_BOXES[key]?.name || TABS.find(([k]) => k === key)?.[1] || key);
 // A smart label's leading emoji, if it has one, and its name without it.
 const EMOJI_START = /^(\p{Extended_Pictographic}(?:\uFE0F|\u200D\p{Extended_Pictographic})*)\s*/u;
 const splitEmoji = (name) => { const m = String(name).match(EMOJI_START); return m ? [m[1], name.slice(m[0].length)] : ['', name]; };
@@ -283,10 +345,17 @@ function renderOverview() {
   $('#loading').hidden = !running;
 
   const out = [];
-  if (state.import?.active) out.push(importBlock(state.import));
   const make = (i) => row(i);
   const t = ui.tab;
-  if (t === 'all') {
+  if (t === 'today') out.push(briefCard(groups, now, false));
+  else if (t === 'all' && briefShowing() && !ui.query) out.push(briefCard(groups, now, true));
+  if (state.import?.active) out.push(importBlock(state.import));
+  if (t === 'today') {
+    // The brief is the whole view.
+  } else if (t === 'newsletters') {
+    const block = newslettersBlock(now);
+    if (block) out.push(block);
+  } else if (t === 'all') {
     if (groups.needs_reply.length) out.push(section('Needs reply', groups.needs_reply.map(make), { cls: 'first' }));
     if (groups.todo.length) out.push(section('To do', groups.todo.map(make)));
     if (groups.waiting.length) out.push(section('Waiting', groups.waiting.map((w) => waitingRow(w, now))));
@@ -299,7 +368,7 @@ function renderOverview() {
     const rows = boxItems({ ...state, items: items() }, t, { now, query: ui.query }).map(make);
     if (rows.length) out.push(section(boxName(t), rows, { cls: 'first', limit: 100 }));
   }
-  const hasRows = out.some((n) => n.classList?.contains('group'));
+  const hasRows = out.some((n) => n.classList?.contains('group') || n.classList?.contains('brief'));
   if (!hasRows && running) out.push(skeleton());
   else if (!hasRows && !state.import?.active) {
     const [title, text] = ui.query ? ['No matches', `Nothing in the last two weeks matches “${ui.query}”.`] : EMPTY[t] || EMPTY.label;
@@ -313,13 +382,24 @@ function renderOverview() {
   }
 }
 
+const REFRESH = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/></svg>';
+function sortWords() {
+  const p = ui.state.progress;
+  return ui.sorting || ui.status.running ? (p?.total ? `Sorting ${p.done} of ${p.total}` : 'Sorting') : 'Sort now';
+}
 function renderSortButton() {
   const b = $('#sort');
   const running = ui.sorting || ui.status.running;
-  const p = ui.state.progress;
   b.disabled = running;
   b.classList.toggle('busy', running);
-  b.replaceChildren(running ? el('span', { class: 'spin', 'aria-hidden': 'true' }) : '', running ? (p?.total ? `Sorting ${p.done} of ${p.total}` : 'Sorting') : 'Sort now');
+  if (FULL) {
+    // A quiet round button in the title bar; the words show in the line under the date.
+    b.innerHTML = REFRESH;
+    b.title = running ? sortWords() : 'Sort now: check for new mail';
+    b.setAttribute('aria-label', b.title);
+    return;
+  }
+  b.replaceChildren(running ? el('span', { class: 'spin', 'aria-hidden': 'true' }) : '', sortWords());
 }
 
 // ---------- The email view ----------
@@ -414,11 +494,199 @@ function renderDetailMeta() {
   const statusBtns = STATUS_CHOICES.map((s) =>
     el('button', { type: 'button', class: `seg${status === s ? ' on' : ''}`, 'aria-pressed': String(status === s), onclick: () => setStatus(item.id, s) },
       el('i', { class: 'dot', style: `background:${colorOf(s)}`, 'aria-hidden': 'true' }), STATUS_NAMES[s]));
-  refs.actions.replaceChildren(
+  refs.actions.replaceChildren(...[
+    item.snoozedUntil
+      ? el('div', { class: 'snooze-banner' },
+        el('span', {}, `Snoozed until ${wakeWords(item.snoozedUntil).replace(/^Today, /, 'today at ')}. It comes back to your inbox, unread.`),
+        el('button', { type: 'button', class: 'small', onclick: () => unsnoozeItem(item.id) }, 'Unsnooze'))
+      : null,
     el('div', { class: 'segs', role: 'group', 'aria-label': 'Status' }, statusBtns),
     el('div', { class: 'row-btns' },
       el('button', { type: 'button', class: 'small', onclick: () => archive(item.id), title: 'Archive (e)' }, 'Archive'),
-      status === 'needs_reply' || status === 'todo' ? el('button', { type: 'button', class: 'small', onclick: () => markDone(item.id) }, 'Mark done') : null));
+      el('span', { class: 'pop-wrap' },
+        el('button', { type: 'button', class: 'small', id: 'snooze-btn', 'aria-haspopup': 'true', 'aria-expanded': 'false', onclick: (e) => { e.stopPropagation(); toggleSnooze(item.id); }, title: 'Snooze (s)' }, item.snoozedUntil ? 'Change snooze' : 'Snooze')),
+      status === 'needs_reply' || status === 'todo' ? el('button', { type: 'button', class: 'small', onclick: () => markDone(item.id) }, 'Mark done') : null),
+    el('div', { class: 'detail-links' },
+      el('button', { type: 'button', class: 'link', id: 'person-rule', onclick: () => personSheet(item) }, 'Rule for this sender')),
+  ].filter(Boolean));
+}
+
+// ---------- Snooze menu ----------
+
+function closePop() {
+  document.querySelectorAll('.pop').forEach((n) => n.remove());
+  $('#snooze-btn')?.setAttribute('aria-expanded', 'false');
+}
+document.addEventListener('click', (e) => { if (!e.target.closest?.('.pop')) closePop(); });
+
+const pad = (n) => String(n).padStart(2, '0');
+const localInput = (ts) => { const d = new Date(ts); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`; };
+
+function toggleSnooze(id) {
+  const btn = $('#snooze-btn');
+  if (!btn) return;
+  if (document.querySelector('.pop')) return closePop();
+  const now = Date.now();
+  const input = el('input', { type: 'datetime-local', id: 'snooze-custom', value: localInput(now + DAY), min: localInput(now + 5 * 60e3), 'aria-label': 'Pick a date and time' });
+  const custom = () => {
+    const at = new Date(input.value).getTime();
+    if (!Number.isFinite(at) || at <= Date.now() + 60e3) return toast('Pick a time in the future');
+    snoozeItem(id, at);
+  };
+  input.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); custom(); } });
+  const pop = el('div', { class: 'pop', role: 'menu', 'aria-label': 'Snooze until' },
+    el('p', { class: 'pop-title' }, 'Snooze until'),
+    ...snoozeChoices(now).map((c) => el('button', { type: 'button', role: 'menuitem', class: 'pop-item', 'data-snooze': c.key, onclick: () => snoozeItem(id, c.at) },
+      el('span', {}, c.label), el('span', { class: 'muted num' }, wakeWords(c.at, now).replace(/^Today, /, '')))),
+    el('div', { class: 'pop-custom' }, input, el('button', { type: 'button', class: 'primary small', onclick: custom }, 'Snooze')));
+  pop.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') { e.stopPropagation(); closePop(); btn.focus(); }
+    if (['ArrowDown', 'ArrowUp'].includes(e.key) && e.target.matches('.pop-item')) {
+      e.preventDefault();
+      e.stopPropagation();
+      const all = [...pop.querySelectorAll('.pop-item')];
+      all[(all.indexOf(e.target) + (e.key === 'ArrowDown' ? 1 : all.length - 1)) % all.length].focus();
+    }
+  });
+  btn.after(pop);
+  btn.setAttribute('aria-expanded', 'true');
+  pop.querySelector('.pop-item')?.focus();
+}
+
+// ---------- A sheet: a small dialog over the page ----------
+
+function openSheet(title, body, actions) {
+  closeSheet();
+  const back = el('div', { class: 'sheet-back', onclick: (e) => { if (e.target === back) closeSheet(); } },
+    el('div', { class: 'sheet', role: 'dialog', 'aria-modal': 'true', 'aria-label': title },
+      el('h2', {}, title), body, el('div', { class: 'sheet-actions' }, actions)));
+  back.addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.stopPropagation(); closeSheet(); } });
+  document.body.append(back);
+  back.querySelector('input, select, textarea, button')?.focus();
+  return back;
+}
+function closeSheet() {
+  document.querySelector('.sheet-back')?.remove();
+}
+
+// "Rule for this sender": set what Morrow always does with mail from one person or company.
+function personSheet(item) {
+  const email = (item.fromEmail || (String(item.from || '').match(/<([^>]+)>/) || [])[1] || '').toLowerCase();
+  const domain = email.split('@')[1] || '';
+  const name = String(item.from || '').replace(/<[^>]*>/g, '').replace(/"/g, '').trim();
+  const existing = (ui.settings.people || []).find((r) => [email, `@${domain}`, name.toLowerCase()].includes(r.match.toLowerCase()));
+  const opts = [email && ['email', email, email], domain && ['domain', `@${domain}`, `Anyone at ${domain}`], !email && name && ['name', name, name]].filter(Boolean);
+  const radios = opts.map(([k, v, label], n) => el('label', { class: 'radio' },
+    el('input', { type: 'radio', name: 'pmatch', value: v, ...((existing ? existing.match.toLowerCase() === v.toLowerCase() : n === 0) ? { checked: '' } : {}) }), label));
+  const status = el('select', { id: 'p-status', 'aria-label': 'Always mark as' },
+    ...[['', 'Let Morrow decide'], ...STATUS_CHOICES.map((k) => [k, STATUS_NAMES[k]])].map(([v, t]) => el('option', { value: v, ...(existing?.status === v ? { selected: '' } : {}) }, t)));
+  const label = el('select', { id: 'p-label', 'aria-label': 'Smart label' },
+    ...[['', 'No fixed label'], ...(ui.settings.smartLabels || []).map((l) => [l.name, l.name])].map(([v, t]) => el('option', { value: v, ...(existing?.smartLabel === v ? { selected: '' } : {}) }, t)));
+  const urgent = el('input', { type: 'checkbox', id: 'p-urgent', ...(existing?.urgent ? { checked: '' } : {}) });
+  const noDraft = el('input', { type: 'checkbox', id: 'p-nodraft', ...(existing?.noDraft ? { checked: '' } : {}) });
+  const note = el('textarea', { id: 'p-note', rows: '3', maxlength: '300', placeholder: 'For example: this is my landlord. Keep replies short and polite.' }, existing?.note || '');
+  const save = async () => {
+    const match = document.querySelector('input[name=pmatch]:checked')?.value || opts[0]?.[1];
+    const rule = { match, status: status.value, smartLabel: label.value, urgent: urgent.checked, noDraft: noDraft.checked, note: note.value.trim() };
+    const res = await send({ type: 'addPersonRule', rule });
+    if (!res?.ok) return toast(res?.error || 'Morrow could not save that rule');
+    closeSheet();
+    await load();
+    toast('Rule saved. It applies to new mail from them.');
+  };
+  if (!opts.length) return toast('Morrow could not read who sent this');
+  openSheet('Rule for this sender', el('div', { class: 'sheet-body' },
+    el('fieldset', {}, el('legend', {}, 'Applies to'), radios),
+    el('label', { class: 'field' }, el('span', {}, 'Always mark as'), status),
+    el('label', { class: 'field' }, el('span', {}, 'Smart label'), label),
+    el('label', { class: 'check' }, el('span', {}, 'Mark as urgent'), urgent),
+    el('label', { class: 'check' }, el('span', {}, 'Never write a draft'), noDraft),
+    el('label', { class: 'field' }, el('span', {}, 'A note for the AI about this sender'), note),
+    el('p', { class: 'muted small' }, 'Applies to new mail. Change or remove it any time in Settings, under Rules.')),
+  [el('button', { type: 'button', class: 'quiet', onclick: closeSheet }, 'Cancel'), el('button', { type: 'button', class: 'primary', id: 'p-save', onclick: save }, 'Save rule')]);
+}
+
+// ---------- The morning brief ----------
+
+const BRIEF_KEY = 'morrow.briefDay';
+// Opens by itself the first time Morrow is opened each day after 5am, and stays until hidden.
+function briefShowing() {
+  if (ui.briefOpen === undefined && ready()) {
+    const d = briefDue(localStorage.getItem(BRIEF_KEY) || '');
+    ui.briefOpen = d.due;
+    if (d.due) localStorage.setItem(BRIEF_KEY, d.day);
+  }
+  return !!ui.briefOpen;
+}
+function dismissBrief() {
+  ui.briefOpen = false;
+  if (ui.tab === 'today') ui.tab = 'all';
+  renderOverview();
+}
+
+// One AI sentence for the day, asked once, never waited on.
+function briefLine(b) {
+  const day = briefDue('', Date.now()).day;
+  let cache = {};
+  try { cache = JSON.parse(localStorage.getItem('morrow.briefLine') || '{}'); } catch {}
+  if (cache.day === day) return cache.text || '';
+  if (ui.briefAsking || ui.status.running || ui.sorting || !b.needsYou || ui.settings.briefAI === false) return '';
+  ui.briefAsking = true;
+  localStorage.setItem('morrow.briefLine', JSON.stringify({ day, text: '' }));
+  const ask = send({ type: 'ask', question: 'In one short sentence, what matters most in my inbox today?' });
+  Promise.race([ask, new Promise((r) => setTimeout(() => r(null), 8000))]).then((res) => {
+    const text = res?.ok ? String(res.answer || '').split(/(?<=[.!?])\s/)[0].slice(0, 200) : '';
+    localStorage.setItem('morrow.briefLine', JSON.stringify({ day, text }));
+    if (text && ui.tab !== 'newsletters') renderOverview();
+  });
+  return '';
+}
+
+function briefCard(groups, now, dismissable) {
+  const all = { ...ui.state, items: items() };
+  const b = briefData(all, { now });
+  const first = displayName(ui.settings).split(' ')[0];
+  const line = briefLine(b);
+  const stat = (n, label, key) => el('button', { type: 'button', class: `stat${n ? '' : ' zero'}`, onclick: () => (FULL ? pick(key) : (ui.tab = key, renderOverview())) },
+    el('b', { class: 'num' }, String(n)), el('span', {}, label));
+  const extras = [];
+  if (b.waiting) extras.push(`Waiting on ${plural(b.waiting, 'reply', 'replies')}.`);
+  if (b.wakingToday) extras.push(`${plural(b.wakingToday, 'snoozed email')} ${b.wakingToday === 1 ? 'comes' : 'come'} back today.`);
+  const tops = b.top.map((id) => itemById(id)).filter(Boolean);
+  return el('section', { class: 'brief', 'aria-label': 'Your day' },
+    el('div', { class: 'brief-head' },
+      el('div', {},
+        el('p', { class: 'eyebrow' }, new Date(now).toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long' })),
+        el('h2', {}, `${greeting(now)}${first ? `, ${first}` : ''}`)),
+      dismissable ? el('button', { type: 'button', class: 'icon-btn close', 'aria-label': 'Hide for today', title: 'Hide for today', onclick: dismissBrief }, '×') : null),
+    line ? el('p', { class: 'brief-line' }, line) : null,
+    el('div', { class: 'stats' }, stat(b.needsYou, 'need you', 'needs_reply'), stat(b.drafts, b.drafts === 1 ? 'draft ready' : 'drafts ready', 'drafts'), stat(b.urgent, 'urgent', 'urgent')),
+    // On top of the inbox the list below already shows the mail, so the card stays short there.
+    dismissable ? null : tops.length ? el('ul', { class: 'mail brief-top' }, tops.map(row)) : el('p', { class: 'muted small' }, 'Nothing needs you right now.'),
+    extras.length ? el('p', { class: 'muted small brief-more' }, extras.join(' ')) : null,
+    !FULL ? el('div', { class: 'brief-links' },
+      el('button', { type: 'button', class: 'link', onclick: () => { ui.tab = 'snoozed'; renderOverview(); } }, 'Snoozed'),
+      el('button', { type: 'button', class: 'link', onclick: () => { ui.tab = 'newsletters'; renderOverview(); } }, 'Newsletters')) : null);
+}
+
+// ---------- Newsletters ----------
+
+function newslettersBlock(now) {
+  const senders = newsletterSenders(items(), { now });
+  if (!senders.length) return null;
+  const card = (g) => el('li', { class: 'nl', 'data-sender': g.key },
+    avatarEl(document, { name: g.name, email: g.email, size: 32 }),
+    el('div', { class: 'nl-text' },
+      el('span', { class: 'nl-name' }, g.name),
+      el('span', { class: 'muted small num' }, `${plural(g.count, 'email')} in 30 days${g.inInbox ? `, ${g.inInbox} in your inbox` : ''}`)),
+    el('div', { class: 'nl-actions' },
+      g.unsub?.url ? el('a', { class: 'button small', href: g.unsub.url, target: '_blank', rel: 'noopener noreferrer', title: 'Opens the sender’s own unsubscribe page in a new tab' }, 'Unsubscribe')
+        : g.unsub?.mailto ? el('a', { class: 'button small', href: unsubscribeCompose(g.unsub), target: '_blank', rel: 'noopener noreferrer', title: 'Opens an unsubscribe email in Gmail for you to send' }, 'Unsubscribe in Gmail') : null,
+      g.inInbox ? el('button', { type: 'button', class: 'small quiet', onclick: () => archiveIds(g.ids, g.name) }, 'Archive all') : null));
+  return el('section', { class: 'group first newsletters' },
+    el('h2', {}, 'Newsletters', el('span', { class: 'num' }, String(senders.length))),
+    el('p', { class: 'muted small nl-note' }, 'Unsubscribe opens the sender’s own page, or an email in Gmail for you to send. Morrow never sends anything for you.'),
+    el('ul', { class: 'mail nl-list' }, senders.map(card)));
 }
 
 function renderSummary() {
@@ -654,7 +922,8 @@ function rerender() {
   renderSortButton();
   if (ui.view) {
     if (!itemById(ui.view.id)) return back();
-    renderDetailMeta();
+    // Keep an open snooze menu where it is.
+    if (!document.querySelector('.pop')) renderDetailMeta();
     // Leave the editor alone while someone is typing or has unsaved changes.
     if (ui.view.saveState !== 'dirty' && !document.activeElement?.closest?.('.draft')) renderDraft();
     if (!FULL) return;
@@ -688,7 +957,7 @@ function renderPage() {
     showNotice(`${settings.ollamaModel} is a very small model, so labels and drafts will be rough. Pick a bigger one, such as qwen2.5:3b, in Settings.`, el('button', { onclick: () => chrome.runtime.openOptionsPage() }, 'Open settings'), '');
   }
   const drafts = groupItems({ ...state, items: items() }).needs_reply.filter((i) => i.draftId).length;
-  $('#line').textContent = headline(drafts, state, nextRun);
+  $('#line').textContent = FULL && (ui.sorting || ui.status.running) ? `${sortWords()}…` : headline(drafts, state, nextRun);
   drawStrip(state, nextRun);
   renderOverview();
   if (!$('#chat-log').childElementCount && !$('#chat-suggest').childElementCount) renderChat();
@@ -714,6 +983,11 @@ document.addEventListener('keydown', (e) => {
   const t = e.target;
   const typing = t instanceof HTMLElement && (t.matches('input, textarea, select') || t.isContentEditable);
   if (e.key === 'Escape') {
+    if (document.querySelector('.sheet-back')) return closeSheet();
+    if (document.querySelector('.pop')) {
+      closePop();
+      return $('#snooze-btn')?.focus();
+    }
     if (ui.view) {
       e.preventDefault();
       stashEdit();
@@ -727,7 +1001,7 @@ document.addEventListener('keydown', (e) => {
     } else if (typing) t.blur();
     return;
   }
-  if (typing) return;
+  if (typing || document.querySelector('.sheet-back')) return;
   if (ui.view && FULL && ['j', 'k', 'ArrowDown', 'ArrowUp'].includes(e.key)) {
     e.preventDefault();
     const rows = rowsInList().filter((n) => n.dataset.id && itemById(n.dataset.id));
@@ -744,6 +1018,9 @@ document.addEventListener('keydown', (e) => {
     if (e.key === 'e') {
       e.preventDefault();
       archive(ui.view.id);
+    } else if (e.key === 's') {
+      e.preventDefault();
+      toggleSnooze(ui.view.id);
     } else if (e.key === 'r') {
       e.preventDefault();
       $('#ask-morrow')?.focus();
@@ -793,6 +1070,11 @@ $('#search').addEventListener('input', (e) => {
 });
 
 $('#settings').onclick = () => chrome.runtime.openOptionsPage();
+$('#today').onclick = () => {
+  if (ui.view) back();
+  ui.tab = ui.tab === 'today' ? 'all' : 'today';
+  if (FULL) { const t = ui.tab; ui.tab = ''; pick(t); } else { renderOverview(); animateIn($('#main')); }
+};
 $('#expand').onclick = () => chrome.tabs.create({ url: chrome.runtime.getURL('panel.html?view=full') });
 $('#sort').onclick = async () => {
   ui.sorting = true;
@@ -818,6 +1100,9 @@ const ICONS = {
   done: '<circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/>',
   archived: '<rect x="3" y="4" width="18" height="5" rx="1"/><path d="M5 9v10h14V9M10 13h4"/>',
   label: '<path d="M3 12V5a2 2 0 0 1 2-2h7l9 9-9 9-9-9z"/>',
+  today: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>',
+  snoozed: '<circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 2.5M5 3 2 6M19 3l3 3"/>',
+  newsletters: '<path d="M4 4h13a2 2 0 0 1 2 2v13a1 1 0 0 0 2 0V9"/><path d="M4 4v15a1 1 0 0 0 1 1h15"/><path d="M8 8h7M8 12h7M8 16h4"/>',
 };
 const icon = (key, color) => {
   const span = el('span', { class: 'mb-ic', 'aria-hidden': 'true', style: color ? `color:${color}` : '' });
@@ -838,7 +1123,7 @@ function pick(key) {
 
 function renderSidebar(groups, now) {
   const all = { ...ui.state, items: items() };
-  const count = (key) => (groups[key] ? groups[key].length : boxItems(all, key, { now }).length);
+  const count = (key) => (key === 'today' ? briefData(all, { now }).needsYou : key === 'newsletters' ? newsletterSenders(all.items, { now }).length : groups[key] ? groups[key].length : boxItems(all, key, { now }).length);
   const statusColor = (k) => ui.settings.statusLabels?.[k]?.color;
   const row = (key, color) => {
     const n = key === 'all' ? ['needs_reply', 'todo', 'waiting', 'fyi', 'promotion'].reduce((a, k) => a + groups[k].length, 0) : count(key);
@@ -862,14 +1147,17 @@ function renderSidebar(groups, now) {
   const smart = (ui.settings.smartLabels || []).filter((l) => l.name);
   $('#sidebar').replaceChildren(...[
     block('mailboxes', 'Mailboxes', [row('all'), row('needs_reply', statusColor('needs_reply')), row('todo', statusColor('todo')), row('waiting', statusColor('waiting')), row('fyi', statusColor('fyi')), row('promotion', statusColor('promotion'))]),
-    block('morrow', 'Morrow', [row('drafts'), row('urgent', 'var(--red)'), row('done', 'var(--green)'), row('archived')]),
+    block('morrow', 'Morrow', [row('today', 'var(--orange)'), row('drafts'), row('urgent', 'var(--red)'), row('snoozed', 'var(--indigo)'), row('newsletters'), row('done', 'var(--green)'), row('archived')]),
     block('labels', 'Smart labels', smart.map((l) => row(`label:${l.name}`, l.color))),
   ].filter(Boolean));
   // The list's own header names the mailbox, as Apple Mail does.
   const t = ui.tab;
   const shown = t === 'all' ? ['needs_reply', 'todo', 'waiting', 'fyi', 'promotion'].reduce((a, k) => a + groups[k].length, 0)
-    : groups[t] ? groups[t].length : boxItems(all, t, { now, query: ui.query }).length;
-  $('#list-head').replaceChildren(el('h2', {}, boxName(ui.tab)), el('p', { class: 'muted small num' }, ui.query ? `${shown} matching “${ui.query}”` : `${plural(shown, 'email')}`));
+    : t === 'today' ? briefData(all, { now }).needsYou
+      : t === 'newsletters' ? newsletterSenders(all.items, { now }).length
+        : groups[t] ? groups[t].length : boxItems(all, t, { now, query: ui.query }).length;
+  const what = t === 'today' ? `${shown} need${shown === 1 ? 's' : ''} you` : t === 'newsletters' ? plural(shown, 'sender') : plural(shown, 'email');
+  $('#list-head').replaceChildren(el('h2', {}, boxName(ui.tab)), el('p', { class: 'muted small num' }, ui.query && t !== 'today' ? `${shown} matching “${ui.query}”` : what));
 }
 
 // Up and down move through the sidebar, as in Mail.
@@ -894,7 +1182,7 @@ function drawAvatar() {
   const { settings } = ui;
   const name = displayName(settings);
   const b = $('#settings');
-  if (settings.account) b.replaceChildren(avatarEl(document, { name, email: settings.account, size: 30 }));
+  if (settings.account) b.replaceChildren(avatarEl(document, { name, email: settings.account, size: FULL ? 28 : 30 }));
   else b.innerHTML = GEAR;
   b.classList.toggle('has-avatar', !!settings.account);
   b.title = settings.account ? `${name || settings.account}: Settings` : 'Settings';
@@ -916,6 +1204,12 @@ function layoutFull() {
   document.body.classList.add('full');
   document.title = 'Morrow';
   $('#expand').hidden = true;
+  // Title bar: the app's name, then a round sort button and the avatar, as in Apple's own apps.
+  $('.top .actions').append($('#today'), $('#sort'), $('#settings'));
+  $('#today').hidden = true;
+  $('#sort').className = 'icon-btn sort-btn';
+  $('#date').classList.add('eyebrow');
+  $('.day').classList.add('day-card');
   const rail = el('aside', { class: 'rail', 'aria-label': 'Mailboxes' });
   const sidebar = el('nav', { id: 'sidebar', class: 'sidebar', 'aria-label': 'Mailboxes' });
   sidebar.addEventListener('keydown', sidebarKeys, true);
@@ -933,7 +1227,8 @@ function layoutFull() {
 }
 if (FULL) layoutFull();
 
-chrome.storage.onChanged.addListener((_c, area) => area === 'local' && load());
+// Redraw when settings or mail change, not when the log grows.
+chrome.storage.onChanged.addListener((c, area) => area === 'local' && (c.settings || c.state) && load());
 send({ type: 'seen' });
 load();
 setInterval(load, 60000);

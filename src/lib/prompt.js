@@ -150,6 +150,7 @@ export function buildSystemPrompt(settings, mode = 'sort', opts = {}) {
     ...task,
     '',
     ...(instructions.length ? ["The user's own rules. Follow them when they apply:", ...instructions.map((x) => `- ${x}`), ''] : []),
+    ...(opts.personNote ? [`The user's note about this sender. Follow it: ${String(opts.personNote).slice(0, 300)}`, ''] : []),
     ...DRAFT_RULES,
     '',
     ...voiceLines(settings),
