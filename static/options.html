@@ -165,7 +165,7 @@
         <div id="providerList" class="models" role="radiogroup" aria-label="AI provider"></div>
 
         <div class="provider-panel" data-for="ollama">
-          <p class="muted small">Install Ollama, then run <code>ollama pull qwen3:4b</code> or <code>ollama pull gemma3:4b</code> once. Keep Ollama open while Chrome is open.</p>
+          <p class="muted small">Install Ollama, then download a model below. Keep Ollama open while Chrome is open.</p>
           <div class="grid2">
             <label class="field">Ollama address<input id="ollamaUrl" spellcheck="false" /></label>
             <label class="field">Model
@@ -173,6 +173,15 @@
             </label>
           </div>
           <p class="warn small" id="ollamaWarn" hidden></p>
+          <div class="pull" id="ollamaPull">
+            <p class="field-label">Get a model</p>
+            <p class="muted small">Downloads through Ollama on this computer. Keep this page open until it finishes.</p>
+            <ul class="pull-list" id="pullList"></ul>
+            <div class="row pull-other">
+              <input id="pullName" spellcheck="false" placeholder="Another model, e.g. qwen2.5:14b" aria-label="Another model name" />
+              <button type="button" id="pullOther">Download</button>
+            </div>
+          </div>
           <div class="ai-check" id="ollamaCheck"></div>
           <div class="row"><button type="button" id="ollamaRefresh">Check Ollama</button></div>
         </div>

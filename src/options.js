@@ -1,5 +1,5 @@
 import { withDefaults, MODELS, SWATCHES, PROVIDERS, STATUS_KEYS, VOICE_PRESETS, CHECK_OPTIONS, checkMinutes } from './lib/settings.js';
-import { listOllamaModelInfo, pickModel, isSmallModel } from './lib/providers/ollama.js';
+import { listOllamaModelInfo, pickModel, isSmallModel, SUGGESTED_MODELS, pullOllamaModel } from './lib/providers/ollama.js';
 import { chromeAIStatus, chromeAIOptions } from './lib/providers/chromeai.js';
 import { monthlyEstimate, formatUSD } from './lib/cost.js';
 
@@ -199,8 +199,9 @@ async function aiReport() {
   try {
     const models = await listOllamaModelInfo(settings.ollamaUrl);
     fillOllamaModels(models);
+    drawPullList(models);
     if (!models.length) {
-      return { ok: false, text: 'Ollama is running but has no models yet. Run this once in a terminal, then check again:', fix: [['ollama pull qwen3:4b']] };
+      return { ok: false, text: 'Ollama is running but has no models yet. Download one under Get a model in the AI section.' };
     }
     const chosen = models.find((m) => m.name === settings.ollamaModel) || { name: settings.ollamaModel };
     return { ok: true, text: `Ollama is running. Morrow uses ${chosen.name}.`, warn: isSmallModel(chosen) ? smallWarning(chosen.name) : '' };
@@ -217,7 +218,7 @@ async function aiReport() {
   }
 }
 
-const smallWarning = (name) => `${name} is a very small model, and very small models write weak drafts. Try ollama pull qwen3:4b.`;
+const smallWarning = (name) => `${name} is a very small model, and very small models write weak drafts. Download a bigger one under Get a model, such as gemma3:4b.`;
 
 function drawReport(box, r) {
   box.replaceChildren(
@@ -501,4 +502,66 @@ function bindStartOver() {
   };
 }
 
-init().then(bindStartOver, bindStartOver);
+// Get a model: download a suggested model (or one by name) through Ollama, with progress.
+let pulling = false;
+function drawPullList(installed = []) {
+  const have = new Set(installed.map((m) => m.name));
+  const list = $('#pullList');
+  list.replaceChildren(
+    ...SUGGESTED_MODELS.map((m) => {
+      const done = have.has(m.name);
+      const btn = el('button', { type: 'button' }, done ? 'Use it' : 'Download');
+      btn.disabled = pulling || (done && settings.ollamaModel === m.name);
+      if (done && settings.ollamaModel === m.name) btn.textContent = 'In use';
+      btn.onclick = () => (done ? useModel(m.name) : startPull(m.name, li));
+      const li = el('li', {},
+        el('div', { class: 'pull-name' }, el('b', {}, m.name), el('span', { class: 'muted small' }, ` ${m.size}`)),
+        el('p', { class: 'muted small' }, m.note),
+        el('div', { class: 'pull-progress', hidden: '' }, el('div', { class: 'meter' }, el('i', {})), el('span', { class: 'small muted', role: 'status' })),
+        btn);
+      return li;
+    })
+  );
+}
+
+async function useModel(name) {
+  settings.ollamaModel = name;
+  await save(true);
+  await checkAI();
+  toast(`Morrow now uses ${name}`);
+}
+
+async function startPull(name, li) {
+  if (pulling) return;
+  pulling = true;
+  document.querySelectorAll('#pullList button, #pullOther').forEach((b) => (b.disabled = true));
+  const box = li?.querySelector('.pull-progress') || $('#pullOther').parentElement;
+  const bar = li?.querySelector('.meter i');
+  const label = li?.querySelector('.pull-progress span') || $('#ollamaCheck');
+  if (li) box.hidden = false;
+  try {
+    await pullOllamaModel(settings.ollamaUrl, name, (p) => {
+      const pct = p.percent ?? 0;
+      if (bar) bar.style.width = `${pct}%`;
+      label.textContent = p.total ? `Downloading ${name}: ${pct}%` : `${name}: ${p.status}`;
+    });
+    toast(`${name} downloaded`);
+    await useModel(name);
+  } catch (e) {
+    label.textContent = e.message;
+    toast('Download stopped');
+  } finally {
+    pulling = false;
+    await checkAI();
+  }
+}
+
+function bindPull() {
+  $('#pullOther').onclick = () => {
+    const name = $('#pullName').value.trim();
+    if (name) startPull(name, null);
+  };
+  if (!$('#pullList').children.length) drawPullList([]);
+}
+
+init().then(() => { bindStartOver(); bindPull(); }, () => { bindStartOver(); bindPull(); });

@@ -137,3 +137,65 @@ export async function readOllamaText(res) {
   }
   return out;
 }
+
+// Models Morrow suggests, smallest first. None are Meta models.
+export const SUGGESTED_MODELS = [
+  { name: 'qwen2.5:3b', size: '1.9 GB', note: 'Light and quick. Fine without a graphics card.' },
+  { name: 'gemma3:4b', size: '3.3 GB', note: 'Natural drafts. Best pick for most graphics cards.' },
+  { name: 'qwen2.5:7b', size: '4.7 GB', note: 'Sharper sorting. Needs about 6 GB of graphics memory.' },
+];
+
+export const validModelName = (name) => /^[a-z0-9][a-z0-9._\-/]*(:[a-z0-9._-]+)?$/i.test(String(name || '').trim());
+
+// Ask Ollama on this computer to download a model, reporting progress as it goes.
+// onProgress gets { status, completed, total, percent }.
+export async function pullOllamaModel(baseUrl = DEFAULT_OLLAMA_URL, name, onProgress = () => {}, fetchImpl = fetch) {
+  const model = String(name || '').trim();
+  if (!validModelName(model)) throw new OllamaError('That model name doesn’t look right', 'name', 400);
+  if (isMetaModel(model)) throw new OllamaError('Morrow does not use Meta models', 'meta', 400);
+  let res;
+  try {
+    res = await fetchImpl(`${baseUrl}/api/pull`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ model, stream: true }),
+    });
+  } catch {
+    throw new OllamaError('Ollama is not running on this computer', 'not_running');
+  }
+  if (res.status === 403) throw new OllamaError('Ollama is blocking Morrow. Set OLLAMA_ORIGINS to chrome-extension://* and restart Ollama', 'blocked');
+  if (!res.ok) throw new OllamaError(`Ollama answered ${res.status}: ${(await res.text()).slice(0, 120)}`, 'http', res.status);
+  const handle = (line) => {
+    const t = line.trim();
+    if (!t) return null;
+    let j;
+    try {
+      j = JSON.parse(t);
+    } catch {
+      return null;
+    }
+    if (j.error) throw new OllamaError(`Ollama: ${String(j.error).slice(0, 160)}`, 'pull', 500);
+    const percent = j.total ? Math.min(100, Math.round(((j.completed || 0) / j.total) * 100)) : null;
+    onProgress({ status: j.status || '', completed: j.completed || 0, total: j.total || 0, percent });
+    return j.status;
+  };
+  let last = '';
+  if (res.body?.getReader) {
+    const reader = res.body.getReader();
+    const dec = new TextDecoder();
+    let buf = '';
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buf += dec.decode(value, { stream: true });
+      const lines = buf.split('\n');
+      buf = lines.pop();
+      for (const l of lines) last = handle(l) || last;
+    }
+    last = handle(buf) || last;
+  } else {
+    for (const l of (await res.text()).split('\n')) last = handle(l) || last;
+  }
+  if (last !== 'success') throw new OllamaError('The download stopped before it finished. Try again', 'pull', 500);
+  return model;
+}

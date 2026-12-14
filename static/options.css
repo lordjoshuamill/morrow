@@ -102,3 +102,16 @@ main section.setup-card { margin-bottom: 44px; }
 .done-note[hidden] { display: none; }
 .skip { position: absolute; top: 20px; right: 16px; }
 .row select { width: auto; }
+
+/* Get a model */
+.pull { margin-top: 18px; padding-top: 16px; border-top: 1px solid var(--line, var(--mist, #DCE1DA)); }
+.pull .field-label { font-weight: 600; margin: 0 0 2px; }
+.pull-list { list-style: none; margin: 12px 0; padding: 0; display: grid; gap: 8px; }
+.pull-list li { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 2px 12px; padding: 10px 12px; border: 1px solid var(--line, var(--mist, #DCE1DA)); border-radius: 10px; }
+.pull-list li p { margin: 0; grid-column: 1; }
+.pull-list li button { grid-column: 2; grid-row: 1 / span 2; }
+.pull-progress { grid-column: 1 / -1; display: flex; align-items: center; gap: 10px; margin-top: 6px; }
+.pull-progress[hidden] { display: none; }
+.pull-progress .meter { flex: 1; height: 6px; border-radius: 3px; background: var(--line, var(--mist, #DCE1DA)); overflow: hidden; }
+.pull-progress .meter i { display: block; height: 100%; width: 0; background: var(--accent, #2445C8); transition: width .3s; }
+.pull-other input { flex: 1; }

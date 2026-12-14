@@ -131,3 +131,19 @@ test('Ollama streamed reply is joined from its lines', async () => {
   assert.equal(await readOllamaText(new Response(JSON.stringify({ message: { content: 'x' } }))), 'x');
   await assert.rejects(readOllamaText(new Response('{"error":"model not found"}\n')), /model not found/);
 });
+
+test('a model download streams progress and needs Ollama to say success', async () => {
+  const { pullOllamaModel, SUGGESTED_MODELS } = await import('../src/lib/providers/ollama.js');
+  assert.ok(SUGGESTED_MODELS.every((m) => !isMetaModel(m.name)));
+  let sent;
+  const lines = ['{"status":"pulling manifest"}', '{"status":"pulling abc","total":200,"completed":50}', '{"status":"pulling abc","total":200,"completed":200}', '{"status":"success"}', ''].join('\n');
+  const seen = [];
+  const name = await pullOllamaModel('http://localhost:11434', 'gemma3:4b', (p) => seen.push(p.percent), async (u, init) => { sent = { u, body: JSON.parse(init.body) }; return new Response(lines); });
+  assert.equal(name, 'gemma3:4b');
+  assert.deepEqual(sent, { u: 'http://localhost:11434/api/pull', body: { model: 'gemma3:4b', stream: true } });
+  assert.deepEqual(seen, [null, 25, 100, null]);
+  await assert.rejects(pullOllamaModel(undefined, 'gemma3:4b', () => {}, async () => new Response('{"status":"pulling"}\n')), /stopped before it finished/);
+  await assert.rejects(pullOllamaModel(undefined, 'nope:1b', () => {}, async () => new Response('{"error":"pull model manifest: file does not exist"}\n')), /does not exist/);
+  await assert.rejects(pullOllamaModel(undefined, 'llama3.1:8b', () => {}, async () => assert.fail('no request for Meta models')), /Meta/);
+  await assert.rejects(pullOllamaModel(undefined, 'bad name; rm -rf', () => {}, async () => assert.fail('no request for bad names')), /doesn’t look right/);
+});

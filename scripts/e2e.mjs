@@ -32,7 +32,7 @@ const store = [
   msg('m4', 't4', 'Chanda <chanda@x.example>', 'Venue', 'chanda asks: is the venue still free?', 5, ['INBOX', 'JNR']),
   msg('m5', 't5', 'Old User <olduser@x.example>', 'Ages ago', 'olduser asks something from weeks back', 20),
 ];
-const hits = { send: 0, drafts: [], updated: [], deleted: [], modify: [], threadModify: [], created: [], ai: 0, modes: [] };
+const hits = { pulls: [], send: 0, drafts: [], updated: [], deleted: [], modify: [], threadModify: [], created: [], ai: 0, modes: [] };
 
 const matches = (m, q, labelIds) => {
   if (m.labelIds.includes('DRAFT')) return false;
@@ -125,6 +125,7 @@ function answer(system, text) {
 }
 // A real local server stands in for Ollama: Morrow calls it from its hidden page,
 // which Playwright's routing doesn't see. It streams one JSON line per chunk, like Ollama.
+const pulled = [];
 const ollama = createServer((req, res) => {
   const cors = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*' };
   // Like Ollama without OLLAMA_ORIGINS: any request from a browser extension origin is refused.
@@ -134,12 +135,26 @@ const ollama = createServer((req, res) => {
     return res.end();
   }
   if (req.method !== 'POST') {
+    const models = [{ name: 'gemma3:4b', details: { parameter_size: '4B' } }, ...pulled.map((name) => ({ name, details: { parameter_size: '3B' } }))];
     res.writeHead(req.url.startsWith('/api/tags') ? 200 : 204, { ...cors, 'content-type': 'application/json' });
-    return res.end(req.url.startsWith('/api/tags') ? JSON.stringify({ models: [{ name: 'gemma3:4b', details: { parameter_size: '4B' } }] }) : '');
+    return res.end(req.url.startsWith('/api/tags') ? JSON.stringify({ models }) : '');
   }
   let raw = '';
   req.on('data', (c) => (raw += c));
   req.on('end', () => {
+    if (req.url.startsWith('/api/pull')) {
+      // Model download: progress lines, then success.
+      const { model, stream } = JSON.parse(raw);
+      hits.pulls.push({ model, stream });
+      res.writeHead(200, { ...cors, 'content-type': 'application/x-ndjson' });
+      res.write(JSON.stringify({ status: 'pulling manifest' }) + '\n');
+      res.write(JSON.stringify({ status: 'pulling layer', total: 100, completed: 40 }) + '\n');
+      setTimeout(() => {
+        pulled.push(model);
+        res.end(JSON.stringify({ status: 'pulling layer', total: 100, completed: 100 }) + '\n' + JSON.stringify({ status: 'success' }) + '\n');
+      }, 300);
+      return;
+    }
     hits.ai++;
     const body = JSON.parse(raw);
     const ok = body.stream === true && body.format?.type === 'object' && body.model === 'gemma3:4b';
@@ -195,7 +210,16 @@ const aiCalls = async () => (provider === 'chrome' ? sw.evaluate(() => self.__ca
 const page = await ctx.newPage();
 const errors = [];
 page.on('pageerror', (e) => errors.push(e.message));
-await page.goto(`chrome-extension://${new URL(sw.url()).host}/panel.html`);
+// On first install Morrow opens its settings tab, which can interrupt this navigation once.
+for (let tries = 0; ; tries++) {
+  try {
+    await page.goto(`chrome-extension://${new URL(sw.url()).host}/panel.html`);
+    break;
+  } catch (e) {
+    if (tries >= 2 || !/interrupted/.test(e.message)) throw e;
+    await page.waitForTimeout(500);
+  }
+}
 const send = (m) => page.evaluate((m) => chrome.runtime.sendMessage(m), m);
 const res = await send({ type: 'sort' });
 const callsAfterFirst = await aiCalls();
@@ -276,6 +300,25 @@ chat.opened = await page.textContent('.detail-subject');
 await page.keyboard.press('Escape');
 await page.waitForSelector('#overview:not([hidden])');
 const modes = await modesSeen();
+
+// Get a model: the Download button pulls through Ollama and then uses the new model.
+let pullOk = provider !== 'ollama';
+if (provider === 'ollama') {
+  const opt = await ctx.newPage();
+  await opt.goto(`chrome-extension://${new URL(sw.url()).host}/options.html`);
+  await opt.click('#ollamaRefresh');
+  await opt.waitForSelector('#pullList li');
+  const row = opt.locator('#pullList li', { hasText: 'qwen2.5:3b' });
+  await row.locator('button').click();
+  let chosen = '';
+  for (let i = 0; i < 50 && chosen !== 'qwen2.5:3b'; i++) {
+    await opt.waitForTimeout(200);
+    chosen = await opt.evaluate(() => chrome.storage.local.get('settings').then((s) => s.settings?.ollamaModel));
+  }
+  pullOk = hits.pulls.length === 1 && hits.pulls[0].model === 'qwen2.5:3b' && hits.pulls[0].stream === true && chosen === 'qwen2.5:3b';
+  await opt.evaluate(() => chrome.storage.local.get('settings').then((s) => chrome.storage.local.set({ settings: { ...s.settings, ollamaModel: 'gemma3:4b' } })));
+  await opt.close();
+}
 const state = await sw.evaluate(() => chrome.storage.local.get('state').then((s) => s.state));
 const alarms = await sw.evaluate(() => chrome.alarms.getAll().then((a) => Object.fromEntries(a.map((x) => [x.name, x.periodInMinutes]))));
 
@@ -285,6 +328,7 @@ const m1 = hits.modify.find((m) => m.id === 'm1');
 const m2 = hits.modify.find((m) => m.id === 'm2');
 const followUp = draftIn('t3')[0]?.raw || '';
 const checks = {
+  'Get a model downloads through Ollama and switches to it': pullOk,
   'first sort ok': res.ok && res.sorted === 2 && res.drafts === 3 && res.followUps === 1,
   'second sort finds nothing new': again.ok && again.sorted === 0 && again.drafts === 0 && callsAfterSecond === callsAfterFirst,
   [`three ${provider} calls on the first pass (1 sort, 1 hand-marked draft, 1 follow-up; the newsletter needs no AI)`]: callsAfterFirst === 3,
