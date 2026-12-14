@@ -170,7 +170,6 @@ function row(item) {
   return el('li', { class: isNew ? 'new' : '' },
     el('button', { type: 'button', class: 'open', 'data-row': '', 'data-id': item.id, onclick: () => openEmail(item.id),
       'aria-label': `${isNew ? 'New. ' : ''}${item.from || 'Unknown sender'}: ${item.subject || '(no subject)'}. ${STATUS_NAMES[status] || ''}${item.draftId ? ', draft ready' : ''}` },
-      el('span', { class: 'bar', style: `background:${colorOf(status)}` }),
       el('span', { class: 'who' }, isNew ? el('i', { class: 'unread', 'aria-hidden': 'true' }) : null, item.from || 'Unknown sender'),
       el('span', { class: 'when num' }, relTime(item.date || item.at)),
       el('span', { class: 'subject' }, item.priority === 'urgent' ? el('span', { class: 'urgent' }, 'Urgent') : null, item.subject || '(no subject)'),
@@ -185,7 +184,6 @@ function waitingRow(w, now = Date.now()) {
   const to = (w.to || '').replace(/<[^>]+>/g, '').replace(/"/g, '').split(',')[0].trim() || 'Someone';
   return el('li', {},
     el('a', { class: 'open', 'data-row': '', href: threadLink(w.threadId, ui.settings.account), target: '_blank', rel: 'noopener', title: 'Open in Gmail' },
-      el('span', { class: 'bar', style: `background:${colorOf('waiting')}` }),
       el('span', { class: 'who' }, to),
       el('span', { class: 'when num' }, days ? plural(days, 'day') : 'today'),
       el('span', { class: 'subject' }, w.subject || '(no subject)'),
