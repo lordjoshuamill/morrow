@@ -253,10 +253,27 @@ function importBlock(imp) {
     el('p', { class: 'muted small' }, `Going back ${imp.days} days, newest first. Mail older than a week is labeled, not drafted.`));
 }
 
+const QUICK_ICONS = {
+  archive: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="5" rx="1.5"/><path d="M5 9v9a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V9M10 13h4"/></svg>',
+  done: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg>',
+};
+// Archive and Mark done, one tap from the list, on hover or keyboard focus.
+function quickActions(item, status) {
+  const btn = (kind, label, fn) => {
+    const b = el('button', { type: 'button', class: `quick-btn ${kind}`, title: label, 'aria-label': `${label}: ${item.subject || '(no subject)'}`, onclick: (e) => { e.stopPropagation(); fn(item.id); } });
+    b.innerHTML = QUICK_ICONS[kind];
+    return b;
+  };
+  return el('span', { class: 'quick' },
+    status === 'needs_reply' || status === 'todo' ? btn('done', 'Mark done', markDone) : null,
+    item.archived ? null : btn('archive', 'Archive', archive));
+}
+
 function row(item) {
   const status = statusOf(item);
   const isNew = !ui.opened.has(item.id);
   return el('li', { class: [isNew ? 'new' : '', ui.view?.id === item.id ? 'sel' : ''].join(' ').trim() },
+    item.done ? null : quickActions(item, status),
     el('button', { type: 'button', class: 'open', 'data-row': '', 'data-id': item.id, onclick: () => openEmail(item.id),
       'aria-label': `${isNew ? 'New. ' : ''}${item.from || 'Unknown sender'}: ${item.subject || '(no subject)'}. ${STATUS_NAMES[status] || ''}${item.draftId ? ', draft ready' : ''}` },
       el('span', { class: 'who' }, isNew ? el('i', { class: 'unread', 'aria-hidden': 'true' }) : null, item.from || 'Unknown sender'),
@@ -336,6 +353,36 @@ function renderTabs(groups) {
       class: ui.tab === key ? 'tab on' : 'tab', onclick: () => { if (ui.tab === key) return; ui.tab = key; renderOverview(); animateIn($('#main')); } },
       label, el('span', { class: 'count num' }, String(counts[key])))));
   if (!FULL) $('#main').setAttribute('aria-labelledby', `tab-${ui.tab}`);
+  requestAnimationFrame(() => { if (FULL) return; document.getElementById(`tab-${ui.tab}`)?.scrollIntoView({ block: 'nearest', inline: 'nearest' }); tabEdges(); });
+}
+
+// The tabs sit on one line; fades show when there are more to either side.
+function tabEdges() {
+  const t = $('#tabs');
+  t.classList.toggle('more-left', t.scrollLeft > 2);
+  const more = t.scrollLeft + t.clientWidth < t.scrollWidth - 2;
+  t.classList.toggle('more-right', more);
+  $('#tabs-next').hidden = FULL || !more;
+}
+$('#tabs-next').addEventListener('click', () => $('#tabs').scrollBy({ left: 160, behavior: 'smooth' }));
+$('#tabs').addEventListener('scroll', tabEdges, { passive: true });
+// A mouse wheel scrolls the tab row sideways.
+$('#tabs').addEventListener('wheel', (e) => {
+  const t = e.currentTarget;
+  if (t.scrollWidth <= t.clientWidth || Math.abs(e.deltaX) > Math.abs(e.deltaY)) return;
+  t.scrollLeft += e.deltaY;
+  e.preventDefault();
+}, { passive: false });
+addEventListener('resize', tabEdges);
+
+// Apple-style title: once the big date scrolls away, it moves into the title bar. Tap the bar's
+// title to go back to the top.
+if (!FULL && 'IntersectionObserver' in window) {
+  new IntersectionObserver(([e]) => {
+    $('#top-date').textContent = new Date().toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' });
+    document.body.classList.toggle('titled', !e.isIntersecting && e.boundingClientRect.top < 60 && !$('#overview').hidden);
+  }, { rootMargin: '-56px 0px 0px 0px' }).observe($('#date'));
+  $('.brand').addEventListener('click', () => scrollTo({ top: 0, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' }));
 }
 
 function renderOverview() {
@@ -446,7 +493,10 @@ async function openEmail(id) {
   const res = await send({ type: 'openEmail', id });
   if (ui.view?.id !== id) return;
   ui.view.loading = false;
-  if (res?.ok) ui.view.email = res.email;
+  if (res?.ok) {
+    ui.view.email = res.email;
+    ui.view.images = (ui.settings.imageSenders || []).includes(String(res.email.fromEmail || '').toLowerCase());
+  }
   else ui.view.error = res?.error || 'Morrow could not load this email';
   renderEmailPart();
 }
@@ -708,7 +758,7 @@ function renderEmailPart() {
   if (v.loading) refs.email.replaceChildren(el('div', { class: 'skeleton-block' }, el('span', { class: 'sk sk-line' }), el('span', { class: 'sk sk-line' }), el('span', { class: 'sk sk-line short' })));
   else if (v.error) refs.email.replaceChildren(el('p', { class: 'muted' }, v.error));
   else if (v.email.html && !v.plain) refs.email.replaceChildren(htmlView(v));
-  else refs.email.replaceChildren(emailView(document, v.email), v.email.html ? el('button', { type: 'button', class: 'link view-switch', onclick: () => { v.plain = false; renderEmailPart(); } }, 'Show the original layout') : null);
+  else refs.email.replaceChildren(...[emailView(document, v.email), v.email.html ? el('button', { type: 'button', class: 'link view-switch', onclick: () => { v.plain = false; renderEmailPart(); } }, 'Show the original layout') : null].filter(Boolean));
   refs.email.classList.toggle('has-html', !!(v.email?.html && !v.plain && !v.loading && !v.error));
 }
 
@@ -717,6 +767,7 @@ function renderEmailPart() {
 function htmlView(v) {
   const e = v.email;
   const remote = hasRemoteImages(e.html);
+  const trusted = (ui.settings.imageSenders || []).includes(String(e.fromEmail || '').toLowerCase());
   const doc = new DOMParser().parseFromString(e.html, 'text/html');
   const frame = el('iframe', { class: 'email-frame', title: `Email from ${e.fromName || e.fromEmail || 'sender'}`,
     sandbox: 'allow-same-origin allow-popups allow-popups-to-escape-sandbox', referrerpolicy: 'no-referrer', loading: 'eager' });
@@ -732,9 +783,21 @@ function htmlView(v) {
       remote && !v.images
         ? [el('span', { class: 'muted small' }, 'Pictures are off, so the sender can’t tell you opened this.'),
           el('button', { type: 'button', class: 'small', id: 'show-images', onclick: () => { v.images = true; renderEmailPart(); } }, 'Show images')]
-        : [el('span', { class: 'muted small' }, remote ? 'Pictures are on for this email.' : '')],
-      el('button', { type: 'button', class: 'link', onclick: () => { v.plain = true; renderEmailPart(); } }, 'Plain text')),
+        : [el('span', { class: 'muted small' }, remote ? (trusted ? 'Pictures always load from this sender.' : 'Pictures are on for this email.') : ''),
+          remote && e.fromEmail ? el('button', { type: 'button', class: 'link', id: 'always-images', onclick: () => imageSender(e.fromEmail, !trusted) }, trusted ? 'Ask first next time' : 'Always for this sender') : null],
+      el('button', { type: 'button', class: 'link', id: 'plain-text', onclick: () => { v.plain = true; renderEmailPart(); } }, 'Plain text')),
     el('div', { class: 'frame-wrap' }, frame));
+}
+
+async function imageSender(email, on) {
+  const res = await send({ type: 'imageSender', email, on });
+  if (!res?.ok) return toast(res?.error || 'Morrow could not save that');
+  const key = String(email).toLowerCase();
+  const rest = (ui.settings.imageSenders || []).filter((x) => x !== key);
+  ui.settings = { ...ui.settings, imageSenders: on ? [...rest, key] : rest };
+  if (ui.view) ui.view.images = on;
+  renderEmailPart();
+  toast(on ? 'Pictures from this sender will load on their own' : 'Morrow will ask first next time');
 }
 
 function fitFrame(frame) {
@@ -1305,7 +1368,7 @@ function drawAvatar() {
   const { settings } = ui;
   const name = displayName(settings);
   const b = $('#settings');
-  if (settings.account) b.replaceChildren(avatarEl(document, { name, email: settings.account, size: FULL ? 28 : 30 }));
+  if (settings.account) b.replaceChildren(avatarEl(document, { name, email: settings.account, size: FULL ? 28 : 30, photo: settings.profile?.photo }));
   else b.innerHTML = GEAR;
   b.classList.toggle('has-avatar', !!settings.account);
   b.title = settings.account ? `${name || settings.account}: Settings` : 'Settings';

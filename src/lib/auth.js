@@ -1,6 +1,8 @@
 // Google sign-in for Morrow. Gmail is always asked for; Calendar, Contacts and Drive only when
 // the user turns them on in Settings. Each extra is read-only.
 export const SCOPE = 'https://www.googleapis.com/auth/gmail.modify';
+// Your name and profile photo, for the avatar. Google treats this as basic, non-sensitive access.
+export const PROFILE_SCOPE = 'https://www.googleapis.com/auth/userinfo.profile';
 
 export const GOOGLE_APPS = {
   calendar: {
@@ -28,9 +30,9 @@ export const GOOGLE_APPS = {
 
 export const APP_KEYS = Object.keys(GOOGLE_APPS);
 
-// Gmail first, then each enabled app's scopes, without repeats.
+// Gmail and your profile first, then each enabled app's scopes, without repeats.
 export function scopesFor(apps = {}) {
-  const out = [SCOPE];
+  const out = [SCOPE, PROFILE_SCOPE];
   for (const k of APP_KEYS) if (apps[k]) for (const s of GOOGLE_APPS[k].scopes) if (!out.includes(s)) out.push(s);
   return out;
 }
@@ -78,3 +80,6 @@ export function silentScopes(settings) {
   const g = (settings?.googleScopes || []).filter(Boolean);
   return g.length ? (g.includes(SCOPE) ? g : [SCOPE, ...g]) : [SCOPE];
 }
+
+// Google sometimes reports the profile scope by its short name.
+export const hasProfile = (scopes = []) => scopes.some((x) => x === PROFILE_SCOPE || x === 'profile');

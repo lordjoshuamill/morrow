@@ -17,12 +17,48 @@ function findItem(state, id) {
   return item;
 }
 
+// Pictures attached inside the email itself (src="cid:..."). Gmail stores them as parts with a
+// Content-ID; they become data: pictures so the email shows them without loading anything outside.
+export const MAX_INLINE_BYTES = 4_000_000;
+export const MAX_INLINE_IMAGES = 24;
+function inlineParts(part, out = []) {
+  if (!part) return out;
+  const cid = (part.headers || []).find((h) => /^content-id$/i.test(h.name))?.value || '';
+  if (cid && /^image\//i.test(part.mimeType || '')) out.push({ cid: cid.replace(/^<|>$/g, '').trim(), mime: part.mimeType.toLowerCase(), data: part.body?.data || '', attachmentId: part.body?.attachmentId || '', size: part.body?.size || 0 });
+  for (const p of part.parts || []) inlineParts(p, out);
+  return out;
+}
+const toB64 = (b64url = '') => b64url.replace(/-/g, '+').replace(/_/g, '/');
+const SAFE_IMAGE = /^image\/(png|jpe?g|gif|webp|bmp|x-icon|vnd\.microsoft\.icon)$/;
+
+export async function inlineImages(gmail, msgId, payload, html) {
+  if (!/cid:/i.test(html)) return html;
+  let used = 0;
+  let out = html;
+  for (const p of inlineParts(payload).slice(0, MAX_INLINE_IMAGES)) {
+    if (!SAFE_IMAGE.test(p.mime) || !p.cid) continue;
+    const ref = new RegExp(`cid:${p.cid.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?=["'\s>)])`, 'gi');
+    if (!ref.test(out)) continue;
+    if (used + p.size > MAX_INLINE_BYTES) break;
+    let data = p.data;
+    if (!data && p.attachmentId && gmail.getAttachment) {
+      try { data = (await gmail.getAttachment(msgId, p.attachmentId))?.data || ''; } catch { data = ''; }
+    }
+    if (!data) continue;
+    used += p.size || data.length * 0.75;
+    ref.lastIndex = 0;
+    out = out.replace(ref, `data:${p.mime};base64,${toB64(data)}`);
+  }
+  return out;
+}
+
 // The email, fresh from Gmail, as plain text. The quoted history is kept apart so the panel can fold it.
 export async function readEmail(gmail, id) {
   const msg = await gmail.getMessage(id);
   const e = parseMessage(msg);
   const { main, earlier } = splitQuoted(extractBody(msg.payload || {}));
-  const html = extractHtml(msg.payload || {});
+  let html = extractHtml(msg.payload || {});
+  if (html.length <= MAX_VIEW_HTML) html = await inlineImages(gmail, msg.id || id, msg.payload || {}, html);
   return {
     id: e.id,
     threadId: e.threadId,
@@ -36,7 +72,7 @@ export async function readEmail(gmail, id) {
     subject: e.subject,
     body: (main || e.snippet || '').slice(0, MAX_VIEW_BODY),
     earlier: earlier.slice(0, MAX_VIEW_BODY),
-    html: html.length <= MAX_VIEW_HTML ? html : '',
+    html: html.length <= MAX_VIEW_HTML + MAX_INLINE_BYTES * 1.4 ? html : '',
   };
 }
 

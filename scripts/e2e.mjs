@@ -66,6 +66,7 @@ await ctx.route('https://gmail.googleapis.com/**', async (route) => {
     m.labelIds = [...new Set([...m.labelIds.filter((l) => !b.removeLabelIds.includes(l)), ...b.addLabelIds])];
     return json({});
   }
+  if (kind === 'messages' && action === 'attachments') { hits.attachments = (hits.attachments || 0) + 1; return json({ size: 35, data: 'R0lGODlhAQABAIAAAP___wAAACwAAAAAAQABAAACAkQBADs' }); }
   if (kind === 'messages') return json(store.find((m) => m.id === id));
   if (kind === 'threads' && action === 'modify') {
     const b = body();
@@ -311,10 +312,12 @@ await ctx.route('https://pics.example/**', (route) => { pixels.push(route.reques
 const html = '<html><head><script>parent.__pwned2 = 1</script><link rel="stylesheet" href="https://pics.example/x.css"></head><body>'
   + '<table width="900"><tr><td><h1>Your parcel is on its way</h1><img src="https://pics.example/track.gif" width="600" height="80">'
   + '<img src="x" onerror="parent.__pwned3 = 1"><a href="https://shop.example/track" onclick="parent.__pwned4 = 1">Track</a>'
-  + '<a href="javascript:parent.__pwned5=1">bad</a></td></tr></table></body></html>';
+  + '<a href="javascript:parent.__pwned5=1">bad</a>'
+  + '<img id="proto" src="//pics.example/proto.png" width="40" height="40"><img id="lazy" src="data:image/gif;base64,R0lGODlhAQABAAAAACw=" data-src="https://pics.example/lazy.png" width="40" height="40">'
+  + '<img id="inline" src="cid:logo@morrow.test" width="20" height="20"></td></tr></table></body></html>';
 store.push({ id: 'm6', threadId: 't6', labelIds: ['INBOX'], internalDate: String(now), snippet: 'Your parcel is on its way',
   payload: { mimeType: 'multipart/alternative', headers: [{ name: 'From', value: 'Shop <shop@notice.example>' }, { name: 'To', value: 'Me <me@example.com>' }, { name: 'Subject', value: 'Parcel in transit' }],
-    parts: [{ mimeType: 'text/plain', body: { data: b64('Your parcel is on its way') } }, { mimeType: 'text/html', body: { data: b64(html) } }] } });
+    parts: [{ mimeType: 'multipart/related', parts: [{ mimeType: 'text/html', body: { data: b64(html) } }, { mimeType: 'image/gif', filename: 'logo.gif', headers: [{ name: 'Content-ID', value: '<logo@morrow.test>' }], body: { attachmentId: 'att1', size: 35 } }] }, { mimeType: 'text/plain', body: { data: b64('Your parcel is on its way') } }] } });
 await sw.evaluate(({ now }) => chrome.storage.local.get('state').then(({ state }) => chrome.storage.local.set({ state: { ...state, items: [{ id: 'm6', threadId: 't6', from: 'Shop', subject: 'Parcel in transit', status: 'fyi', at: now, date: now }, ...state.items] } })), { now });
 await page.setViewportSize({ width: 380, height: 900 });
 await page.reload();
@@ -333,6 +336,8 @@ const htmlView = {
   pwned: await page.evaluate(() => [window.__pwned2, window.__pwned3, window.__pwned4, window.__pwned5].filter(Boolean).length),
   scripts: await frame.$$eval('script, link', (n) => n.length),
   links: await frame.$$eval('a', (n) => n.map((a) => `${a.getAttribute('href') || ''}|${a.target}`)),
+  inline: await frame.$eval('#inline', (n) => n.complete && n.naturalWidth === 1 && n.src.startsWith('data:image/gif;base64,')),
+  offStandIns: await frame.$$eval('img.m-off', (n) => n.map((x) => x.id || 'track').sort().join()),
   fits: await frameEl.evaluate((f) => { const r = f.contentDocument.documentElement; return r.scrollWidth * (Number(r.style.zoom) || 1) <= f.clientWidth + 4 && f.clientHeight > 60 && f.clientHeight < 400; }),
 };
 if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/html-off.png`, fullPage: true });
@@ -340,9 +345,14 @@ await page.click('#show-images');
 await page.waitForFunction(() => document.querySelector('#detail iframe.email-frame')?.contentDocument?.querySelector('h1'));
 await page.waitForTimeout(800);
 htmlView.pixelsAfter = pixels.filter((u) => u.endsWith('track.gif')).length;
+htmlView.protoAndLazy = ['https://pics.example/proto.png', 'https://pics.example/lazy.png'].every((u) => pixels.includes(u));
+// Always for this sender: the next email from them opens with pictures on.
+await page.click('#always-images');
+await page.waitForFunction(() => document.querySelector('#always-images')?.textContent === 'Ask first next time');
+htmlView.trusted = await sw.evaluate(() => chrome.storage.local.get('settings').then((s) => s.settings.imageSenders));
 htmlView.cssLoaded = pixels.some((u) => u.endsWith('x.css'));
 if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/html-on.png`, fullPage: true });
-await page.click('.image-bar .link');
+await page.click('#plain-text');
 htmlView.plain = await page.textContent('#detail .email-body');
 await page.keyboard.press('Escape');
 await page.waitForSelector('#overview:not([hidden])');
@@ -411,7 +421,7 @@ await page.waitForTimeout(800);
 nl.undo = hits.threadModify.filter((m) => m.id === 't2').at(-1);
 
 // Google apps: Calendar, Contacts and Drive, faked. Turning one on asks Google with its scope added.
-const gws = { freeBusy: [], writes: [], people: [], files: [], calendarOff: false };
+const gws = { freeBusy: [], writes: [], people: [], files: [], userinfo: 0, calendarOff: false };
 const busyDay = new Date(); // Busy for the next 26 hours, so free times start the day after.
 await ctx.route('https://www.googleapis.com/**', async (route) => {
   const req = route.request();
@@ -423,6 +433,10 @@ await ctx.route('https://www.googleapis.com/**', async (route) => {
     return json({ calendars: { primary: { busy: [{ start: busyDay.toISOString(), end: new Date(busyDay.getTime() + 26 * 3600e3).toISOString() }] } } });
   }
   if (u.pathname === '/calendar/v3/calendars/primary/events' && req.method() === 'GET') return json({ items: [{ summary: 'Team standup', start: { dateTime: new Date(Date.now() + 864e5).toISOString() }, end: { dateTime: new Date(Date.now() + 864e5 + 18e5).toISOString() } }] });
+  if (u.pathname === '/oauth2/v3/userinfo' && req.method() === 'GET') {
+    gws.userinfo++;
+    return json({ name: 'Joshua Mill', picture: 'https://lh3.googleusercontent.com/a/test=s96-c' });
+  }
   if (u.pathname === '/drive/v3/files' && req.method() === 'GET') {
     gws.files.push(u.searchParams.get('q'));
     return json({ files: [{ id: 'f1', name: 'Q4 plan', webViewLink: 'https://docs.google.com/document/d/f1/edit', mimeType: 'application/vnd.google-apps.document' }] });
@@ -437,6 +451,8 @@ await ctx.route('https://people.googleapis.com/**', async (route) => {
   const zed = { person: { names: [{ displayName: 'Zed Mwale' }], emailAddresses: [{ value: 'zed@contacts.example' }] } };
   return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(q && 'zed mwale'.includes(q) && u.pathname.includes('searchContacts') ? { results: [zed] } : {}) });
 });
+// Profile photos: a tiny stand-in image, so the test never reaches Google.
+await ctx.route('https://*.googleusercontent.com/**', (route) => route.fulfill({ status: 200, contentType: 'image/png', body: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64') }));
 // Stand in for Google's sign-in window: grant whatever was asked.
 await sw.evaluate(() => {
   self.__auth = [];
@@ -579,11 +595,12 @@ const nameOf = (id) => labels.find((l) => l.id === id)?.name;
 const m1 = hits.modify.find((m) => m.id === 'm1');
 const m2 = hits.modify.find((m) => m.id === 'm2');
 const followUp = draftIn('t3')[0]?.raw || '';
-const G = { gmail: 'https://www.googleapis.com/auth/gmail.modify', cal: 'https://www.googleapis.com/auth/calendar.readonly', con: 'https://www.googleapis.com/auth/contacts.readonly', other: 'https://www.googleapis.com/auth/contacts.other.readonly', drive: 'https://www.googleapis.com/auth/drive.metadata.readonly' };
+const G = { gmail: 'https://www.googleapis.com/auth/gmail.modify https://www.googleapis.com/auth/userinfo.profile', cal: 'https://www.googleapis.com/auth/calendar.readonly', con: 'https://www.googleapis.com/auth/contacts.readonly', other: 'https://www.googleapis.com/auth/contacts.other.readonly', drive: 'https://www.googleapis.com/auth/drive.metadata.readonly' };
 const interactive = apps.auth.filter((a) => a.interactive).map((a) => a.scope);
 const checks = {
   'google apps: each toggle signs in with Gmail plus the scopes turned on so far': interactive.length === 3 && interactive[0] === `${G.gmail} ${G.cal}` && interactive[1] === `${G.gmail} ${G.cal} ${G.con} ${G.other}` && interactive[2] === `${G.gmail} ${G.cal} ${G.con} ${G.other} ${G.drive}`,
-  'google apps: granted scopes saved, all three on': [G.gmail, G.cal, G.con, G.other, G.drive].every((x) => apps.settings.googleScopes.includes(x)) && apps.settings.googleApps.calendar && apps.settings.googleApps.contacts && apps.settings.googleApps.drive,
+  'profile: name and photo fetched at sign-in and kept for the avatar': gws.userinfo > 0 && apps.settings.profile?.name === 'Joshua Mill' && apps.settings.profile?.photo === 'https://lh3.googleusercontent.com/a/test=s96-c',
+  'google apps: granted scopes saved, all three on': [...G.gmail.split(' '), G.cal, G.con, G.other, G.drive].every((x) => apps.settings.googleScopes.includes(x)) && apps.settings.googleApps.calendar && apps.settings.googleApps.contacts && apps.settings.googleApps.drive,
   'google apps: the quiet refresh asks for exactly the granted set': apps.quiet && !apps.quiet.interactive && apps.quiet.scope.split(' ').sort().join() === apps.settings.googleScopes.slice().sort().join(),
   'google apps: turning one off asks Google nothing and keeps the grant': apps.off.auth === 0 && apps.off.settings.googleApps.calendar === false && apps.off.settings.googleScopes.includes(G.cal),
   'free times: a meeting email gets a draft offering a slot from freeBusy': meeting.ok && meeting.times.length === 3 && meeting.draft === `Hi Lina, ${meeting.times[0]} works for me.` && meeting.freeBusy?.items?.[0]?.id === 'primary' && !!meeting.freeBusy.timeZone,
@@ -618,6 +635,8 @@ const checks = {
   'panel: archive takes the conversation out of the inbox, Undo puts it back': archiveMove?.removeLabelIds.join() === 'INBOX' && archiveMove.addLabelIds.length === 0 && archivedItem.archived === true && undoMove?.addLabelIds.includes('INBOX') && m1Labels.includes('INBOX'),
   'panel: inbox chat answers with tappable emails, made-up ids dropped': chat.text === 'Jokob is waiting on the final files.' && chat.refs.join() === 'm1' && chat.opened === 'Final files',
   'panel: HTML email shows in a sandbox with no scripts and no pictures until asked': htmlView.sandbox === 'allow-same-origin allow-popups allow-popups-to-escape-sandbox' && htmlView.heading === 'Your parcel is on its way' && htmlView.pixelsBefore === 0 && htmlView.pwned === 0 && htmlView.scripts === 0 && htmlView.links.join() === 'https://shop.example/track|_blank,|_blank' && htmlView.fits,
+  'panel: pictures inside the email (cid) show at once; outside ones wait as blank stand-ins': htmlView.inline && htmlView.offStandIns === 'lazy,proto,track',
+  'panel: scheme-less and lazy-loaded pictures load after Show images; Always for this sender is saved': htmlView.protoAndLazy && htmlView.trusted?.join() === 'shop@notice.example',
   'panel: Show images loads the pictures for that email, Plain text switches back': htmlView.pixelsAfter === 1 && !htmlView.cssLoaded && htmlView.plain === 'Your parcel is on its way',
   'rule for this sender: saved from the email view for the whole domain': people.saved?.some((r) => r.match === '@bamboo.example' && r.status === 'todo' && r.urgent && r.noDraft),
   'people rule applies without the AI: urgent To Do, no draft': people.ok && people.m7?.status === 'todo' && people.m7.priority === 'urgent' && !people.m7.draftId && people.t7drafts === 0,

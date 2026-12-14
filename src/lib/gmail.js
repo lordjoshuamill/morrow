@@ -121,6 +121,8 @@ export function makeGmail(getToken, fetchImpl = fetch, onAuthFail = async () => 
     // Just the ids of the first page, for simple callers.
     listMessageIds: (q, max = 100, opts = {}) => listMessages(q, { ...opts, max }).then((r) => r.messages),
     getMessage: (id, format = 'full') => call(`/messages/${id}?format=${format}`),
+    // One attachment's bytes, for pictures inside an email (cid: images). Read-only.
+    getAttachment: (messageId, attachmentId) => call(`/messages/${messageId}/attachments/${attachmentId}`),
     getThread: (id, format = 'full') => call(`/threads/${id}?format=${format}`),
     listLabels: () => call('/labels').then((r) => r?.labels || []),
     createLabel: (name) => call('/labels', post({ name, labelListVisibility: 'labelShow', messageListVisibility: 'show' })),

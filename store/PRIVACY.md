@@ -7,6 +7,9 @@ Morrow is a Chrome extension that labels new Gmail messages and saves reply draf
 ## What Morrow reads
 With your permission, Morrow reads recent messages in your Gmail inbox: the sender, recipients, subject, date and text. It needs these to choose a label and, when someone is waiting on you, to write a draft reply.
 
+## Your Google profile
+When you connect, Morrow asks Google for your name and profile photo, so your avatar shows your own picture. It keeps only your name and the photo's web address on your computer. It doesn't send them anywhere else.
+
 ## Google Calendar, Contacts and Drive (optional)
 These are off until you turn them on in Settings, Google apps. Each asks Google for read-only access and you can turn it off at any time.
 - Calendar: Morrow reads when you are busy over the next few working days, to offer free times in drafts, and the titles and times of upcoming events when you ask about your calendar. It never creates, changes or accepts events.

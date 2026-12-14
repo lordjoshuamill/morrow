@@ -1,7 +1,7 @@
 // Renders Chrome Web Store screenshots (1280x800) from the real extension pages.
 // Usage: CHROME=/path/to/chrome node scripts/store-shots.mjs
 import { chromium } from 'playwright';
-import { mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
@@ -120,6 +120,50 @@ await page.goto(`chrome-extension://${id}/options.html#labels`);
 await page.waitForTimeout(600);
 await page.evaluate(() => scrollTo(0, document.querySelector('#labels').getBoundingClientRect().top + scrollY - 40));
 await page.screenshot({ path: 'store/screenshot-5-labels.png' });
+// README pictures, in docs/: the full view with an email open (light and dark) and the side panel.
+mkdirSync('docs', { recursive: true });
+await sw.evaluate(() => chrome.storage.local.get('settings').then(({ settings }) => chrome.storage.local.set({ settings: { ...settings, provider: 'claude', anthropicKey: 'shot', voice: { ...(settings.voice || {}), name: 'Joshua Mill' } } })));
+await page.setViewportSize({ width: 1440, height: 900 });
+for (const scheme of ['light', 'dark']) {
+  await page.emulateMedia({ colorScheme: scheme });
+  await page.goto(`chrome-extension://${id}/panel.html?view=full`);
+  await page.waitForTimeout(900);
+  await page.locator('#main [data-id="2"]').click();
+  await page.locator('.email-body').waitFor();
+  await page.waitForTimeout(700);
+  await page.screenshot({ path: `docs/full-view-${scheme}.png` });
+}
+await page.emulateMedia({ colorScheme: 'light' });
+await page.setViewportSize({ width: 400, height: 820 });
+await page.goto(`chrome-extension://${id}/panel.html`);
+await page.waitForTimeout(900);
+await page.screenshot({ path: 'docs/side-panel.png' });
+await page.locator('#main [data-id="3"]').hover();
+await page.waitForTimeout(300);
+await page.screenshot({ path: '/tmp/side-hover.png' });
+await page.mouse.wheel(0, 420);
+await page.waitForTimeout(600);
+await page.screenshot({ path: '/tmp/side-scrolled.png' });
+await page.locator('#main [data-id="2"]').click();
+await page.locator('.email-body').waitFor();
+await page.waitForTimeout(600);
+await page.screenshot({ path: 'docs/side-panel-email.png' });
+await page.emulateMedia({ colorScheme: 'dark' });
+await page.waitForTimeout(300);
+await page.screenshot({ path: '/tmp/side-email-dark.png' });
+await page.emulateMedia({ colorScheme: 'light' });
+await page.goto(`chrome-extension://${id}/panel.html`);
+await page.waitForTimeout(900);
+await page.locator('#ask-input').fill('What needs me today?');
+await page.locator('#ask-input').press('Enter');
+await page.locator('.answer .ref').first().waitFor();
+await page.waitForTimeout(400);
+await page.screenshot({ path: 'docs/ask.png' });
+await page.setViewportSize({ width: 1280, height: 800 });
+await page.goto(`chrome-extension://${id}/options.html`);
+await page.waitForTimeout(900);
+await page.screenshot({ path: 'docs/settings.png' });
+
 writeFileSync('dist/store-tile.html', `<!doctype html><meta charset="utf-8"><link rel="stylesheet" href="morrow.css">
 <style>body{margin:0;width:440px;height:280px;display:grid;place-items:center;overflow:hidden}
 div{display:flex;align-items:center;gap:16px;font:700 42px/1 var(--display);letter-spacing:-.035em}

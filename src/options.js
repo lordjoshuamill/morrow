@@ -498,8 +498,8 @@ async function renderAccount() {
   $('#accountEmail').textContent = done ? settings.account : 'Connect Gmail to start';
   $('#accountDot').classList.toggle('on', done && !state.needsAuth);
   $('#accountDot').title = !done ? 'Not connected' : state.needsAuth ? 'Needs you to sign in again' : 'Connected';
-  $('#accountAvatar').replaceChildren(avatarEl(document, { name, email: settings.account, size: 40 }));
-  $('#accountAvatarBig').replaceChildren(avatarEl(document, { name, email: settings.account, size: 44 }));
+  $('#accountAvatar').replaceChildren(avatarEl(document, { name, email: settings.account, size: 40, photo: settings.profile?.photo }));
+  $('#accountAvatarBig').replaceChildren(avatarEl(document, { name, email: settings.account, size: 44, photo: settings.profile?.photo }));
   $('#connectBtn').textContent = done ? 'Reconnect' : 'Connect Gmail';
   if (state?.spentToday) $('#spent').textContent = `Spent today: about ${formatUSD(state.spentToday)} on ${plural(state.usedToday, 'email')}.`;
   $('#importLine').textContent = importText(state.import);

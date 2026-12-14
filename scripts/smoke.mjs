@@ -196,15 +196,18 @@ for (const scheme of ['light', 'dark']) {
   await p.close();
 }
 
-// The side panel reaches every filter without scrolling sideways.
+// The side panel's filters sit on one row; the arrow button brings the rest into view.
 {
   const p = await ctx.newPage();
   await p.setViewportSize({ width: 360, height: 700 });
   await p.goto(`chrome-extension://${id}/panel.html`);
   await p.waitForSelector('.group');
-  const hidden = await p.$$eval('[role=tab]', (n) => n.filter((t) => { const r = t.getBoundingClientRect(); return r.right > innerWidth || r.left < 0; }).length);
-  console.log('panel tabs out of view', hidden);
-  if (hidden) errors.push(`${hidden} filters are cut off in the side panel`);
+  const outOfView = () => p.$$eval('[role=tab]', (n) => n.filter((t) => { const r = t.getBoundingClientRect(); const box = t.parentElement.getBoundingClientRect(); return r.right > Math.min(innerWidth, box.right) + 1 || r.left < box.left - 1; }).length);
+  const before = await outOfView();
+  for (let i = 0; i < 6 && !(await p.$('#tabs-next[hidden]')); i++) { await p.click('#tabs-next'); await p.waitForTimeout(400); }
+  const lastVisible = await p.$eval('[role=tab]:last-child', (t) => t.getBoundingClientRect().right <= t.parentElement.getBoundingClientRect().right + 1);
+  console.log('panel tabs out of view at first', before, 'last reachable', lastVisible);
+  if (!before || !lastVisible) errors.push('the side panel filters are not reachable with the arrow');
   await p.close();
 }
 

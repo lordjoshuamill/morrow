@@ -76,6 +76,8 @@ export const DEFAULTS = {
   // Google apps the user turned on in Settings, and the scopes Google granted at the last sign-in.
   googleApps: { calendar: false, contacts: false, drive: false },
   googleScopes: [],
+  profile: { name: '', photo: '' },
+  imageSenders: [],
 };
 
 const OLD_DEFAULT_LABELS = ['important', 'clients', 'money', 'updates', 'newsletters', 'notifications'];
@@ -130,6 +132,8 @@ export function withDefaults(saved = {}) {
     voice: { ...DEFAULTS.voice, ...(s.voice || {}) },
     googleApps: { ...DEFAULTS.googleApps, ...(s.googleApps && typeof s.googleApps === 'object' ? s.googleApps : {}) },
     googleScopes: Array.isArray(s.googleScopes) ? s.googleScopes.filter((x) => typeof x === 'string') : [],
+    imageSenders: Array.isArray(s.imageSenders) ? [...new Set(s.imageSenders.filter((x) => typeof x === 'string' && x.includes('@')).map((x) => x.trim().toLowerCase()))].slice(-300) : [],
+    profile: { name: String(s.profile?.name || ''), photo: /^https:\/\//.test(s.profile?.photo || '') ? s.profile.photo : '' },
   };
 }
 

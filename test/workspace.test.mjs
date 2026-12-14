@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { SCOPE, GOOGLE_APPS, buildAuthUrl, parseRedirect, scopesFor, appsGranted, appOn, silentScopes } from '../src/lib/auth.js';
+import { SCOPE, PROFILE_SCOPE, GOOGLE_APPS, buildAuthUrl, parseRedirect, scopesFor, appsGranted, appOn, silentScopes, hasProfile } from '../src/lib/auth.js';
 import { findFreeSlots, mergeBusy, formatSlot, zonedTime, workingDays, wantsMeeting, meetingMinutes } from '../src/lib/slots.js';
 import { makeTimeFinder, withTimes, asksCalendar, eventLine } from '../src/lib/calendar.js';
 import { makeWorkspace, WorkspaceDisabledError, WorkspaceScopeError } from '../src/lib/workspace.js';
@@ -17,17 +17,17 @@ const DRV = GOOGLE_APPS.drive.scopes[0];
 
 test('auth URL asks for Gmail plus each enabled app, with include_granted_scopes', () => {
   const scopes = scopesFor({ calendar: true, contacts: false, drive: true });
-  assert.deepEqual(scopes, [SCOPE, CAL, DRV]);
+  assert.deepEqual(scopes, [SCOPE, PROFILE_SCOPE, CAL, DRV]);
   const u = new URL(buildAuthUrl({ clientId: 'cid', redirectUri: 'https://id.chromiumapp.org/', interactive: true, scopes }));
-  assert.equal(u.searchParams.get('scope'), `${SCOPE} ${CAL} ${DRV}`);
+  assert.equal(u.searchParams.get('scope'), `${SCOPE} ${PROFILE_SCOPE} ${CAL} ${DRV}`);
   assert.equal(u.searchParams.get('include_granted_scopes'), 'true');
   assert.equal(u.searchParams.get('prompt'), 'select_account consent');
   // Gmail is always there, even if a caller forgets it.
   const v = new URL(buildAuthUrl({ clientId: 'c', redirectUri: 'https://x/', interactive: false, scopes: [DRV] }));
   assert.equal(v.searchParams.get('scope'), `${SCOPE} ${DRV}`);
   assert.equal(v.searchParams.get('prompt'), 'none');
-  assert.deepEqual(scopesFor({ contacts: true }), [SCOPE, CON, OTHER]);
-  assert.deepEqual(scopesFor(), [SCOPE]);
+  assert.deepEqual(scopesFor({ contacts: true }), [SCOPE, PROFILE_SCOPE, CON, OTHER]);
+  assert.deepEqual(scopesFor(), [SCOPE, PROFILE_SCOPE]);
 });
 
 test('granted scopes come from the redirect, or the request when Google leaves them out', () => {
@@ -328,4 +328,31 @@ test('draft inserts: first names, file name and link, free times as lines', () =
   assert.deepEqual(r, { text: 'Hi Ann ', caret: 7 });
   const t = replaceAt('Times:@ti\nThanks', { start: 6, query: 'ti' }, 9, '- A\n- B');
   assert.equal(t.text, 'Times:\n- A\n- B\nThanks');
+});
+
+test('profile photo: asked for on sign-in, fetched once granted, initials stay as fallback', async () => {
+  assert.equal(PROFILE_SCOPE, 'https://www.googleapis.com/auth/userinfo.profile');
+  assert.ok(hasProfile([SCOPE, PROFILE_SCOPE]));
+  assert.ok(hasProfile(['profile']));
+  assert.ok(!hasProfile([SCOPE]));
+  const fs = await import('node:fs');
+  const bg = fs.readFileSync(new URL('../src/background.js', import.meta.url), 'utf8');
+  assert.match(bg, /oauth2\/v3\/userinfo/);
+  assert.match(bg, /googleusercontent/);
+  assert.match(bg, /if \(interactive && hasProfile\(auth\.scopes\)\) await saveProfile/);
+  const { avatarEl, displayName } = await import('../src/lib/avatar.js');
+  assert.equal(displayName({ profile: { name: 'Joshua Mill' } }), 'Joshua Mill');
+  assert.equal(displayName({ voice: { name: 'Josh' }, profile: { name: 'Joshua Mill' } }), 'Josh');
+  // A tiny DOM stand-in, enough for avatarEl.
+  const mk = (tag) => ({ tag, children: [], style: {}, classList: { add() {} }, attrs: {}, setAttribute(k, v) { this.attrs[k] = v; }, append(c) { this.children.push(c); }, addEventListener() {} });
+  const doc = { createElement: mk };
+  const plain = avatarEl(doc, { name: 'Joshua Mill', email: 'j@x.com', size: 30 });
+  assert.equal(plain.textContent, 'JM');
+  assert.equal(plain.children.length, 0);
+  const pic = avatarEl(doc, { name: 'Joshua Mill', size: 30, photo: 'https://lh3.googleusercontent.com/a/abc=s96-c' });
+  assert.equal(pic.textContent, 'JM');
+  assert.equal(pic.children[0].src, 'https://lh3.googleusercontent.com/a/abc=s60-c');
+  assert.equal(pic.children[0].referrerPolicy, 'no-referrer');
+  const bad = avatarEl(doc, { name: 'A B', photo: 'javascript:alert(1)' });
+  assert.equal(bad.children.length, 0);
 });

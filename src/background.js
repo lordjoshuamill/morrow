@@ -7,7 +7,7 @@ import { removeDrafts, clearLabels } from './lib/cleanup.js';
 import { snooze, unsnooze, wakeDue } from './lib/snooze.js';
 import { normalizePerson } from './lib/people.js';
 import { makeGmail as baseGmail, GmailAuthError } from './lib/gmail.js';
-import { buildAuthUrl, parseRedirect, scopesFor, silentScopes, appsGranted, appOn, APP_KEYS, GOOGLE_APPS, SCOPE } from './lib/auth.js';
+import { buildAuthUrl, parseRedirect, scopesFor, silentScopes, appsGranted, appOn, APP_KEYS, GOOGLE_APPS, SCOPE, hasProfile } from './lib/auth.js';
 import { makeWorkspace } from './lib/workspace.js';
 import { makeTimeFinder, withTimes, asksCalendar, eventLine, userZone } from './lib/calendar.js';
 import { sanitizeTags } from './lib/tags.js';
@@ -143,11 +143,26 @@ async function authFlow(interactive, scopes) {
     auth = await once([SCOPE]);
   }
   await session.set({ auth });
+  if (interactive && hasProfile(auth.scopes)) await saveProfile(auth.token);
   const fresh = await getSettings();
   if ((fresh.googleScopes || []).slice().sort().join() !== auth.scopes.slice().sort().join()) {
     await local.set({ settings: { ...fresh, googleScopes: auth.scopes } });
   }
   return auth.token;
+}
+
+// Your Google name and photo for the avatar. Only the photo's address is kept, never the image.
+async function saveProfile(token) {
+  try {
+    const res = await fetch('https://www.googleapis.com/oauth2/v3/userinfo', { headers: { Authorization: `Bearer ${token}` } });
+    if (!res.ok) return log.warn(`Google profile answered ${res.status}`);
+    const u = await res.json();
+    const photo = /^https:\/\/[a-z0-9.-]+\.googleusercontent\.com\//.test(u.picture || '') ? u.picture : '';
+    const s = await getSettings();
+    await local.set({ settings: { ...s, profile: { name: String(u.name || '').slice(0, 80), photo } } });
+  } catch (e) {
+    log.warn(`Google profile could not load: ${e.message}`);
+  }
 }
 
 async function getToken() {
@@ -551,6 +566,16 @@ chrome.runtime.onMessage.addListener((msg, _sender, reply) => {
         await local.set({ settings: { ...settings, people } });
         log.info('People rule saved');
         return { ok: true, rule };
+      }
+      case 'imageSender': {
+        // Remember (or forget) a sender whose pictures load without asking.
+        const email = String(msg.email || '').trim().toLowerCase();
+        if (!email.includes('@')) return { ok: false, error: 'No sender address' };
+        const settings = await getSettings();
+        const rest = (settings.imageSenders || []).filter((x) => x !== email);
+        await local.set({ settings: { ...settings, imageSenders: msg.on ? [...rest, email].slice(-300) : rest } });
+        log.info(msg.on ? 'Pictures on for a sender' : 'Pictures off for a sender');
+        return { ok: true };
       }
       case 'markDone':
         return panelAction(markDone, { id: msg.id });
