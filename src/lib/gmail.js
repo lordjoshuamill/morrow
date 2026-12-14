@@ -1,4 +1,4 @@
-// Thin Gmail REST client. It can read, label, and create or delete drafts.
+// Thin Gmail REST client. It can read, label, and create, update or delete drafts.
 // There is deliberately no send method anywhere in Morrow.
 const BASE = 'https://gmail.googleapis.com/gmail/v1/users/me';
 
@@ -54,6 +54,8 @@ export function makeGmail(getToken, fetchImpl = fetch, onAuthFail = async () => 
     modifyMessage: (id, add, remove) => modify('messages', id, add, remove),
     modifyThread: (id, add, remove) => modify('threads', id, add, remove),
     createDraft: (raw, threadId) => call('/drafts', post({ message: { raw, threadId } })),
+    // Replace a draft's message in place. Callers use this only for drafts Morrow made.
+    updateDraft: (id, raw, threadId) => call(`/drafts/${id}`, { method: 'PUT', body: JSON.stringify({ id, message: { raw, threadId } }) }),
     getDraft: (id) => call(`/drafts/${id}?format=full`),
     deleteDraft: (id) => call(`/drafts/${id}`, { method: 'DELETE' }),
     // The addresses this account sends as, so Morrow never sorts or answers the user's own mail.

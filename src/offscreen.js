@@ -3,6 +3,7 @@
 import { classifyChromeAI } from './lib/providers/chromeai.js';
 import { classifyOllama } from './lib/providers/ollama.js';
 
+// msg.opts.mode picks the kind of call: sort, draft, followup, redraft, and the panel's summarize and ask.
 const run = {
   'chromeai-classify': (msg) => classifyChromeAI(msg.email, msg.settings, globalThis.LanguageModel, msg.opts || {}),
   'ollama-classify': (msg) => classifyOllama(msg.email, msg.settings, fetch, msg.opts || {}),

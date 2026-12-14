@@ -66,8 +66,12 @@ export const isSmallModel = (model) => {
   return b > 0 && b < SMALL_MODEL_B;
 };
 
+// A question about the inbox reads a list of up to this many emails, which needs a bigger context.
+export const OLLAMA_ASK_ITEMS = 60;
+
 export function buildOllamaRequest(email, settings, opts = {}) {
-  const p = buildPrompt(email, settings, opts);
+  const ask = opts.mode === 'ask';
+  const p = buildPrompt(email, settings, ask ? { ...opts, maxItems: Math.min(opts.maxItems || OLLAMA_ASK_ITEMS, OLLAMA_ASK_ITEMS) } : opts);
   return {
     model: settings.ollamaModel,
     // Streaming makes Ollama answer at once and keep sending, so slow computers don't hit Chrome's
@@ -76,7 +80,7 @@ export function buildOllamaRequest(email, settings, opts = {}) {
     keep_alive: '30m',
     format: p.schema,
     // A cap on length and a nudge against repeating keep small local models from looping.
-    options: { temperature: 0.2, num_predict: 700, repeat_penalty: 1.15 },
+    options: { temperature: 0.2, num_predict: 700, repeat_penalty: 1.15, ...(ask ? { num_ctx: 8192 } : {}) },
     messages: [
       { role: 'system', content: p.system },
       { role: 'user', content: p.user },
@@ -104,13 +108,14 @@ export async function classifyOllama(email, settings, fetchImpl = fetch, opts = 
   }
   if (res.status === 403) throw new OllamaError('Ollama is blocking Morrow. Set OLLAMA_ORIGINS to chrome-extension://* and restart Ollama', 'blocked');
   if (!res.ok) throw new OllamaError(`Ollama answered ${res.status}: ${(await res.text()).slice(0, 120)}`, 'http', res.status === 404 ? 503 : res.status);
-  return parseDecision(await readOllamaText(res), settings, opts.mode || 'sort');
+  const mode = opts.mode || 'sort';
+  return parseDecision(await readOllamaText(res), settings, mode, mode === 'ask' ? { ...opts, maxItems: Math.min(opts.maxItems || OLLAMA_ASK_ITEMS, OLLAMA_ASK_ITEMS) } : opts);
 }
 
 // Local models are slow on long input, so they read less of each email.
 export const OLLAMA_MAX_BODY = 3000;
 export function trimForLocal(email) {
-  return { ...email, body: String(email.body || '').slice(0, OLLAMA_MAX_BODY) };
+  return { ...(email || {}), body: String(email?.body || '').slice(0, OLLAMA_MAX_BODY) };
 }
 
 // Reads Ollama's reply: one JSON object per line when streaming, or a single object.

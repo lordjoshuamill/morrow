@@ -19,18 +19,43 @@
     </div>
   </header>
 
-  <section class="day">
-    <h1 id="date">Today</h1>
-    <p class="muted" id="line">Getting your day ready</p>
-    <div class="strip" id="strip" role="img" aria-label="Today's checks">
-      <div class="track"></div>
+  <div id="overview">
+    <section class="day">
+      <h1 id="date">Today</h1>
+      <p class="muted" id="line">Getting your day ready</p>
+      <div class="strip" id="strip" role="img" aria-label="Today's checks">
+        <div class="track"></div>
+      </div>
+      <div class="strip-scale muted"><span>6am</span><span>noon</span><span>6pm</span><span>midnight</span></div>
+    </section>
+
+    <div id="notice" class="notice" hidden></div>
+
+    <div class="tools" id="tools" hidden>
+      <div class="search">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5" /><path d="m16 16 4 4" /></svg>
+        <input id="search" type="search" placeholder="Search sender, subject or summary" aria-label="Search your mail" autocomplete="off" spellcheck="false" />
+        <kbd aria-hidden="true">/</kbd>
+      </div>
+      <div class="tabs" id="tabs" role="tablist" aria-label="Show"></div>
+      <div class="loading-bar" id="loading" hidden></div>
     </div>
-    <div class="strip-scale muted"><span>6am</span><span>noon</span><span>6pm</span><span>midnight</span></div>
-  </section>
 
-  <div id="notice" class="notice" hidden></div>
+    <main id="main" role="tabpanel"></main>
+  </div>
 
-  <main id="main"></main>
+  <section id="detail" class="detail" hidden aria-label="Email"></section>
+
+  <footer class="chat" id="chat" hidden>
+    <div class="chat-log" id="chat-log" aria-live="polite"></div>
+    <div class="chat-suggest" id="chat-suggest"></div>
+    <form class="chat-form" id="ask-form">
+      <input id="ask-input" placeholder="Ask about your inbox" aria-label="Ask Morrow about your inbox" maxlength="500" autocomplete="off" />
+      <button class="primary" type="submit" id="ask-go">Ask</button>
+    </form>
+  </footer>
+
+  <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
 
   <template id="setup">
     <section class="setup">

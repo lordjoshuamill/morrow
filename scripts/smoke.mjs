@@ -67,11 +67,24 @@ for (const scheme of ['light', 'dark']) {
   if (shots) await p.screenshot({ path: `${shots}/panel-${scheme}.png`, fullPage: true });
   console.log(`panel ${scheme}: groups`, await p.$$eval('.group h2', (n) => n.map((x) => x.textContent).join(' | ')));
   console.log(`panel ${scheme}: import`, await p.textContent('.import p'));
+  console.log(`panel ${scheme}: tabs`, await p.$$eval('[role=tab]', (n) => n.map((x) => x.textContent).join(' | ')));
   if (scheme === 'light') {
-    // Open the redo box on the first draft.
-    await p.click('button.link');
-    await p.waitForSelector('.redo');
-    if (shots) await p.screenshot({ path: `${shots}/panel-redo.png`, fullPage: true });
+    // Search filters as you type, and the keyboard moves through the list.
+    await p.fill('#search', 'invoice');
+    const hits = await p.$$eval('#main [data-row]', (n) => n.length);
+    console.log('search "invoice" rows', hits);
+    if (hits !== 1) errors.push(`search should leave one row, got ${hits}`);
+    await p.fill('#search', '');
+    await p.keyboard.press('Escape');
+    await p.keyboard.press('j');
+    console.log('j focuses', await p.evaluate(() => document.activeElement?.dataset?.id));
+    // Open an email: Gmail isn't reachable here, so the view shows its error, not a crash.
+    await p.keyboard.press('Enter');
+    await p.waitForSelector('#detail:not([hidden]) .draft');
+    console.log('email view', await p.textContent('.detail-subject'), '| chips', await p.$$eval('.ask-morrow .chip', (n) => n.map((x) => x.textContent).join(', ')));
+    if (shots) await p.screenshot({ path: `${shots}/panel-email.png`, fullPage: true });
+    await p.keyboard.press('Escape');
+    await p.waitForSelector('#overview:not([hidden])');
   }
   await p.close();
 }

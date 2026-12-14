@@ -37,6 +37,7 @@ export function freshState() {
     waiting: {}, // threadId -> { threadId, to, subject, since, followUpDraftId }
     followedUp: {}, // threadId -> when Morrow drafted its one follow-up
     sentChecked: {}, // threadId -> when Morrow last looked at it
+    opened: [], // ids of emails the user opened in the side panel, newest first
     import: null,
   };
 }
@@ -44,7 +45,7 @@ export function freshState() {
 export function normalizeState(state = {}) {
   const s = { ...freshState(), ...state };
   for (const k of ['attempts', 'drafted', 'waiting', 'followedUp', 'sentChecked', 'labelIds']) s[k] = { ...(s[k] || {}) };
-  for (const k of ['processed', 'items', 'replyHandled']) s[k] = [...(s[k] || [])];
+  for (const k of ['processed', 'items', 'replyHandled', 'opened']) s[k] = [...(s[k] || [])];
   if (s.import) s.import = { ...s.import, counted: [...(s.import.counted || [])] };
   return s;
 }
@@ -172,6 +173,7 @@ export function tidy(state) {
   state.followedUp = trimMap(state.followedUp, KEEP_THREADS);
   state.sentChecked = trimMap(state.sentChecked, 500);
   state.waiting = trimMap(state.waiting, 300);
+  if (state.opened) state.opened = state.opened.slice(0, 500);
   return state;
 }
 
@@ -189,10 +191,12 @@ export async function runCycle({ gmail, decide, settings, state, now = Date.now(
   const results = [];
   let error = null;
 
-  for (const ref of batch) {
+  for (const [n, ref] of batch.entries()) {
     try {
       const item = await sortOne(ctx, ref.id, { onError: (e) => (error = e) });
       if (item) results.push(item);
+      // The panel's Sort now button shows how far the pass has got.
+      state.progress = { done: n + 1, total: batch.length, at: now };
       await onProgress(state);
     } catch (e) {
       error = e;
@@ -212,6 +216,7 @@ export async function runCycle({ gmail, decide, settings, state, now = Date.now(
   }
 
   tidy(state);
+  delete state.progress;
   state.lastRun = now;
   state.lastError = error ? String(error.message || error) : '';
   return {

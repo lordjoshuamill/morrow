@@ -1,5 +1,5 @@
 // Undo Morrow's work: remove the drafts it wrote that the user hasn't touched, and take its labels
-// off so the mail can be sorted again. Drafts the user edited are always kept.
+// off so the mail can be sorted again. Drafts the user edited, in Gmail or in the panel, are always kept.
 import { parseMessage } from './mime.js';
 import { normalizeState } from './run.js';
 import { relabel, statusLabelName } from './labels.js';
@@ -12,6 +12,11 @@ export async function removeDrafts({ gmail, state }) {
   let kept = 0;
   for (const item of state.items) {
     if (!item.draftId || state.drafted[item.threadId] !== item.draftId) continue;
+    // Saved from the panel's editor: the user's own version.
+    if (item.userEdited) {
+      kept += 1;
+      continue;
+    }
     let draft = null;
     try {
       draft = await gmail.getDraft(item.draftId);

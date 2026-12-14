@@ -55,17 +55,21 @@ export function extractBody(payload) {
   return '';
 }
 
-// Drop the quoted history under a reply so we don't pay to read it again.
-export function trimQuoted(text = '') {
-  const lines = text.split(/\r?\n/);
+// Split a reply from the quoted history under it: { main, earlier }.
+export function splitQuoted(text = '') {
+  const lines = String(text).split(/\r?\n/);
   const cut = lines.findIndex(
     (l, i) =>
       /^On .+wrote:\s*$/.test(l.trim()) ||
       /^-{2,}\s*Original Message\s*-{2,}/i.test(l.trim()) ||
       (/^>/.test(l) && lines.slice(i, i + 3).every((x) => /^>/.test(x) || !x.trim()))
   );
-  return (cut > 0 ? lines.slice(0, cut) : lines).join('\n').trim();
+  if (cut <= 0) return { main: lines.join('\n').trim(), earlier: '' };
+  return { main: lines.slice(0, cut).join('\n').trim(), earlier: lines.slice(cut).join('\n').trim() };
 }
+
+// Drop the quoted history under a reply so we don't pay to read it again.
+export const trimQuoted = (text = '') => splitQuoted(text).main;
 
 export function parseAddress(value = '') {
   const m = value.match(/^\s*"?([^"<]*?)"?\s*<([^>]+)>\s*$/);
