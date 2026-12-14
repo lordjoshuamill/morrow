@@ -53,18 +53,18 @@ export async function setStatus({ gmail, state, settings, id, status }) {
   const prev = { status: item.status, done: !!item.done, archived: !!item.archived };
   const remove = otherStatusNames(settings, status);
   const add = [statusLabelName(settings, status)];
-  // Coming back from Done also brings it back to the inbox.
-  if (item.done) add.push('INBOX');
   await relabel(gmail, state, 'message', id, add, remove);
+  // Coming back from Done also brings the conversation back to the inbox.
+  if (item.done) await gmail.modifyThread(item.threadId, ['INBOX'], []);
   Object.assign(item, { status, done: false, archived: item.done ? false : item.archived, prevStatus: '' });
   return { state, item, prev };
 }
 
-// Archive: take the email out of the inbox. It stays in All Mail with its labels.
+// Archive: take the conversation out of the inbox, as Gmail does. It stays in All Mail with its labels.
 export async function archive({ gmail, state, id }) {
   state = normalizeState(state);
   const item = findItem(state, id);
-  await gmail.modifyMessage(id, [], ['INBOX']);
+  await gmail.modifyThread(item.threadId, [], ['INBOX']);
   item.archived = true;
   return { state, item };
 }
@@ -74,12 +74,10 @@ export async function unarchive({ gmail, state, settings, id }) {
   state = normalizeState(state);
   const item = findItem(state, id);
   if (item.done && item.prevStatus) {
-    await relabel(gmail, state, 'message', id, ['INBOX', statusLabelName(settings, item.prevStatus)]);
+    await relabel(gmail, state, 'message', id, [statusLabelName(settings, item.prevStatus)]);
     Object.assign(item, { status: item.prevStatus, prevStatus: '', done: false });
-  } else {
-    await gmail.modifyMessage(id, ['INBOX'], []);
-    item.done = false;
-  }
+  } else item.done = false;
+  await gmail.modifyThread(item.threadId, ['INBOX'], []);
   item.archived = false;
   return { state, item };
 }
@@ -90,7 +88,8 @@ export async function markDone({ gmail, state, settings, id }) {
   const item = findItem(state, id);
   const prevStatus = item.done ? item.prevStatus : item.status;
   const names = ['needs_reply', 'todo'].map((s) => statusLabelName(settings, s));
-  await relabel(gmail, state, 'message', id, [], ['INBOX', ...names]);
+  await relabel(gmail, state, 'message', id, [], names);
+  await gmail.modifyThread(item.threadId, [], ['INBOX']);
   Object.assign(item, { prevStatus, status: '', done: true, archived: true });
   return { state, item };
 }

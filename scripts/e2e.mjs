@@ -66,7 +66,12 @@ await ctx.route('https://gmail.googleapis.com/**', async (route) => {
     return json({});
   }
   if (kind === 'messages') return json(store.find((m) => m.id === id));
-  if (kind === 'threads' && action === 'modify') { hits.threadModify.push({ id, ...body() }); return json({}); }
+  if (kind === 'threads' && action === 'modify') {
+    const b = body();
+    hits.threadModify.push({ id, ...b });
+    for (const m of store.filter((x) => x.threadId === id)) m.labelIds = [...new Set([...m.labelIds.filter((l) => !(b.removeLabelIds || []).includes(l)), ...(b.addLabelIds || [])])];
+    return json({});
+  }
   if (kind === 'threads') return json({ id, messages: store.filter((m) => m.threadId === id) });
   if (p === '/labels' && req.method() === 'GET') return json({ labels });
   if (p === '/labels') {
@@ -252,12 +257,12 @@ await page.keyboard.press('e');
 await page.waitForSelector('#overview:not([hidden])');
 await page.waitForSelector('#toast:not([hidden]) .toast-undo');
 await page.waitForTimeout(400);
-const archiveMove = hits.modify.filter((m) => m.id === 'm1').at(-1);
+const archiveMove = hits.threadModify.filter((m) => m.id === 't1').at(-1);
 const archivedItem = await m1Item();
 await page.click('#toast .toast-undo');
 await page.waitForFunction(() => !!document.querySelector('#main [data-id="m1"]'));
 await page.waitForTimeout(300);
-const undoMove = hits.modify.filter((m) => m.id === 'm1').at(-1);
+const undoMove = hits.threadModify.filter((m) => m.id === 't1').at(-1);
 const m1Labels = store.find((m) => m.id === 'm1').labelIds;
 
 // Ask about the inbox, then open the email the answer points to.
@@ -302,7 +307,7 @@ const checks = {
   'panel: Ask Morrow chip writes a new draft from the edited text': afterChip.drafts === draftsBeforeSave + 1 && afterChip.item.draftText === 'Short reply.' && hits.deleted.includes(draftBeforeSave),
   'panel: Summarize and Ask use their own modes': modes.includes('summarize') && modes.includes('ask'),
   'panel: setStatus moves Needs Reply to To Do': statusAfter === 'todo' && statusMove?.addLabelIds.includes(todoId()) && statusMove?.removeLabelIds.includes('JNR'),
-  'panel: archive removes INBOX only, Undo adds it back': archiveMove?.removeLabelIds.join() === 'INBOX' && archiveMove.addLabelIds.length === 0 && archivedItem.archived === true && undoMove?.addLabelIds.includes('INBOX') && m1Labels.includes('INBOX'),
+  'panel: archive takes the conversation out of the inbox, Undo puts it back': archiveMove?.removeLabelIds.join() === 'INBOX' && archiveMove.addLabelIds.length === 0 && archivedItem.archived === true && undoMove?.addLabelIds.includes('INBOX') && m1Labels.includes('INBOX'),
   'panel: inbox chat answers with tappable emails, made-up ids dropped': chat.text === 'Jokob is waiting on the final files.' && chat.refs.join() === 'm1' && chat.opened === 'Final files',
   'nothing sent': hits.send === 0,
   'badge counts the drafts': badge === '3',

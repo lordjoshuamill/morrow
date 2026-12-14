@@ -127,7 +127,7 @@ test('setStatus moves the Morrow status label: the old one comes off, the new on
 test('Archive takes the email out of the inbox and Undo puts it back', async () => {
   const { gmail, state } = await sortedOne();
   let out = await archive({ gmail, state, id: 'm1' });
-  assert.deepEqual(gmail.calls.modify.at(-1), { id: 'm1', add: [], remove: ['INBOX'] });
+  assert.deepEqual(gmail.calls.threadModify.at(-1), { id: 't-m1', add: [], remove: ['INBOX'] }); // the whole conversation, as Gmail archives
   assert.ok(!labelsOf(gmail).includes('INBOX'));
   assert.ok(labelsOf(gmail).includes('↩️ Needs Reply'));
   assert.equal(out.item.archived, true);
