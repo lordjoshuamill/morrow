@@ -1,4 +1,4 @@
-// Thin Gmail REST client. It can read, label and create drafts.
+// Thin Gmail REST client. It can read, label, and create or delete drafts.
 // There is deliberately no send method anywhere in Morrow.
 const BASE = 'https://gmail.googleapis.com/gmail/v1/users/me';
 
@@ -9,6 +9,8 @@ export class GmailError extends Error {
     this.status = status;
   }
 }
+
+const post = (body) => ({ method: 'POST', body: JSON.stringify(body) });
 
 // onAuthFail clears a rejected token so the next getToken() fetches a fresh one.
 export function makeGmail(getToken, fetchImpl = fetch, onAuthFail = async () => {}) {
@@ -24,16 +26,34 @@ export function makeGmail(getToken, fetchImpl = fetch, onAuthFail = async () => 
       throw new GmailAuthError('Gmail sign-in expired');
     }
     if (!res.ok) throw new GmailError(res.status, await res.text());
-    return res.status === 204 ? null : res.json();
+    return res.status === 204 ? null : res.json().catch(() => null);
   }
+
+  // One page of message ids, newest first: { messages, nextPageToken, resultSizeEstimate }.
+  async function listMessages(q = '', { max = 100, pageToken = '', labelIds = [] } = {}) {
+    const p = new URLSearchParams({ maxResults: String(max) });
+    if (q) p.set('q', q);
+    if (pageToken) p.set('pageToken', pageToken);
+    for (const id of labelIds) p.append('labelIds', id);
+    const r = (await call(`/messages?${p}`)) || {};
+    return { messages: r.messages || [], nextPageToken: r.nextPageToken || '', resultSizeEstimate: r.resultSizeEstimate || 0 };
+  }
+
+  const modify = (kind, id, add = [], remove = []) =>
+    call(`/${kind}/${id}/modify`, post({ addLabelIds: add.filter(Boolean), removeLabelIds: remove.filter(Boolean) }));
+
   return {
     profile: () => call('/profile'),
-    listMessages: (q, max = 100) => call(`/messages?maxResults=${max}&q=${encodeURIComponent(q)}`).then((r) => r.messages || []),
-    getMessage: (id) => call(`/messages/${id}?format=full`),
-    listLabels: () => call('/labels').then((r) => r.labels || []),
-    createLabel: (name) =>
-      call('/labels', { method: 'POST', body: JSON.stringify({ name, labelListVisibility: 'labelShow', messageListVisibility: 'show' }) }),
-    addLabel: (id, labelId) => call(`/messages/${id}/modify`, { method: 'POST', body: JSON.stringify({ addLabelIds: [labelId] }) }),
-    createDraft: (raw, threadId) => call('/drafts', { method: 'POST', body: JSON.stringify({ message: { raw, threadId } }) }),
+    listMessages,
+    // Just the ids of the first page, for simple callers.
+    listMessageIds: (q, max = 100, opts = {}) => listMessages(q, { ...opts, max }).then((r) => r.messages),
+    getMessage: (id, format = 'full') => call(`/messages/${id}?format=${format}`),
+    getThread: (id, format = 'full') => call(`/threads/${id}?format=${format}`),
+    listLabels: () => call('/labels').then((r) => r?.labels || []),
+    createLabel: (name) => call('/labels', post({ name, labelListVisibility: 'labelShow', messageListVisibility: 'show' })),
+    modifyMessage: (id, add, remove) => modify('messages', id, add, remove),
+    modifyThread: (id, add, remove) => modify('threads', id, add, remove),
+    createDraft: (raw, threadId) => call('/drafts', post({ message: { raw, threadId } })),
+    deleteDraft: (id) => call(`/drafts/${id}`, { method: 'DELETE' }),
   };
 }

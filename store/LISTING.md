@@ -7,26 +7,30 @@ Upload `store/morrow-<version>.zip` (made with `npm run package`). Everything be
 **Name:** Morrow
 
 **Summary (under 132 characters):**
-Sorts your Gmail with labels you describe and leaves reply drafts for you to review. Free, on your computer. Never sends.
+Sorts Gmail by what needs you and drafts replies and follow-ups for you to review. Free, on your computer. Never sends.
 
 **Description:**
 Morrow is a calm assistant for Gmail.
 
-Every couple of hours it reads your new mail, gives each email one of your labels, and writes a reply draft in your voice when someone is waiting on you. Drafts sit in the email's thread for you to check and send yourself. Morrow never sends anything.
+Every few minutes it reads your new mail and gives each email one status: Needs Reply, To Do, FYI or Promotion. When someone is waiting on you, it writes a reply draft in your voice and leaves it in the thread for you to check and send yourself. Morrow never sends anything.
 
 What you get
-- Labels you describe in plain words, like "Client and project work" or "Invoices and payments".
-- Reply drafts in your tone, only for mail that needs an answer.
-- A side panel that shows what needs you first, the drafts that are ready, and how today's mail was sorted.
+- One clear status for every email, as Gmail labels. Threads where you wrote last are marked Waiting until someone answers.
+- Smart labels you describe in plain English, like "Payments, invoices and receipts" or "Meeting invites and schedule changes".
+- Reply drafts in your tone. Morrow can learn it from a few of your sent emails.
+- Follow-up drafts when nobody has answered you after a few days, addressed to the people you wrote to.
+- Mark any thread Needs Reply in Gmail and Morrow drafts a reply for it.
+- A side panel with what needs a reply, your to-dos and what you're waiting on. Redo any draft: shorter, more formal, warmer, or your own words.
+- Rules in plain English for the AI, and free filters by sender or subject.
+- Sorts the mail already in your inbox when you set it up, going back 7, 30 or 90 days.
 - A notification for urgent mail, and a morning note when drafts are waiting.
-- Simple rules that label mail from a sender or with a subject straight away.
 
 Free and private by default
 - Runs on your own computer with Ollama and an open-source model such as Qwen or Gemma, or with Chrome's built-in AI.
 - Your email is never sent to Morrow's makers. Morrow has no server.
 - Claude is available as an optional paid model if you want sharper drafts.
 
-Setup takes about ten minutes: connect Gmail with your own free Google Cloud sign-in, and pick your AI.
+Setup takes a few minutes: connect Gmail with one click, check your AI, and pick how much older mail to sort.
 
 **Category:** Productivity (Workflow and planning)
 
@@ -40,16 +44,16 @@ Setup takes about ten minutes: connect Gmail with your own free Google Cloud sig
 ## Privacy practices tab
 
 **Single purpose:**
-Morrow organizes the user's Gmail inbox: it labels new email and saves reply drafts for the user to review.
+Morrow organizes the user's Gmail inbox: it labels email by what needs the user and saves reply and follow-up drafts for the user to review.
 
 **Permission justifications:**
 - `identity`: Signs the user in to Gmail with Google OAuth so Morrow can read, label and draft replies to their mail.
 - `storage`: Saves the user's settings, labels and the list of emails already sorted, on this device only.
-- `alarms`: Runs sorting on the schedule the user picks, such as every 2 hours, and the morning note.
+- `alarms`: Checks for new mail on the schedule the user picks (every 5 minutes by default), sorts older mail in small batches during setup, and sends the morning note.
 - `notifications`: Tells the user about urgent mail and when drafts are ready.
 - `sidePanel`: Shows Morrow's daily view in Chrome's side panel.
 - `offscreen`: Runs Chrome's built-in on-device model from a hidden page when the background worker can't reach it.
-- Host `https://gmail.googleapis.com/*`: Reads new inbox mail, applies labels and saves drafts through the Gmail API.
+- Host `https://gmail.googleapis.com/*`: Reads inbox and sent mail, applies labels, and saves drafts (and replaces drafts Morrow made) through the Gmail API. It never sends mail.
 - Host `http://localhost:11434/*` and `http://127.0.0.1:11434/*`: Talks to Ollama, the AI model running on the user's own computer.
 - Host `https://api.anthropic.com/*`: Used only if the user chooses Claude as their AI and adds their own API key.
 
@@ -74,6 +78,6 @@ Morrow organizes the user's Gmail inbox: it labels new email and saves reply dra
 
 ## After the first upload
 
-The Web Store gives Morrow a new extension ID. In Google Cloud, open your OAuth client and add this redirect URI as well:
+The Web Store gives Morrow a new extension ID. In Google Cloud, open Morrow's OAuth client (the one in `src/config.js`) and add this redirect URI as well:
 `https://<store-extension-id>.chromiumapp.org/`
-Morrow's settings page shows the exact address to copy.
+Morrow's settings page shows the exact address to copy, under Gmail, Advanced.

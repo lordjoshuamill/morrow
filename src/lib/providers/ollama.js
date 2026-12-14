@@ -1,68 +1,105 @@
 // Ollama runs open-source models on your own computer, for free.
-import { buildSystemPrompt, buildUserContent, decisionSchema, normalizeDecision } from '../prompt.js';
+import { buildPrompt, parseDecision } from '../prompt.js';
 
 export const DEFAULT_OLLAMA_URL = 'http://localhost:11434';
+export const SMALL_MODEL_B = 1.5;
+// Bigger models write better, but past this size they are too slow to sort mail in the background.
+export const MAX_AUTO_B = 14;
 
-export class OllamaError extends Error {}
+// code: 'not_running' | 'blocked' | 'no_models' | 'http' | 'meta'
+export class OllamaError extends Error {
+  constructor(message, code = 'http', status = 503) {
+    super(message);
+    this.code = code;
+    this.status = status;
+  }
+}
 
 // Meta's models are left out on purpose: Morrow doesn't offer them.
 export const isMetaModel = (name = '') => /^(llama|codellama|llava|llama-guard)/i.test(String(name).split('/').pop());
+export const isEmbedModel = (name = '') => /embed/i.test(String(name));
+const usable = (name) => !isMetaModel(name) && !isEmbedModel(name);
 
-export async function listOllamaModels(baseUrl = DEFAULT_OLLAMA_URL, fetchImpl = fetch) {
+// Billions of parameters, from Ollama's details ("4B", "0.5B", "500M"), else the name, else the file size.
+export function paramsB(model) {
+  const m = typeof model === 'string' ? { name: model } : model || {};
+  const fromText = (t) => {
+    const x = String(t || '').match(/(\d+(?:\.\d+)?)\s*([bm])\b/i);
+    return x ? Number(x[1]) / (x[2].toLowerCase() === 'm' ? 1000 : 1) : 0;
+  };
+  return fromText(m.details?.parameter_size) || fromText(String(m.name || '').split(':')[1]) || (m.size ? m.size / 0.6e9 : 0);
+}
+
+const family = (name) => (/^qwen/i.test(name) ? 2 : /^gemma/i.test(name) ? 1 : 0);
+
+export async function listOllamaModelInfo(baseUrl = DEFAULT_OLLAMA_URL, fetchImpl = fetch) {
   let res;
   try {
     res = await fetchImpl(`${baseUrl}/api/tags`);
   } catch {
-    throw new OllamaError('Ollama is not running on this computer');
+    throw new OllamaError('Ollama is not running on this computer', 'not_running');
   }
-  if (res.status === 403) throw new OllamaError('Ollama blocked Morrow. Set OLLAMA_ORIGINS=chrome-extension://* and restart Ollama');
-  if (!res.ok) throw new OllamaError(`Ollama answered ${res.status}`);
+  if (res.status === 403) throw new OllamaError('Ollama is blocking Morrow. Set OLLAMA_ORIGINS to chrome-extension://* and restart Ollama', 'blocked');
+  if (!res.ok) throw new OllamaError(`Ollama answered ${res.status}`, 'http');
   const j = await res.json();
-  return (j.models || []).map((m) => m.name).filter((n) => !isMetaModel(n));
+  return (j.models || []).filter((m) => usable(m.name)).map((m) => ({ name: m.name, size: m.size || 0, params: paramsB(m) }));
 }
 
-// Pick a sensible installed model when the user hasn't chosen one.
-export function pickModel(names = []) {
-  const ok = names.filter((n) => !isMetaModel(n));
-  return ok.find((n) => /^qwen/i.test(n)) || ok.find((n) => /^gemma/i.test(n)) || ok[0] || '';
+export async function listOllamaModels(baseUrl = DEFAULT_OLLAMA_URL, fetchImpl = fetch) {
+  return (await listOllamaModelInfo(baseUrl, fetchImpl)).map((m) => m.name);
 }
 
-export function buildOllamaRequest(email, settings) {
+// Pick the largest suitable installed model. Qwen, then Gemma, win ties.
+export function pickModel(models = []) {
+  const list = models
+    .map((m) => (typeof m === 'string' ? { name: m, params: paramsB(m) } : { ...m, params: m.params ?? paramsB(m) }))
+    .filter((m) => usable(m.name));
+  const byBest = (a, b) => b.params - a.params || family(b.name) - family(a.name);
+  const fits = list.filter((m) => m.params <= MAX_AUTO_B).sort(byBest);
+  if (fits.length) return fits[0].name;
+  // Everything is huge: take the smallest.
+  return list.sort((a, b) => a.params - b.params || family(b.name) - family(a.name))[0]?.name || '';
+}
+
+export const isSmallModel = (model) => {
+  const b = paramsB(model);
+  return b > 0 && b < SMALL_MODEL_B;
+};
+
+export function buildOllamaRequest(email, settings, opts = {}) {
+  const p = buildPrompt(email, settings, opts);
   return {
     model: settings.ollamaModel,
     stream: false,
-    format: decisionSchema(settings.labels.map((l) => l.name)),
+    format: p.schema,
     options: { temperature: 0.2 },
     messages: [
-      { role: 'system', content: buildSystemPrompt(settings) },
-      { role: 'user', content: buildUserContent(email) },
+      { role: 'system', content: p.system },
+      { role: 'user', content: p.user },
     ],
   };
 }
 
-export async function classifyOllama(email, settings, fetchImpl = fetch) {
-  const names = settings.labels.map((l) => l.name);
+export async function classifyOllama(email, settings, fetchImpl = fetch, opts = {}) {
+  const base = settings.ollamaUrl || DEFAULT_OLLAMA_URL;
   if (!settings.ollamaModel) {
-    const model = pickModel(await listOllamaModels(settings.ollamaUrl || DEFAULT_OLLAMA_URL, fetchImpl).catch((e) => { throw Object.assign(e, { status: 503 }); }));
-    if (!model) throw Object.assign(new OllamaError('No model in Ollama yet. Run ollama pull qwen3:4b'), { status: 503 });
+    const model = pickModel(await listOllamaModelInfo(base, fetchImpl));
+    if (!model) throw new OllamaError('No model in Ollama yet. Run ollama pull qwen3:4b', 'no_models');
     settings = { ...settings, ollamaModel: model };
   }
-  if (isMetaModel(settings.ollamaModel)) throw Object.assign(new OllamaError('Morrow does not use Meta models. Pick another model in Settings'), { status: 503 });
+  if (isMetaModel(settings.ollamaModel)) throw new OllamaError('Morrow does not use Meta models. Pick another model in Settings', 'meta');
   let res;
   try {
-    res = await fetchImpl(`${settings.ollamaUrl || DEFAULT_OLLAMA_URL}/api/chat`, {
+    res = await fetchImpl(`${base}/api/chat`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(buildOllamaRequest(email, settings)),
+      body: JSON.stringify(buildOllamaRequest(email, settings, opts)),
     });
   } catch {
-    throw Object.assign(new OllamaError('Ollama is not running on this computer'), { status: 503 });
+    throw new OllamaError('Ollama is not running on this computer', 'not_running');
   }
-  if (!res.ok) throw Object.assign(new OllamaError(`Ollama answered ${res.status}: ${(await res.text()).slice(0, 120)}`), { status: res.status === 404 ? 503 : res.status });
+  if (res.status === 403) throw new OllamaError('Ollama is blocking Morrow. Set OLLAMA_ORIGINS to chrome-extension://* and restart Ollama', 'blocked');
+  if (!res.ok) throw new OllamaError(`Ollama answered ${res.status}: ${(await res.text()).slice(0, 120)}`, 'http', res.status === 404 ? 503 : res.status);
   const j = await res.json();
-  try {
-    return normalizeDecision(JSON.parse(j.message?.content || ''), names);
-  } catch {
-    return { ...normalizeDecision({}, names), skipped: 'unreadable' };
-  }
+  return parseDecision(j.message?.content || '', settings, opts.mode || 'sort');
 }

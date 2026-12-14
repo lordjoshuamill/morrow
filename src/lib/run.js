@@ -1,12 +1,20 @@
+// The sorting pass: new mail first, then threads marked Needs Reply by hand, then follow-ups.
+// Everything external (Gmail, the AI) is passed in, so all of it can be tested.
 import { parseMessage } from './mime.js';
-import { matchRule } from './rules.js';
+import { matchRule, ruleDecision } from './rules.js';
 import { buildReplyRaw } from './reply.js';
 import { GmailAuthError } from './gmail.js';
+import { relabel, statusLabelName } from './labels.js';
+import { usesCap } from './settings.js';
+import { manualDrafts, followUps } from './threads.js';
 
-export const PARENT_LABEL = 'Morrow';
 export const MAX_PER_RUN = 15;
-const KEEP_IDS = 3000;
-const KEEP_ITEMS = 300;
+export const DAY = 24 * 3600 * 1000;
+// Older mail is labeled but never drafted: a reply that late would read oddly.
+export const DRAFT_MAX_AGE = 7 * DAY;
+const KEEP_IDS = 6000;
+const KEEP_ITEMS = 400;
+const KEEP_THREADS = 2000;
 const MAX_ATTEMPTS = 2;
 
 // Errors that will fail for every email (bad key, signed out, rate limit, local model not running) stop the pass.
@@ -20,117 +28,195 @@ export function dayKey(ts) {
 }
 
 export function freshState() {
-  return { processed: [], labelIds: {}, day: '', usedToday: 0, items: [], lastRun: 0, lastError: '', spentToday: 0 };
+  return {
+    processed: [], labelIds: {}, day: '', usedToday: 0, spentToday: 0, items: [], lastRun: 0, lastError: '',
+    attempts: {},
+    replyHandled: [], // threads Morrow already labeled or drafted as Needs Reply
+    drafted: {}, // threadId -> id of the draft Morrow made there
+    waiting: {}, // threadId -> { threadId, to, subject, since, followUpDraftId }
+    followedUp: {}, // threadId -> when Morrow drafted its one follow-up
+    sentChecked: {}, // threadId -> when Morrow last looked at it
+    import: null,
+  };
 }
 
-// Label IDs are cached by lower-case name. Gmail treats label names case-insensitively.
-async function ensureLabel(gmail, state, name, refresh = false) {
-  const key = (n) => n.toLowerCase();
-  const full = `${PARENT_LABEL}/${name}`;
-  if (!refresh && state.labelIds[key(full)]) return state.labelIds[key(full)];
-  state.labelIds = {};
-  for (const l of await gmail.listLabels()) state.labelIds[key(l.name)] = l.id;
-  for (const n of [PARENT_LABEL, full]) {
-    if (!state.labelIds[key(n)]) state.labelIds[key(n)] = (await gmail.createLabel(n)).id;
-  }
-  return state.labelIds[key(full)];
+export function normalizeState(state = {}) {
+  const s = { ...freshState(), ...state };
+  for (const k of ['attempts', 'drafted', 'waiting', 'followedUp', 'sentChecked', 'labelIds']) s[k] = { ...(s[k] || {}) };
+  for (const k of ['processed', 'items', 'replyHandled']) s[k] = [...(s[k] || [])];
+  if (s.import) s.import = { ...s.import, counted: [...(s.import.counted || [])] };
+  return s;
 }
 
-async function applyLabel(gmail, state, id, name) {
-  try {
-    await gmail.addLabel(id, await ensureLabel(gmail, state, name));
-  } catch (e) {
-    if (![400, 404, 409].includes(e?.status)) throw e;
-    // The label was deleted or renamed in Gmail: look again and retry once.
-    await gmail.addLabel(id, await ensureLabel(gmail, state, name, true));
-  }
+// Keep the newest n entries of a { key: value } map, newest by the given number.
+export function trimMap(obj, n, by = (v) => (typeof v === 'number' ? v : v?.at || v?.since || 0)) {
+  const entries = Object.entries(obj);
+  if (entries.length <= n) return obj;
+  return Object.fromEntries(entries.sort((a, b) => by(b[1]) - by(a[1])).slice(0, n));
 }
 
-// One sorting pass. Everything external is passed in, so it can be tested.
-export async function runCycle({ gmail, decide, settings, state, now = Date.now(), myEmail = '', onProgress = async () => {} }) {
-  state = { ...freshState(), ...state, attempts: { ...(state?.attempts || {}) } };
+export function newDay(state, now) {
   const today = dayKey(now);
   if (state.day !== today) Object.assign(state, { day: today, usedToday: 0, spentToday: 0 });
+}
+
+// How many more AI calls this pass may make. Only Claude, which costs money, has a daily cap.
+export function room(settings, state, limit) {
+  return usesCap(settings) ? Math.max(0, Math.min(limit, settings.dailyCap - state.usedToday)) : limit;
+}
+
+export function countUse(state, d) {
+  state.usedToday += 1;
+  if (d?.cost) state.spentToday += d.cost;
+}
+
+export const isMine = (email, myEmail) => (email.labelIds || []).includes('SENT') || (!!myEmail && email.fromEmail === myEmail.toLowerCase());
+
+export function markReplyHandled(state, threadId) {
+  if (!state.replyHandled.includes(threadId)) state.replyHandled.push(threadId);
+}
+
+// Always reply to the sender. Reply-To is set by the sender and can point anywhere.
+export async function createReply(gmail, email, body, to = email.from) {
+  const raw = buildReplyRaw({ to, subject: email.subject, inReplyTo: email.messageId, references: email.references, body });
+  return (await gmail.createDraft(raw, email.threadId)).id;
+}
+
+export function upsertItem(state, item) {
+  state.items = [item, ...state.items.filter((i) => i.id !== item.id)];
+  return item;
+}
+
+export function makeItem(email, d, now, extra = {}) {
+  return {
+    id: email.id,
+    threadId: email.threadId,
+    from: email.fromName,
+    subject: email.subject,
+    status: d.skipped ? '' : d.status,
+    smartLabel: d.skipped ? '' : d.smartLabel || '',
+    priority: d.priority,
+    summary: d.summary || (email.snippet || '').slice(0, 140),
+    draftId: '',
+    draftText: '',
+    byRule: !!d.byRule,
+    skipped: d.skipped || '',
+    date: email.internalDate || now,
+    at: now,
+    ...extra,
+  };
+}
+
+// Morrow already left a draft in this thread for this email or a newer one.
+function alreadyDrafted(state, email) {
+  if (!state.drafted[email.threadId]) return false;
+  return state.items.some((i) => i.threadId === email.threadId && i.draftId && (i.date || 0) >= (email.internalDate || 0));
+}
+
+// Sort one email: one status label, at most one smart label, and a draft when it needs a reply.
+export async function processEmail({ gmail, decide, settings, state, now }, email) {
+  const rule = matchRule(email, settings.rules);
+  let d;
+  if (rule) d = ruleDecision(rule, settings);
+  else {
+    d = await decide(email);
+    countUse(state, d);
+  }
+  if (!d.skipped) await relabel(gmail, state, 'message', email.id, [statusLabelName(settings, d.status), d.smartLabel]);
+
+  const item = makeItem(email, d, now);
+  // A filter's Needs Reply is left for the hand-marked pass, which writes the draft.
+  if (d.status === 'needs_reply' && !d.byRule) markReplyHandled(state, email.threadId);
+  const recent = !email.internalDate || now - email.internalDate <= DRAFT_MAX_AGE;
+  if (recent && d.needsReply && d.draft && !alreadyDrafted(state, email)) {
+    item.draftId = await createReply(gmail, email, d.draft);
+    item.draftText = d.draft.slice(0, 4000);
+    state.drafted[email.threadId] = item.draftId;
+  }
+  return upsertItem(state, item);
+}
+
+// Run one email with retry bookkeeping. Returns the item, null when skipped, or throws a pass-stopping error.
+export async function sortOne(ctx, id, { onError } = {}) {
+  const { gmail, state, myEmail } = ctx;
+  try {
+    const email = parseMessage(await gmail.getMessage(id));
+    let item = null;
+    if (!isMine(email, myEmail)) item = await processEmail(ctx, email);
+    state.processed.push(id);
+    delete state.attempts[id];
+    return item;
+  } catch (e) {
+    onError?.(e);
+    if (stopsPass(e)) throw e;
+    // One bad email shouldn't block the rest. Give it one more try next pass, then move on.
+    state.attempts[id] = (state.attempts[id] || 0) + 1;
+    if (state.attempts[id] >= MAX_ATTEMPTS) {
+      state.processed.push(id);
+      delete state.attempts[id];
+    }
+    return null;
+  }
+}
+
+export function tidy(state) {
+  state.processed = state.processed.slice(-KEEP_IDS);
+  state.items = state.items.slice(0, KEEP_ITEMS);
+  state.replyHandled = state.replyHandled.slice(-KEEP_THREADS);
+  state.drafted = trimMap(state.drafted, KEEP_THREADS, () => 0);
+  state.followedUp = trimMap(state.followedUp, KEEP_THREADS);
+  state.sentChecked = trimMap(state.sentChecked, 500);
+  state.waiting = trimMap(state.waiting, 300);
+  return state;
+}
+
+// One sorting pass.
+export async function runCycle({ gmail, decide, settings, state, now = Date.now(), myEmail = '', onProgress = async () => {} }) {
+  state = normalizeState(state);
+  newDay(state, now);
+  const ctx = { gmail, decide, settings, state, now, myEmail };
 
   const seen = new Set(state.processed);
-  const room = Math.max(0, Math.min(MAX_PER_RUN, settings.dailyCap - state.usedToday));
-  const listed = await gmail.listMessages('in:inbox newer_than:3d -in:chats -in:sent', 100);
+  const space = room(settings, state, MAX_PER_RUN);
+  const listed = await gmail.listMessageIds('in:inbox newer_than:3d -in:chats -in:sent', 100);
   const fresh = listed.filter((m) => !seen.has(m.id));
-  const batch = fresh.slice(0, room);
+  const batch = fresh.slice(0, space);
   const results = [];
-
   let error = null;
+
   for (const ref of batch) {
     try {
-    const email = parseMessage(await gmail.getMessage(ref.id));
-    if (myEmail && email.fromEmail === myEmail.toLowerCase()) {
-      state.processed.push(email.id);
-      continue;
-    }
-    const rule = matchRule(email, settings.rules);
-    let d;
-    if (rule) {
-      d = { label: rule.label, needsReply: false, priority: 'low', summary: '', draft: '', byRule: true };
-    } else {
-      d = await decide(email);
-      state.usedToday += 1;
-      if (d.cost) state.spentToday += d.cost;
-    }
-
-    if (!d.skipped) await applyLabel(gmail, state, email.id, d.label);
-
-    let draftId = '';
-    if (d.needsReply && d.draft) {
-      const raw = buildReplyRaw({
-        // Always reply to the sender. Reply-To is set by the sender and can point anywhere.
-        to: email.from,
-        subject: email.subject,
-        inReplyTo: email.messageId,
-        references: email.references,
-        body: d.draft,
-      });
-      draftId = (await gmail.createDraft(raw, email.threadId)).id;
-    }
-
-    const item = {
-      id: email.id,
-      threadId: email.threadId,
-      from: email.fromName,
-      subject: email.subject,
-      label: d.skipped ? '' : d.label,
-      priority: d.priority,
-      summary: d.summary || email.snippet.slice(0, 140),
-      draftId,
-      byRule: !!d.byRule,
-      skipped: d.skipped || '',
-      at: now,
-    };
-    results.push(item);
-    state.items.unshift(item);
-    state.processed.push(email.id);
-    delete state.attempts[email.id];
-    await onProgress(state);
+      const item = await sortOne(ctx, ref.id, { onError: (e) => (error = e) });
+      if (item) results.push(item);
+      await onProgress(state);
     } catch (e) {
       error = e;
-      if (stopsPass(e)) break;
-      // One bad email shouldn't block the rest. Give it one more try next pass, then move on.
-      state.attempts[ref.id] = (state.attempts[ref.id] || 0) + 1;
-      if (state.attempts[ref.id] >= MAX_ATTEMPTS) {
-        state.processed.push(ref.id);
-        delete state.attempts[ref.id];
-      }
+      break;
     }
   }
 
-  state.processed = state.processed.slice(-KEEP_IDS);
-  state.items = state.items.slice(0, KEEP_ITEMS);
+  // Threads marked Needs Reply by hand, then Waiting and follow-ups.
+  const extra = { manual: [], followUps: [] };
+  if (!error || !stopsPass(error)) {
+    try {
+      extra.manual = await manualDrafts(ctx);
+      extra.followUps = await followUps(ctx);
+    } catch (e) {
+      error = e;
+    }
+  }
+
+  tidy(state);
   state.lastRun = now;
   state.lastError = error ? String(error.message || error) : '';
   return {
     state,
     results,
+    manual: extra.manual,
+    followUps: extra.followUps,
+    drafts: results.filter((r) => r.draftId).length + extra.manual.length + extra.followUps.length,
     error,
     waiting: Math.max(0, fresh.length - batch.length),
-    capReached: room === 0 || fresh.length > room,
+    capReached: space === 0 || fresh.length > space,
   };
 }

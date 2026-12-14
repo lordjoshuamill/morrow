@@ -1,5 +1,5 @@
-import { withDefaults, MODELS, SWATCHES, PROVIDERS } from './lib/settings.js';
-import { listOllamaModels, pickModel } from './lib/providers/ollama.js';
+import { withDefaults, MODELS, SWATCHES, PROVIDERS, STATUS_KEYS, VOICE_PRESETS, CHECK_OPTIONS, checkMinutes } from './lib/settings.js';
+import { listOllamaModelInfo, pickModel, isSmallModel } from './lib/providers/ollama.js';
 import { chromeAIStatus, chromeAIOptions } from './lib/providers/chromeai.js';
 import { monthlyEstimate, formatUSD } from './lib/cost.js';
 
@@ -7,24 +7,30 @@ const $ = (s) => document.querySelector(s);
 const el = (tag, attrs = {}, ...kids) => {
   const n = document.createElement(tag);
   for (const [k, v] of Object.entries(attrs)) {
+    if (v == null || v === false) continue;
     if (k === 'class') n.className = v;
     else if (k.startsWith('on')) n.addEventListener(k.slice(2), v);
     else if (k === 'value') n.value = v;
     else if (k === 'checked') n.checked = v;
+    else if (k === 'style') n.style.cssText = v;
     else n.setAttribute(k, v);
   }
-  for (const k of kids.flat()) if (k != null) n.append(k);
+  for (const k of kids.flat()) if (k != null && k !== false) n.append(k);
   return n;
 };
+const send = (msg) => chrome.runtime.sendMessage(msg).catch((e) => ({ ok: false, error: e.message }));
+const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
 let settings;
+let state = {};
+let aiOk = false;
 let toastTimer;
 function toast(text) {
   const t = $('#toast');
   t.textContent = text;
   t.classList.add('show');
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => t.classList.remove('show'), 1600);
+  toastTimer = setTimeout(() => t.classList.remove('show'), 1800);
 }
 
 let saveTimer;
@@ -47,60 +53,96 @@ function bindText(id, get, set) {
   });
 }
 
-function renderLabels() {
-  const list = $('#labelList');
-  list.replaceChildren(
-    ...settings.labels.map((l, i) =>
-      el(
-        'div',
-        { class: 'label-row' },
-        el('button', {
-          type: 'button',
-          class: 'swatch',
-          style: `background:${l.color}`,
-          'aria-label': `Change colour for ${l.name || 'label'}`,
-          onclick: () => {
-            l.color = SWATCHES[(SWATCHES.indexOf(l.color) + 1) % SWATCHES.length];
-            renderLabels();
-            save();
-          },
-        }),
-        el('input', { value: l.name, 'aria-label': 'Label name', maxlength: '40', oninput: (e) => { l.name = e.target.value.replace(/\//g, '-'); renderRules(); save(); } }),
-        el('textarea', { rows: '2', 'aria-label': 'What belongs in this label', oninput: (e) => { l.description = e.target.value; save(); } }, l.description),
-        el('button', {
-          type: 'button',
-          class: 'remove',
-          title: 'Remove label',
-          'aria-label': `Remove ${l.name}`,
-          onclick: () => {
-            if (settings.labels.length <= 1) return toast('Keep at least one label');
-            settings.labels.splice(i, 1);
-            renderLabels();
+const copyButton = (text, label = 'Copy') =>
+  el('button', { type: 'button', onclick: async () => { await navigator.clipboard.writeText(text); toast('Copied'); } }, label);
+
+// Gmail treats "/" as nesting, so keep labels top-level.
+const cleanName = (v) => v.replace(/\//g, '-');
+
+function swatch(label, onChange) {
+  return el('button', {
+    type: 'button',
+    class: 'swatch',
+    style: `background:${label.color}`,
+    'aria-label': `Change colour for ${label.name || 'label'}`,
+    onclick: () => {
+      label.color = SWATCHES[(SWATCHES.indexOf(label.color) + 1) % SWATCHES.length];
+      onChange();
+      save();
+    },
+  });
+}
+
+function renderStatusLabels() {
+  $('#statusList').replaceChildren(
+    ...STATUS_KEYS.map((k) => {
+      const l = settings.statusLabels[k];
+      return el('div', { class: 'label-row fixed' },
+        swatch(l, renderStatusLabels),
+        el('input', { value: l.name, 'aria-label': 'Label name', maxlength: '40', oninput: (e) => { l.name = cleanName(e.target.value); renderRules(); save(); } }),
+        el('textarea', { rows: '2', 'aria-label': `What belongs in ${l.name}`, oninput: (e) => { l.description = e.target.value; save(); } }, l.description));
+    })
+  );
+}
+
+function renderSmartLabels() {
+  $('#smartList').replaceChildren(
+    ...settings.smartLabels.map((l, i) =>
+      el('div', { class: 'label-row' },
+        swatch(l, renderSmartLabels),
+        el('input', {
+          value: l.name, 'aria-label': 'Label name', maxlength: '40',
+          oninput: (e) => {
+            const before = l.name;
+            l.name = cleanName(e.target.value);
+            // Keep filters pointing at the renamed label.
+            for (const r of settings.rules) if (r.target === `smart:${before}`) r.target = `smart:${l.name}`;
             renderRules();
             save();
           },
-        }, '×')
-      )
+        }),
+        el('textarea', { rows: '2', 'aria-label': 'What belongs in this label', oninput: (e) => { l.description = e.target.value; save(); } }, l.description),
+        el('button', {
+          type: 'button', class: 'remove', title: 'Remove label', 'aria-label': `Remove ${l.name}`,
+          onclick: () => {
+            settings.smartLabels.splice(i, 1);
+            renderSmartLabels();
+            renderRules();
+            save();
+          },
+        }, '×'))
     )
   );
-  for (const r of list.querySelectorAll('[style]')) r.style.cssText = r.getAttribute('style');
+  if (!settings.smartLabels.length) $('#smartList').append(el('p', { class: 'muted small empty-row' }, 'No smart labels. Mail gets a status only.'));
+}
+
+function targetOptions(current) {
+  const opt = (value, text) => el('option', { value, ...(current === value ? { selected: '' } : {}) }, text);
+  return [
+    el('optgroup', { label: 'Status' }, ['needs_reply', 'todo', 'fyi', 'promotion'].map((k) => opt(`status:${k}`, settings.statusLabels[k].name))),
+    settings.smartLabels.length ? el('optgroup', { label: 'Smart label' }, settings.smartLabels.filter((l) => l.name).map((l) => opt(`smart:${l.name}`, l.name))) : null,
+  ];
 }
 
 function renderRules() {
-  const names = settings.labels.map((l) => l.name).filter(Boolean);
   $('#ruleList').replaceChildren(
     ...settings.rules.map((r, i) =>
-      el(
-        'div',
-        { class: 'rule-row' },
+      el('div', { class: 'rule-row' },
         el('select', { 'aria-label': 'Where to look', onchange: (e) => { r.field = e.target.value; save(); } },
           [['from', 'Sender has'], ['subject', 'Subject has'], ['any', 'Sender or subject']].map(([v, t]) => el('option', { value: v, ...(r.field === v ? { selected: '' } : {}) }, t))),
         el('input', { value: r.contains || '', placeholder: 'e.g. noreply@bank.com', 'aria-label': 'Text to match', oninput: (e) => { r.contains = e.target.value; save(); } }),
-        el('select', { 'aria-label': 'Label to apply', onchange: (e) => { r.label = e.target.value; save(); } },
-          names.map((n) => el('option', { value: n, ...(r.label === n ? { selected: '' } : {}) }, n))),
-        el('button', { type: 'button', class: 'remove', title: 'Remove rule', 'aria-label': 'Remove rule', onclick: () => { settings.rules.splice(i, 1); renderRules(); save(); } }, '×')
-      )
+        el('select', { 'aria-label': 'Label to apply', onchange: (e) => { r.target = e.target.value; save(); } }, targetOptions(r.target)),
+        el('button', { type: 'button', class: 'remove', title: 'Remove filter', 'aria-label': 'Remove filter', onclick: () => { settings.rules.splice(i, 1); renderRules(); save(); } }, '×'))
     )
+  );
+}
+
+function renderPresets() {
+  $('#presetList').replaceChildren(
+    ...Object.entries(VOICE_PRESETS).map(([id, p]) =>
+      el('label', { class: 'pill' },
+        el('input', { type: 'radio', name: 'preset', value: id, checked: settings.voice.preset === id, onchange: () => { settings.voice.preset = id; save(); } }),
+        el('span', {}, p.name)))
   );
 }
 
@@ -109,47 +151,110 @@ function renderModels() {
   $('#perDay').textContent = String(perDay);
   $('#modelList').replaceChildren(
     ...Object.entries(MODELS).map(([id, m]) =>
-      el(
-        'label',
-        { class: 'model' },
+      el('label', { class: 'model' },
         el('input', { type: 'radio', name: 'model', value: id, checked: settings.model === id, onchange: () => { settings.model = id; save(); } }),
         el('span', {}, el('b', {}, m.name), el('br'), el('span', { class: 'muted' }, m.note)),
-        el('span', { class: 'price' }, `about ${formatUSD(monthlyEstimate(id, perDay))}`, el('small', {}, 'a month'))
-      )
-    )
+        el('span', { class: 'price' }, `about ${formatUSD(monthlyEstimate(id, perDay))}`, el('small', {}, 'a month'))))
   );
+}
+
+async function setProvider(id) {
+  settings.provider = id;
+  await save(true);
+  renderProviders();
+  renderEvery();
+  // The default check interval depends on the provider.
+  send({ type: 'reschedule' });
 }
 
 function renderProviders() {
   $('#providerList').replaceChildren(
     ...Object.entries(PROVIDERS).map(([id, p]) =>
-      el(
-        'label',
-        { class: 'model' },
-        el('input', { type: 'radio', name: 'provider', value: id, checked: settings.provider === id, onchange: () => { settings.provider = id; renderProviders(); save(); } }),
+      el('label', { class: 'model' },
+        el('input', { type: 'radio', name: 'provider', value: id, checked: settings.provider === id, onchange: () => setProvider(id) }),
         el('span', {}, el('b', {}, p.name), el('br'), el('span', { class: 'muted' }, p.note)),
-        el('span', { class: 'price' }, id === 'claude' ? el('span', {}, 'Paid') : el('span', { class: 'free' }, 'Free'))
-      )
-    )
+        el('span', { class: 'price' }, id === 'claude' ? el('span', {}, 'Paid') : el('span', { class: 'free' }, 'Free'))))
+  );
+  $('#obProviders').replaceChildren(
+    ...Object.entries(PROVIDERS).map(([id, p]) =>
+      el('label', { class: 'pill' },
+        el('input', { type: 'radio', name: 'obProvider', value: id, checked: settings.provider === id, onchange: () => setProvider(id) }),
+        el('span', {}, p.name)))
   );
   document.querySelectorAll('.provider-panel').forEach((n) => n.classList.toggle('on', n.dataset.for === settings.provider));
-  if (settings.provider === 'chrome') checkChromeAI();
-  if (settings.provider === 'ollama') refreshOllama(false);
+  checkAI();
+}
+
+// What's wrong with the chosen AI, in plain words, with the fix.
+async function aiReport() {
+  if (settings.provider === 'claude') {
+    return settings.anthropicKey
+      ? { ok: true, text: `Claude is ready. Morrow uses ${MODELS[settings.model]?.name || settings.model}.` }
+      : { ok: false, text: 'Add your Claude API key under AI, further down this page.' };
+  }
+  if (settings.provider === 'chrome') {
+    const status = await chromeAIStatus();
+    return { ok: status === 'available', text: CHROME_TEXT[status] || CHROME_TEXT.unavailable };
+  }
+  try {
+    const models = await listOllamaModelInfo(settings.ollamaUrl);
+    fillOllamaModels(models);
+    if (!models.length) {
+      return { ok: false, text: 'Ollama is running but has no models yet. Run this once in a terminal, then check again:', fix: [['ollama pull qwen3:4b']] };
+    }
+    const chosen = models.find((m) => m.name === settings.ollamaModel) || { name: settings.ollamaModel };
+    return { ok: true, text: `Ollama is running. Morrow uses ${chosen.name}.`, warn: isSmallModel(chosen) ? smallWarning(chosen.name) : '' };
+  } catch (e) {
+    if (e.code === 'blocked') {
+      return {
+        ok: false,
+        text: 'Ollama is blocking Morrow. Set the user environment variable OLLAMA_ORIGINS to chrome-extension://* and restart Ollama.',
+        fix: [['chrome-extension://*', 'Copy value'], ['setx OLLAMA_ORIGINS "chrome-extension://*"', 'Copy Windows command'], ['launchctl setenv OLLAMA_ORIGINS "chrome-extension://*"', 'Copy Mac command']],
+      };
+    }
+    if (e.code === 'not_running') return { ok: false, text: "Ollama isn't running on this computer. Install it from ollama.com, open it, and check again. Or pick another AI above." };
+    return { ok: false, text: e.message };
+  }
+}
+
+const smallWarning = (name) => `${name} is a very small model, and very small models write weak drafts. Try ollama pull qwen3:4b.`;
+
+function drawReport(box, r) {
+  box.replaceChildren(
+    el('p', { class: r.ok ? 'ok' : 'bad' }, r.text),
+    ...(r.fix || []).map(([cmd, label]) => el('span', { class: 'copy' }, el('code', {}, cmd), copyButton(cmd, label || 'Copy'))),
+    ...(r.warn ? [el('p', { class: 'warn small' }, r.warn)] : [])
+  );
+}
+
+let checking = null;
+async function checkAI() {
+  if (checking) return checking;
+  checking = (async () => {
+    const r = await aiReport();
+    aiOk = r.ok;
+    drawReport($('#obAi'), r);
+    if (settings.provider === 'ollama') drawReport($('#ollamaCheck'), r);
+    if (settings.provider === 'chrome') {
+      $('#chromeStatus').textContent = r.text;
+      $('#chromeDownload').hidden = (await chromeAIStatus()) !== 'downloadable';
+    }
+    renderSetup();
+  })();
+  try {
+    await checking;
+  } finally {
+    checking = null;
+  }
 }
 
 const CHROME_TEXT = {
   available: "Ready. Chrome's model is on this computer.",
-  downloadable: 'Chrome needs to download its model once (about 2 GB).',
+  downloadable: 'Chrome needs to download its model once (about 2 GB). Use Download the model under AI below.',
   downloading: 'Downloading the model. You can keep using Chrome.',
   unavailable: "This computer can't run Chrome's built-in AI. It needs about 16 GB of memory and 22 GB of free disk. Pick Ollama instead.",
   unsupported: "This version of Chrome doesn't have built-in AI. Update Chrome, or pick Ollama.",
 };
-
-async function checkChromeAI() {
-  const status = await chromeAIStatus();
-  $('#chromeStatus').textContent = CHROME_TEXT[status] || CHROME_TEXT.unavailable;
-  $('#chromeDownload').hidden = status !== 'downloadable';
-}
 
 $('#chromeDownload').onclick = async () => {
   const b = $('#chromeDownload');
@@ -166,86 +271,182 @@ $('#chromeDownload').onclick = async () => {
     toast(e.message || 'Download failed');
   }
   b.disabled = false;
-  checkChromeAI();
+  checkAI();
 };
 
-async function refreshOllama(announce = true) {
-  const status = $('#ollamaStatus');
+function fillOllamaModels(models) {
   const select = $('#ollamaModel');
-  try {
-    const names = await listOllamaModels(settings.ollamaUrl);
-    select.replaceChildren(el('option', { value: '' }, names.length ? 'Pick a model' : 'No models yet'), ...names.map((n) => el('option', { value: n, ...(n === settings.ollamaModel ? { selected: '' } : {}) }, n)));
-    if (!settings.ollamaModel && names.length) {
-      settings.ollamaModel = pickModel(names);
-      select.value = settings.ollamaModel;
-      save();
-    }
-    status.textContent = names.length ? `Connected. ${names.length} ${names.length === 1 ? 'model' : 'models'} found.` : 'Connected, but no models yet. Run ollama pull qwen3:4b.';
-  } catch (e) {
-    status.textContent = e.message;
-    if (settings.ollamaModel) select.replaceChildren(el('option', { value: settings.ollamaModel, selected: '' }, settings.ollamaModel));
+  if (!settings.ollamaModel && models.length) {
+    settings.ollamaModel = pickModel(models);
+    save();
   }
-  if (announce) toast('Checked Ollama');
+  select.replaceChildren(
+    el('option', { value: '' }, models.length ? 'Pick a model' : 'No models yet'),
+    ...models.map((m) => el('option', { value: m.name, ...(m.name === settings.ollamaModel ? { selected: '' } : {}) }, m.params ? `${m.name} (${m.params < 1 ? m.params.toFixed(1) : Math.round(m.params)}B)` : m.name))
+  );
+  const chosen = models.find((m) => m.name === settings.ollamaModel);
+  $('#ollamaWarn').hidden = !(chosen && isSmallModel(chosen));
+  if (chosen) $('#ollamaWarn').textContent = smallWarning(chosen.name);
+}
+
+function renderEvery() {
+  const auto = checkMinutes({ ...settings, everyMinutes: 0 });
+  const label = (m) => (m < 60 ? `Every ${m} minutes` : m === 60 ? 'Every hour' : `Every ${m / 60} hours`);
+  $('#everyMinutes').replaceChildren(
+    el('option', { value: '0' }, `Automatic (every ${auto} minutes)`),
+    ...CHECK_OPTIONS.map((m) => el('option', { value: String(m) }, label(m)))
+  );
+  $('#everyMinutes').value = String(settings.everyMinutes || 0);
+}
+
+function importText(imp) {
+  if (!imp) return '';
+  const total = Math.max(imp.total || 0, imp.done || 0);
+  if (imp.active) return `Sorting your inbox: ${imp.done} of about ${total}.`;
+  return `Sorted ${plural(imp.done, 'older email')} from the last ${imp.days} days.`;
+}
+
+async function startImport(days, button) {
+  button.disabled = true;
+  settings.importDays = Number(days);
+  await save(true);
+  const res = await send({ type: 'startImport', days: Number(days) });
+  button.disabled = false;
+  if (!res?.ok && res?.error) toast(res.error);
+  else toast('Sorting older mail');
+}
+
+async function learn(button) {
+  button.disabled = true;
+  const before = button.textContent;
+  button.textContent = 'Reading your sent mail';
+  const res = await send({ type: 'learnStyle' });
+  button.disabled = false;
+  button.textContent = before;
+  if (!res?.ok) {
+    toast(res?.error || 'Could not read your sent mail');
+    return false;
+  }
+  const line = res.count
+    ? `Learned from ${plural(res.count, 'email')} you sent. Edit the samples above if you like.`
+    : 'No replies long enough to learn from yet. Paste a few of your emails above instead.';
+  $('#learnStatus').textContent = line;
+  if (res.count) {
+    settings.voice.sample = res.sample;
+    $('#v_sample').value = res.sample;
+    await save(true);
+  }
+  toast(res.count ? `Learned from ${plural(res.count, 'email')}` : 'Nothing to learn from yet');
+  return true;
+}
+
+// The first-run stepper: shown until the user finishes or skips it.
+function renderSetup() {
+  const card = $('#setup');
+  card.hidden = settings.onboarded;
+  if (settings.onboarded) return;
+  const done = {
+    connect: !!settings.account,
+    ai: aiOk,
+    style: !!settings.voice.sample || settings.styleSkipped,
+    import: !!state.import,
+  };
+  const summary = {
+    connect: settings.account ? `Connected as ${settings.account}` : '',
+    ai: aiOk ? `${PROVIDERS[settings.provider].name} is ready` : '',
+    style: settings.voice.sample ? 'Samples saved under Your voice' : settings.styleSkipped ? 'Skipped' : '',
+    import: importText(state.import),
+  };
+  const current = Object.keys(done).find((k) => !done[k]);
+  for (const li of card.querySelectorAll('[data-step]')) {
+    const k = li.dataset.step;
+    li.classList.toggle('done', done[k]);
+    li.classList.toggle('current', k === current);
+    li.querySelector('[data-summary]').textContent = summary[k];
+  }
+  $('#obDone').hidden = !!current;
+  $('#obConnect').textContent = settings.account ? 'Reconnect' : 'Connect Gmail';
+  $('#obDays').value = String(settings.importDays);
+}
+
+async function connect(button) {
+  await save(true);
+  button.disabled = true;
+  const res = await send({ type: 'connect' });
+  button.disabled = false;
+  if (res?.ok) {
+    settings.account = res.account;
+    toast('Gmail connected');
+  } else toast(res?.error || 'Could not connect');
+  renderAccount();
+  renderSetup();
 }
 
 async function renderAccount() {
   const done = !!settings.account;
   $('#accountLine').textContent = done ? `Connected as ${settings.account}` : 'Not connected';
   $('#connectBtn').textContent = done ? 'Reconnect' : 'Connect Gmail';
-  const steps = document.querySelectorAll('ol.steps > li');
-  steps[0].classList.toggle('done', !!settings.googleClientId);
-  steps[1].classList.toggle('done', done);
-  const { state } = await chrome.storage.local.get('state');
-  if (state?.spentToday) $('#spent').textContent = `Spent today: about ${formatUSD(state.spentToday)} on ${state.usedToday} emails.`;
+  if (state?.spentToday) $('#spent').textContent = `Spent today: about ${formatUSD(state.spentToday)} on ${plural(state.usedToday, 'email')}.`;
+  $('#importLine').textContent = importText(state.import);
 }
 
 async function init() {
   settings = withDefaults((await chrome.storage.local.get('settings')).settings);
+  state = (await chrome.storage.local.get('state')).state || {};
+  // Save migrated settings straight away so the background reads the same shape.
+  if (!(await chrome.storage.local.get('settings')).settings?.version) await chrome.storage.local.set({ settings });
+
   $('#redirect').textContent = chrome.identity.getRedirectURL();
   $('#copyRedirect').onclick = async () => {
     await navigator.clipboard.writeText(chrome.identity.getRedirectURL());
     toast('Copied');
   };
 
-  bindText('anthropicKey', () => settings.anthropicKey, (v) => { settings.anthropicKey = v.trim(); renderAccount(); });
-  bindText('googleClientId', () => settings.googleClientId, (v) => { settings.googleClientId = v.trim(); renderAccount(); });
-  for (const k of ['name', 'signOff', 'notes', 'sample']) bindText(`v_${k}`, () => settings.voice[k], (v) => (settings.voice[k] = v));
+  bindText('anthropicKey', () => settings.anthropicKey, (v) => { settings.anthropicKey = v.trim(); checkAI(); });
+  bindText('googleClientId', () => settings.googleClientId, (v) => { settings.googleClientId = v.trim(); });
+  for (const k of ['name', 'signOff', 'notes', 'sample']) bindText(`v_${k}`, () => settings.voice[k], (v) => { settings.voice[k] = v; renderSetup(); });
+  bindText('instructions', () => settings.instructions.join('\n'), (v) => { settings.instructions = v.split('\n').map((x) => x.trim()).filter(Boolean); });
 
-  $('#connectBtn').onclick = async () => {
-    await save(true);
-    const b = $('#connectBtn');
-    b.disabled = true;
-    const res = await chrome.runtime.sendMessage({ type: 'connect' }).catch((e) => ({ ok: false, error: e.message }));
-    b.disabled = false;
-    if (res?.ok) {
-      settings.account = res.account;
-      toast('Gmail connected');
-    } else toast(res?.error || 'Could not connect');
-    renderAccount();
-  };
+  $('#connectBtn').onclick = (e) => connect(e.currentTarget);
+  $('#obConnect').onclick = (e) => connect(e.currentTarget);
+  $('#obAiCheck').onclick = () => checkAI();
+  $('#obLearn').onclick = async (e) => { await learn(e.currentTarget); renderSetup(); };
+  $('#learnBtn').onclick = (e) => learn(e.currentTarget);
+  $('#obSkipStyle').onclick = async () => { settings.styleSkipped = true; await save(true); renderSetup(); };
+  $('#obImport').onclick = (e) => startImport($('#obDays').value, e.currentTarget);
+  $('#importBtn').onclick = (e) => startImport($('#importDays').value, e.currentTarget);
+  $('#obFinish').onclick = async () => { settings.onboarded = true; await save(true); renderSetup(); scrollTo({ top: 0 }); };
+  $('#obSkip').onclick = async () => { settings.onboarded = true; await save(true); renderSetup(); };
 
-  $('#addLabel').onclick = () => {
-    settings.labels.push({ name: 'New label', color: SWATCHES[settings.labels.length % SWATCHES.length], description: '' });
-    renderLabels();
+  $('#addSmart').onclick = () => {
+    settings.smartLabels.push({ name: 'New label', color: SWATCHES[settings.smartLabels.length % SWATCHES.length], description: '' });
+    renderSmartLabels();
     renderRules();
     save();
-    $('#labelList').lastElementChild.querySelector('input').select();
+    $('#smartList').lastElementChild.querySelector('input').select();
   };
   $('#addRule').onclick = () => {
-    settings.rules.push({ field: 'from', contains: '', label: settings.labels[0].name });
+    settings.rules.push({ field: 'from', contains: '', target: 'status:fyi' });
     renderRules();
     $('#ruleList').lastElementChild.querySelector('input').focus();
   };
 
   const every = $('#everyMinutes');
-  every.value = String(settings.everyMinutes);
-  every.onchange = async () => { settings.everyMinutes = Number(every.value); await save(true); chrome.runtime.sendMessage({ type: 'reschedule' }); };
+  every.onchange = async () => { settings.everyMinutes = Number(every.value); await save(true); send({ type: 'reschedule' }); };
   const digest = $('#digestTime');
   digest.value = settings.digestTime;
-  digest.onchange = async () => { settings.digestTime = digest.value || '07:30'; await save(true); chrome.runtime.sendMessage({ type: 'reschedule' }); };
+  digest.onchange = async () => { settings.digestTime = digest.value || '07:30'; await save(true); send({ type: 'reschedule' }); };
   const paused = $('#paused');
   paused.checked = settings.paused;
-  paused.onchange = async () => { settings.paused = paused.checked; await save(true); chrome.runtime.sendMessage({ type: 'reschedule' }); };
+  paused.onchange = async () => { settings.paused = paused.checked; await save(true); send({ type: 'reschedule' }); };
+  const fu = $('#followUps');
+  fu.checked = settings.followUps;
+  fu.onchange = () => { settings.followUps = fu.checked; save(); };
+  const fd = $('#followUpDays');
+  fd.value = String(settings.followUpDays);
+  fd.oninput = () => { settings.followUpDays = Math.max(1, Math.min(30, Number(fd.value) || 3)); save(); };
+  $('#importDays').value = String(settings.importDays);
+  $('#importDays').onchange = (e) => { settings.importDays = Number(e.target.value); save(); };
   const cap = $('#dailyCap');
   cap.value = String(settings.dailyCap);
   cap.oninput = () => { settings.dailyCap = Math.max(5, Math.min(500, Number(cap.value) || 60)); renderModels(); save(); };
@@ -253,14 +454,25 @@ async function init() {
   const ou = $('#ollamaUrl');
   ou.value = settings.ollamaUrl;
   ou.oninput = () => { settings.ollamaUrl = ou.value.trim().replace(/\/+$/, ''); save(); };
-  $('#ollamaModel').onchange = (e) => { settings.ollamaModel = e.target.value; save(); };
-  $('#ollamaRefresh').onclick = () => refreshOllama(true);
+  $('#ollamaModel').onchange = (e) => { settings.ollamaModel = e.target.value; save(); checkAI(); };
+  $('#ollamaRefresh').onclick = async () => { await checkAI(); toast('Checked Ollama'); };
 
-  renderLabels();
+  renderStatusLabels();
+  renderSmartLabels();
   renderRules();
+  renderPresets();
   renderModels();
-  renderProviders();
+  renderEvery();
   renderAccount();
+  renderSetup();
+  renderProviders();
+
+  chrome.storage.onChanged.addListener((changes, area) => {
+    if (area !== 'local' || !changes.state) return;
+    state = changes.state.newValue || {};
+    renderAccount();
+    renderSetup();
+  });
 
   const links = [...document.querySelectorAll('nav a')];
   const io = new IntersectionObserver((entries) => {
