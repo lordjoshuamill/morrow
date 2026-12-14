@@ -265,7 +265,27 @@ export function normalizeFor(raw, settings, mode = 'sort', opts = {}) {
   return normalizeDecision(raw, smartNames(settings), mode);
 }
 
+// Small local models sometimes stop half way through the JSON, or answer in plain words.
+// Keep whatever answer they managed to write.
+export function salvageAnswer(text) {
+  const t = String(text ?? '').trim();
+  if (!t) return '';
+  const m = t.match(/"answer"\s*:\s*"((?:[^"\\]|\\.)*)/);
+  if (m) {
+    try { return JSON.parse(`"${m[1]}"`).trim(); } catch { return m[1].replace(/\\n/g, '\n').replace(/\\"/g, '"').trim(); }
+  }
+  if (/^[{[]/.test(t)) return '';
+  return t.replace(/^```\w*\s*|```$/g, '').trim();
+}
+
 export function parseDecision(text, settings, mode = 'sort', opts = {}) {
+  if (mode === 'ask') {
+    let d = null;
+    try { d = normalizeAnswer(JSON.parse(text), opts); } catch { /* fall through */ }
+    if (d?.answer) return d;
+    const answer = salvageAnswer(text).slice(0, 1500);
+    return answer ? { answer, itemIds: d?.itemIds || [] } : { answer: '', itemIds: [], skipped: 'unreadable' };
+  }
   try {
     return normalizeFor(JSON.parse(text), settings, mode, opts);
   } catch {

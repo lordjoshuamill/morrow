@@ -67,7 +67,7 @@ export const isSmallModel = (model) => {
 };
 
 // A question about the inbox reads a list of up to this many emails, which needs a bigger context.
-export const OLLAMA_ASK_ITEMS = 60;
+export const OLLAMA_ASK_ITEMS = 40;
 
 export function buildOllamaRequest(email, settings, opts = {}) {
   const ask = opts.mode === 'ask';
@@ -78,11 +78,15 @@ export function buildOllamaRequest(email, settings, opts = {}) {
     // 30-second wait limit for a first reply.
     stream: true,
     keep_alive: '30m',
-    format: p.schema,
-    // A cap on length and a nudge against repeating keep small local models from looping.
-    options: { temperature: 0.2, num_predict: 700, repeat_penalty: 1.15, ...(ask ? { num_ctx: 8192 } : {}) },
+    // A second try at a question goes without the JSON format, because some small models stall in it.
+    ...(opts.plain ? {} : { format: p.schema }),
+    // A cap on length and a nudge against repeating keep small local models from looping. Questions get
+    // more room and no repeat penalty, which can push a model off the JSON it is writing.
+    options: ask
+      ? { temperature: 0.2, num_predict: 900, num_ctx: 8192 }
+      : { temperature: 0.2, num_predict: 700, repeat_penalty: 1.15 },
     messages: [
-      { role: 'system', content: p.system },
+      { role: 'system', content: opts.plain ? `${p.system}\nReply with only the answer, in plain text. No JSON.` : p.system },
       { role: 'user', content: p.user },
     ],
   };
@@ -109,7 +113,9 @@ export async function classifyOllama(email, settings, fetchImpl = fetch, opts = 
   if (res.status === 403) throw new OllamaError('Ollama is blocking Morrow. Set OLLAMA_ORIGINS to chrome-extension://* and restart Ollama', 'blocked');
   if (!res.ok) throw new OllamaError(`Ollama answered ${res.status}: ${(await res.text()).slice(0, 120)}`, 'http', res.status === 404 ? 503 : res.status);
   const mode = opts.mode || 'sort';
-  return parseDecision(await readOllamaText(res), settings, mode, mode === 'ask' ? { ...opts, maxItems: Math.min(opts.maxItems || OLLAMA_ASK_ITEMS, OLLAMA_ASK_ITEMS) } : opts);
+  const d = parseDecision(await readOllamaText(res), settings, mode, mode === 'ask' ? { ...opts, maxItems: Math.min(opts.maxItems || OLLAMA_ASK_ITEMS, OLLAMA_ASK_ITEMS) } : opts);
+  if (mode === 'ask' && !d.answer && !opts.plain) return classifyOllama(email, settings, fetchImpl, { ...opts, plain: true });
+  return d;
 }
 
 // Local models are slow on long input, so they read less of each email.

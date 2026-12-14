@@ -88,6 +88,46 @@ for (const scheme of ['light', 'dark']) {
   }
   await p.close();
 }
+// Full view in its own tab: three columns, and opening an email keeps the list in view.
+{
+  const p = await ctx.newPage();
+  await p.setViewportSize({ width: 1400, height: 880 });
+  p.on('pageerror', (e) => errors.push(`full view: ${e.message}`));
+  await p.goto(`chrome-extension://${id}/panel.html?view=full`);
+  await p.waitForSelector('.group');
+  const cols = await p.evaluate(() => [...document.body.children].filter((n) => getComputedStyle(n).display !== 'none' && n.offsetWidth).map((n) => n.className || n.id));
+  console.log('full view columns', cols.join(' | '));
+  if (!(await p.isVisible('.rail #tabs')) || !(await p.isVisible('#reader-empty'))) errors.push('full view should show the filters and an empty reader');
+  await p.waitForTimeout(700);
+  if (shots) await p.screenshot({ path: `${shots}/full.png` });
+  await p.click('#tab-todo');
+  const todoRows = await p.$$eval('#main [data-row]', (n) => n.length);
+  console.log('full view: To do rows', todoRows);
+  await p.click('#tab-all');
+  await p.click('#main [data-id="2"]');
+  await p.waitForSelector('#detail:not([hidden]) .draft');
+  if (!(await p.isVisible('#main [data-id="1"]'))) errors.push('the list should stay visible with an email open');
+  console.log('full view: open', await p.textContent('.detail-subject'), '| selected', await p.$$eval('li.sel', (n) => n.length));
+  await p.keyboard.press('j');
+  await p.waitForFunction(() => document.querySelector('.detail-subject')?.textContent !== 'Biennale venue walk-through');
+  console.log('full view: j opens', await p.textContent('.detail-subject'));
+  await p.waitForTimeout(700);
+  if (shots) await p.screenshot({ path: `${shots}/full-email.png` });
+  await p.close();
+}
+
+// The side panel reaches every filter without scrolling sideways.
+{
+  const p = await ctx.newPage();
+  await p.setViewportSize({ width: 360, height: 700 });
+  await p.goto(`chrome-extension://${id}/panel.html`);
+  await p.waitForSelector('.group');
+  const hidden = await p.$$eval('[role=tab]', (n) => n.filter((t) => { const r = t.getBoundingClientRect(); return r.right > innerWidth || r.left < 0; }).length);
+  console.log('panel tabs out of view', hidden);
+  if (hidden) errors.push(`${hidden} filters are cut off in the side panel`);
+  await p.close();
+}
+
 const badge = await sw.evaluate(() => chrome.action.getBadgeText({}));
 console.log('badge', JSON.stringify(badge));
 console.log(errors.length ? `ERRORS:\n${errors.join('\n')}` : 'no page errors');

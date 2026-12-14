@@ -261,7 +261,8 @@ test('the answer keeps only ids from the list it was given', () => {
   const d = parseDecision(JSON.stringify({ answer: 'The bank sent a statement.', item_ids: ['m1', 'made-up', 'm1', 'm2'] }), settings, 'ask', { items });
   assert.deepEqual(d, { answer: 'The bank sent a statement.', itemIds: ['m1', 'm2'] });
   assert.deepEqual(normalizeAnswer({ answer: 5, item_ids: 'm1' }, { items }), { answer: '', itemIds: [] });
-  assert.equal(parseDecision('not json', settings, 'ask', { items }).skipped, 'unreadable');
+  assert.equal(parseDecision('{"item_ids": ["m1"', settings, 'ask', { items }).skipped, 'unreadable');
+  assert.equal(parseDecision('The bank sent a statement.', settings, 'ask', { items }).answer, 'The bank sent a statement.');
 });
 
 test('ask() sends the list to the AI and returns a checked answer', async () => {

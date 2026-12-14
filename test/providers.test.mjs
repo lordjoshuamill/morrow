@@ -147,3 +147,25 @@ test('a model download streams progress and needs Ollama to say success', async 
   await assert.rejects(pullOllamaModel(undefined, 'llama3.1:8b', () => {}, async () => assert.fail('no request for Meta models')), /Meta/);
   await assert.rejects(pullOllamaModel(undefined, 'bad name; rm -rf', () => {}, async () => assert.fail('no request for bad names')), /doesn’t look right/);
 });
+
+test('a question to Ollama keeps a half-written answer, and retries in plain text when there is none', async () => {
+  const s = withDefaults({ provider: 'ollama', ollamaModel: 'gemma3:4b' });
+  const items = [{ id: 'm1', from: 'Ada', subject: 'Invoice', summary: 'Pay by Friday', status: 'todo', date: Date.now() }];
+  const opts = { mode: 'ask', items, question: "today's summary" };
+  const req = buildOllamaRequest({}, s, opts);
+  assert.equal(req.options.repeat_penalty, undefined);
+  assert.ok(req.options.num_predict >= 900);
+  // Cut off half way through the JSON: the answer so far is kept.
+  let d = await classifyOllama({}, s, async () => new Response(JSON.stringify({ message: { content: '{"answer": "One invoice from Ada is due Friday.", "item_ids": ["m1", "m' } })), opts);
+  assert.equal(d.answer, 'One invoice from Ada is due Friday.');
+  // Nothing usable in JSON mode: Morrow asks again without the JSON format and takes the plain answer.
+  const bodies = [];
+  d = await classifyOllama({}, s, async (u, init) => {
+    const body = JSON.parse(init.body);
+    bodies.push(body);
+    return new Response(JSON.stringify({ message: { content: body.format ? '{"answer": "", "item_ids": []}' : 'Ada wants the invoice paid by Friday.' } }));
+  }, opts);
+  assert.equal(bodies.length, 2);
+  assert.ok(bodies[0].format && !bodies[1].format);
+  assert.equal(d.answer, 'Ada wants the invoice paid by Friday.');
+});

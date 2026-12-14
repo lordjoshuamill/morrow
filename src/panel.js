@@ -7,6 +7,9 @@ export { relTime };
 const $ = (s) => document.querySelector(s);
 const el = makeEl(document);
 
+// The same page runs in the side panel and, opened with ?view=full, as a full page in its own tab.
+const FULL = new URLSearchParams(location.search).get('view') === 'full';
+
 const DAY_START = 6;
 const DAY_END = 24;
 const pos = (ts) => {
@@ -31,6 +34,7 @@ const TABS = [
   ['todo', 'To do'],
   ['waiting', 'Waiting'],
   ['fyi', 'FYI'],
+  ['promotion', 'Promotions'],
 ];
 const QUICK = [
   ['Shorter', 'Make it shorter.'],
@@ -39,7 +43,7 @@ const QUICK = [
   ['Say no politely', 'Say no politely and kindly.'],
   ['Ask for more time', 'Ask politely for a little more time before giving a full answer.'],
 ];
-const SUGGEST = ['What needs me today?', 'Anything about money?', 'Summarize this week'];
+const SUGGEST = ['What needs me today?', 'Summarize today', 'Anything about money?'];
 
 // What the panel knows. The saved state comes from storage; the rest lives only while the panel is open.
 const ui = {
@@ -167,7 +171,7 @@ function importBlock(imp) {
 function row(item) {
   const status = statusOf(item);
   const isNew = !ui.opened.has(item.id);
-  return el('li', { class: isNew ? 'new' : '' },
+  return el('li', { class: [isNew ? 'new' : '', ui.view?.id === item.id ? 'sel' : ''].join(' ').trim() },
     el('button', { type: 'button', class: 'open', 'data-row': '', 'data-id': item.id, onclick: () => openEmail(item.id),
       'aria-label': `${isNew ? 'New. ' : ''}${item.from || 'Unknown sender'}: ${item.subject || '(no subject)'}. ${STATUS_NAMES[status] || ''}${item.draftId ? ', draft ready' : ''}` },
       el('span', { class: 'who' }, isNew ? el('i', { class: 'unread', 'aria-hidden': 'true' }) : null, item.from || 'Unknown sender'),
@@ -224,7 +228,7 @@ function renderTabs(groups) {
   const counts = { all: groups.needs_reply.length + groups.todo.length + groups.waiting.length + groups.fyi.length + groups.promotion.length, ...Object.fromEntries(Object.entries(groups).map(([k, v]) => [k, v.length])) };
   $('#tabs').replaceChildren(...TABS.map(([key, label]) =>
     el('button', { type: 'button', role: 'tab', id: `tab-${key}`, 'aria-selected': String(ui.tab === key), 'aria-controls': 'main', tabindex: ui.tab === key ? '0' : '-1',
-      class: ui.tab === key ? 'tab on' : 'tab', onclick: () => { ui.tab = key; renderOverview(); } },
+      class: ui.tab === key ? 'tab on' : 'tab', onclick: () => { if (ui.tab === key) return; ui.tab = key; renderOverview(); animateIn($('#main')); } },
       label, el('span', { class: 'count num' }, String(counts[key])))));
   $('#main').setAttribute('aria-labelledby', `tab-${ui.tab}`);
 }
@@ -285,6 +289,8 @@ function back() {
   $('#detail').replaceChildren();
   $('#overview').hidden = false;
   $('#chat').hidden = !ready();
+  if (FULL) $('#reader-empty').hidden = false;
+  else animateIn($('#overview'));
   renderOverview();
   const row = document.querySelector(`#main [data-id="${CSS.escape(id)}"]`);
   (row || $('#search')).focus();
@@ -296,12 +302,19 @@ async function openEmail(id) {
   if (ui.view?.id && ui.view.id !== id) stashEdit();
   ui.view = { id, email: null, loading: true, error: '', summary: '', busy: '', saveState: '' };
   ui.opened.add(id);
-  $('#overview').hidden = true;
-  $('#chat').hidden = true;
+  if (FULL) {
+    $('#reader-empty').hidden = true;
+    renderOverview();
+  } else {
+    $('#overview').hidden = true;
+    $('#chat').hidden = true;
+  }
   $('#detail').hidden = false;
   hideToast();
   renderDetail();
-  scrollTo(0, 0);
+  animateIn($('#detail'));
+  if (FULL) $('.reader').scrollTop = 0;
+  else scrollTo(0, 0);
   $('#detail h2')?.focus();
   const res = await send({ type: 'openEmail', id });
   if (ui.view?.id !== id) return;
@@ -557,7 +570,7 @@ function rerender() {
     renderDetailMeta();
     // Leave the editor alone while someone is typing or has unsaved changes.
     if (ui.view.saveState !== 'dirty' && !document.activeElement?.closest?.('.draft')) renderDraft();
-    return;
+    if (!FULL) return;
   }
   renderPage();
 }
@@ -626,6 +639,18 @@ document.addEventListener('keydown', (e) => {
     return;
   }
   if (typing) return;
+  if (ui.view && FULL && ['j', 'k', 'ArrowDown', 'ArrowUp'].includes(e.key)) {
+    e.preventDefault();
+    const rows = rowsInList().filter((n) => n.dataset.id && itemById(n.dataset.id));
+    const i = rows.findIndex((n) => n.dataset.id === ui.view.id);
+    const next = rows[i + (e.key === 'j' || e.key === 'ArrowDown' ? 1 : -1)];
+    if (next) {
+      stashEdit();
+      openEmail(next.dataset.id);
+      next.scrollIntoView({ block: 'nearest' });
+    }
+    return;
+  }
   if (ui.view) {
     if (e.key === 'e') {
       e.preventDefault();
@@ -663,12 +688,13 @@ document.addEventListener('keydown', (e) => {
 
 // Arrow keys move between tabs, as tabs do.
 $('#tabs').addEventListener('keydown', (e) => {
-  if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+  if (!['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(e.key)) return;
   e.preventDefault();
   e.stopPropagation();
   const i = TABS.findIndex(([k]) => k === ui.tab);
-  ui.tab = TABS[(i + (e.key === 'ArrowRight' ? 1 : TABS.length - 1)) % TABS.length][0];
+  ui.tab = TABS[(i + (e.key === 'ArrowRight' || e.key === 'ArrowDown' ? 1 : TABS.length - 1)) % TABS.length][0];
   renderOverview();
+  animateIn($('#main'));
   $(`#tab-${ui.tab}`).focus();
 });
 
@@ -678,6 +704,7 @@ $('#search').addEventListener('input', (e) => {
 });
 
 $('#settings').onclick = () => chrome.runtime.openOptionsPage();
+$('#expand').onclick = () => chrome.tabs.create({ url: chrome.runtime.getURL('panel.html?view=full') });
 $('#sort').onclick = async () => {
   ui.sorting = true;
   rerender();
@@ -686,6 +713,37 @@ $('#sort').onclick = async () => {
   await load();
   if (res && !res.ok && res.error) showNotice(res.error);
 };
+
+// Replays a short entrance on a part of the page, for changes the person asked for.
+function animateIn(node) {
+  if (!node) return;
+  node.classList.remove('enter');
+  void node.offsetWidth;
+  node.classList.add('enter');
+  // Take the class off once it has played, so later redraws don't play it again.
+  clearTimeout(node.enterTimer);
+  node.enterTimer = setTimeout(() => node.classList.remove('enter'), 600);
+}
+
+// Full view: a column of filters, the list, and the open email side by side.
+function layoutFull() {
+  document.body.classList.add('full');
+  document.title = 'Morrow';
+  $('#expand').hidden = true;
+  $('#tabs').setAttribute('aria-orientation', 'vertical');
+  const rail = el('aside', { class: 'rail', 'aria-label': 'Morrow' });
+  rail.append($('.top'), $('.day'), $('#tabs'));
+  $('#overview').append($('#chat'));
+  const reader = el('section', { class: 'reader', 'aria-label': 'Reading pane' },
+    el('div', { class: 'reader-empty', id: 'reader-empty' },
+      el('img', { class: 'app-mark', src: 'icons/icon128.png', width: '56', height: '56', alt: '' }),
+      el('h2', {}, 'Nothing open'),
+      el('p', { class: 'muted' }, 'Pick an email to read it and its draft here. Use j and k to move through the list.')),
+    $('#detail'));
+  document.body.prepend(rail);
+  document.body.append(reader);
+}
+if (FULL) layoutFull();
 
 chrome.storage.onChanged.addListener((_c, area) => area === 'local' && load());
 send({ type: 'seen' });
