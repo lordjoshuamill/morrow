@@ -1,0 +1,29 @@
+# Morrow privacy policy
+
+Last updated: 14 December 2026
+
+Morrow is a Chrome extension that labels new Gmail messages and saves reply drafts for you to review.
+
+## What Morrow reads
+With your permission, Morrow reads recent messages in your Gmail inbox: the sender, recipients, subject, date and text. It needs these to choose a label and, when someone is waiting on you, to write a draft reply.
+
+## Where your data goes
+- Your settings, labels and a list of messages already sorted are stored in Chrome on your device.
+- If you use Ollama or Chrome's built-in AI, email text is processed on your own computer and does not leave it.
+- If you choose Claude, the text of each email Morrow sorts is sent to Anthropic's API, using your own API key, to get a label and a draft. Anthropic's own terms and privacy policy apply to that processing.
+- Morrow sends labels and drafts back to your Gmail through Google's Gmail API.
+- Morrow has no server. Its makers never receive your email, your sign-in, your API key or any usage data.
+
+## What Morrow does not do
+- It never sends email.
+- It does not sell, share or use your data for advertising or any purpose other than sorting your mail and writing drafts.
+- It does not use your data to train AI models.
+
+## Google API data
+Morrow's use of information received from Google APIs adheres to the Google API Services User Data Policy, including the Limited Use requirements.
+
+## Removing your data
+Remove Morrow from Chrome to delete everything it stored. Labels and drafts it created stay in Gmail until you delete them. You can revoke Morrow's Gmail access at any time in your Google Account under Security, Third-party connections.
+
+## Contact
+Questions about this policy: [your contact email]
