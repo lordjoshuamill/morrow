@@ -1,15 +1,22 @@
+@font-face {
+  font-family: "Instrument Sans";
+  src: url("fonts/InstrumentSans.woff2") format("woff2");
+  font-weight: 400 700;
+  font-display: swap;
+}
+
 :root {
   --paper: #f3f5f1;
   --surface: #ffffff;
-  --ink: #18211c;
+  --ink: #17201b;
   --muted: #5b675f;
   --line: #dce1da;
   --accent: #2445c8;
   --accent-ink: #ffffff;
   --urgent: #b42318;
   --ok: #3f6b2f;
-  --font: "Avenir Next", "Avenir", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
-  --display: "Avenir Next", "Avenir", "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif;
+  --font: "Instrument Sans", "Segoe UI", system-ui, sans-serif;
+  --display: "Instrument Sans", "Segoe UI", system-ui, sans-serif;
   color-scheme: light dark;
 }
 @media (prefers-color-scheme: dark) {

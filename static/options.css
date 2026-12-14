@@ -1,6 +1,6 @@
 .page { display: grid; grid-template-columns: 220px minmax(0, 680px); gap: 56px; max-width: 1000px; margin: 0 auto; padding: 40px 32px 96px; }
 .side { position: sticky; top: 40px; align-self: start; display: grid; gap: 28px; }
-.brand { display: flex; align-items: center; gap: 10px; font: 600 20px/1 var(--display); }
+.brand { display: flex; align-items: center; gap: 9px; font: 600 22px/1 var(--display); letter-spacing: -0.025em; }
 .mark { width: 28px; height: 28px; fill: none; stroke: var(--accent); stroke-width: 1.8; stroke-linecap: round; }
 nav { display: grid; gap: 2px; }
 nav a { text-decoration: none; color: var(--muted); padding: 6px 10px; border-radius: 6px; margin-left: -10px; }
