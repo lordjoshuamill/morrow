@@ -79,6 +79,12 @@ export function extractBody(payload) {
   return '';
 }
 
+// The email's own HTML, when it has one, for the panel's sandboxed view.
+export function extractHtml(payload) {
+  const html = findPart(payload, 'text/html');
+  return html ? b64urlToString(html.body.data) : '';
+}
+
 // Split a reply from the quoted history under it: { main, earlier }.
 export function splitQuoted(text = '') {
   const lines = String(text).split(/\r?\n/);

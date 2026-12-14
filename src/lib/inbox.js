@@ -1,12 +1,14 @@
 // What the side panel does with one email: read it, change its status, archive it, mark it done,
 // summarize it, and answer questions about the inbox. Nothing here sends mail or deletes it.
-import { parseMessage, extractBody, splitQuoted } from './mime.js';
+import { parseMessage, extractBody, extractHtml, splitQuoted } from './mime.js';
 import { countUse, normalizeState } from './run.js';
 import { relabel, statusLabelName } from './labels.js';
 import { STATUSES } from './settings.js';
 import { ASK_MAX_ITEMS } from './prompt.js';
 
 export const MAX_VIEW_BODY = 20000;
+// Bigger HTML than this is shown as text instead.
+export const MAX_VIEW_HTML = 400000;
 export const KEEP_OPENED = 500;
 
 function findItem(state, id) {
@@ -20,6 +22,7 @@ export async function readEmail(gmail, id) {
   const msg = await gmail.getMessage(id);
   const e = parseMessage(msg);
   const { main, earlier } = splitQuoted(extractBody(msg.payload || {}));
+  const html = extractHtml(msg.payload || {});
   return {
     id: e.id,
     threadId: e.threadId,
@@ -33,6 +36,7 @@ export async function readEmail(gmail, id) {
     subject: e.subject,
     body: (main || e.snippet || '').slice(0, MAX_VIEW_BODY),
     earlier: earlier.slice(0, MAX_VIEW_BODY),
+    html: html.length <= MAX_VIEW_HTML ? html : '',
   };
 }
 

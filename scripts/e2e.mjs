@@ -298,6 +298,47 @@ await page.click('.answer .ref');
 await page.waitForSelector('#detail .detail-subject');
 chat.opened = await page.textContent('.detail-subject');
 await page.keyboard.press('Escape');
+
+// An HTML email shows its layout in a sandboxed frame: no scripts, no pictures until asked.
+const pixels = [];
+await ctx.route('https://pics.example/**', (route) => { pixels.push(route.request().url()); route.fulfill({ status: 200, contentType: 'image/gif', body: Buffer.from('R0lGODlhAQABAAAAACw=', 'base64') }); });
+const html = '<html><head><script>parent.__pwned2 = 1</script><link rel="stylesheet" href="https://pics.example/x.css"></head><body>'
+  + '<table width="900"><tr><td><h1>Your parcel is on its way</h1><img src="https://pics.example/track.gif" width="600" height="80">'
+  + '<img src="x" onerror="parent.__pwned3 = 1"><a href="https://shop.example/track" onclick="parent.__pwned4 = 1">Track</a>'
+  + '<a href="javascript:parent.__pwned5=1">bad</a></td></tr></table></body></html>';
+store.push({ id: 'm6', threadId: 't6', labelIds: ['INBOX'], internalDate: String(now), snippet: 'Your parcel is on its way',
+  payload: { mimeType: 'multipart/alternative', headers: [{ name: 'From', value: 'Shop <shop@notice.example>' }, { name: 'To', value: 'Me <me@example.com>' }, { name: 'Subject', value: 'Parcel in transit' }],
+    parts: [{ mimeType: 'text/plain', body: { data: b64('Your parcel is on its way') } }, { mimeType: 'text/html', body: { data: b64(html) } }] } });
+await sw.evaluate(({ now }) => chrome.storage.local.get('state').then(({ state }) => chrome.storage.local.set({ state: { ...state, items: [{ id: 'm6', threadId: 't6', from: 'Shop', subject: 'Parcel in transit', status: 'fyi', at: now, date: now }, ...state.items] } })), { now });
+await page.setViewportSize({ width: 380, height: 900 });
+await page.reload();
+await page.click('#tab-fyi');
+await page.waitForSelector('#main [data-id="m6"]');
+await page.click('#main [data-id="m6"]');
+await page.waitForSelector('#detail iframe.email-frame');
+const frameEl = await page.$('#detail iframe.email-frame');
+const frame = await frameEl.contentFrame();
+await frame.waitForSelector('h1');
+await page.waitForTimeout(500);
+const htmlView = {
+  sandbox: await frameEl.getAttribute('sandbox'),
+  heading: await frame.textContent('h1'),
+  pixelsBefore: pixels.length,
+  pwned: await page.evaluate(() => [window.__pwned2, window.__pwned3, window.__pwned4, window.__pwned5].filter(Boolean).length),
+  scripts: await frame.$$eval('script, link', (n) => n.length),
+  links: await frame.$$eval('a', (n) => n.map((a) => `${a.getAttribute('href') || ''}|${a.target}`)),
+  fits: await frameEl.evaluate((f) => { const r = f.contentDocument.documentElement; return r.scrollWidth * (Number(r.style.zoom) || 1) <= f.clientWidth + 4 && f.clientHeight > 60 && f.clientHeight < 400; }),
+};
+if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/html-off.png`, fullPage: true });
+await page.click('#show-images');
+await page.waitForFunction(() => document.querySelector('#detail iframe.email-frame')?.contentDocument?.querySelector('h1'));
+await page.waitForTimeout(800);
+htmlView.pixelsAfter = pixels.filter((u) => u.endsWith('track.gif')).length;
+htmlView.cssLoaded = pixels.some((u) => u.endsWith('x.css'));
+if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/html-on.png`, fullPage: true });
+await page.click('.image-bar .link');
+htmlView.plain = await page.textContent('#detail .email-body');
+await page.keyboard.press('Escape');
 await page.waitForSelector('#overview:not([hidden])');
 const modes = await modesSeen();
 
@@ -353,6 +394,8 @@ const checks = {
   'panel: setStatus moves Needs Reply to To Do': statusAfter === 'todo' && statusMove?.addLabelIds.includes(todoId()) && statusMove?.removeLabelIds.includes('JNR'),
   'panel: archive takes the conversation out of the inbox, Undo puts it back': archiveMove?.removeLabelIds.join() === 'INBOX' && archiveMove.addLabelIds.length === 0 && archivedItem.archived === true && undoMove?.addLabelIds.includes('INBOX') && m1Labels.includes('INBOX'),
   'panel: inbox chat answers with tappable emails, made-up ids dropped': chat.text === 'Jokob is waiting on the final files.' && chat.refs.join() === 'm1' && chat.opened === 'Final files',
+  'panel: HTML email shows in a sandbox with no scripts and no pictures until asked': htmlView.sandbox === 'allow-same-origin allow-popups allow-popups-to-escape-sandbox' && htmlView.heading === 'Your parcel is on its way' && htmlView.pixelsBefore === 0 && htmlView.pwned === 0 && htmlView.scripts === 0 && htmlView.links.join() === 'https://shop.example/track|_blank,|_blank' && htmlView.fits,
+  'panel: Show images loads the pictures for that email, Plain text switches back': htmlView.pixelsAfter === 1 && !htmlView.cssLoaded && htmlView.plain === 'Your parcel is on its way',
   'nothing sent': hits.send === 0,
   'badge counts the drafts': badge === '3',
   'panel shows the inbox overview': sections.includes('Needs reply') && sections.includes('Waiting'),
@@ -362,6 +405,7 @@ const checks = {
   'no page errors': errors.length === 0,
 };
 for (const [k, v] of Object.entries(checks)) console.log(v ? 'ok  ' : 'FAIL', k);
+if (!checks['panel: HTML email shows in a sandbox with no scripts and no pictures until asked'] || !checks['panel: Show images loads the pictures for that email, Plain text switches back']) console.log(JSON.stringify(htmlView));
 if (errors.length) console.log(errors.join('\n'));
 await ctx.close();
 process.exit(Object.values(checks).every(Boolean) ? 0 : 1);

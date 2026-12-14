@@ -1,6 +1,7 @@
 import { withDefaults, aiReady } from './lib/settings.js';
 import { isSmallModel } from './lib/providers/ollama.js';
 import { cleanText } from './lib/mime.js';
+import { hasRemoteImages, emailDocument } from './lib/emailhtml.js';
 import { makeEl, relTime, statusOf, groupItems, emailView, answerView, STATUS_NAMES, DAY } from './lib/view.js';
 
 export { relTime };
@@ -304,7 +305,7 @@ async function openEmail(id) {
   const item = itemById(id);
   if (!item) return;
   if (ui.view?.id && ui.view.id !== id) stashEdit();
-  ui.view = { id, email: null, loading: true, error: '', summary: '', busy: '', saveState: '' };
+  ui.view = { id, email: null, loading: true, error: '', summary: '', busy: '', saveState: '', images: false, plain: false };
   ui.opened.add(id);
   if (FULL) {
     $('#reader-empty').hidden = true;
@@ -396,7 +397,51 @@ function renderEmailPart() {
   refs.email.setAttribute('aria-busy', String(v.loading));
   if (v.loading) refs.email.replaceChildren(el('div', { class: 'skeleton-block' }, el('span', { class: 'sk sk-line' }), el('span', { class: 'sk sk-line' }), el('span', { class: 'sk sk-line short' })));
   else if (v.error) refs.email.replaceChildren(el('p', { class: 'muted' }, v.error));
-  else refs.email.replaceChildren(emailView(document, v.email));
+  else if (v.email.html && !v.plain) refs.email.replaceChildren(htmlView(v));
+  else refs.email.replaceChildren(emailView(document, v.email), v.email.html ? el('button', { type: 'button', class: 'link view-switch', onclick: () => { v.plain = false; renderEmailPart(); } }, 'Show the original layout') : null);
+  refs.email.classList.toggle('has-html', !!(v.email?.html && !v.plain && !v.loading && !v.error));
+}
+
+// An HTML email in a sandboxed frame: no scripts, and nothing loads from outside until the person
+// asks for pictures. The frame grows to fit, and wide layouts shrink to the panel's width.
+function htmlView(v) {
+  const e = v.email;
+  const remote = hasRemoteImages(e.html);
+  const doc = new DOMParser().parseFromString(e.html, 'text/html');
+  const frame = el('iframe', { class: 'email-frame', title: `Email from ${e.fromName || e.fromEmail || 'sender'}`,
+    sandbox: 'allow-same-origin allow-popups allow-popups-to-escape-sandbox', referrerpolicy: 'no-referrer', loading: 'eager' });
+  frame.srcdoc = emailDocument(doc, { images: !!v.images });
+  frame.addEventListener('load', () => fitFrame(frame));
+  const people = [e.to && `To ${e.to}`, e.cc && `Cc ${e.cc}`].filter(Boolean).join(' · ');
+  return el('div', { class: 'email html' },
+    el('div', { class: 'email-meta' },
+      el('p', { class: 'email-from' }, el('b', {}, e.fromName || e.fromEmail || e.from || 'Unknown sender'),
+        e.fromEmail && e.fromName && e.fromName !== e.fromEmail ? el('span', { class: 'muted' }, ` <${e.fromEmail}>`) : null),
+      people ? el('p', { class: 'muted small email-people' }, people) : null),
+    el('div', { class: 'image-bar' },
+      remote && !v.images
+        ? [el('span', { class: 'muted small' }, 'Pictures are off, so the sender can’t tell you opened this.'),
+          el('button', { type: 'button', class: 'small', id: 'show-images', onclick: () => { v.images = true; renderEmailPart(); } }, 'Show images')]
+        : [el('span', { class: 'muted small' }, remote ? 'Pictures are on for this email.' : '')],
+      el('button', { type: 'button', class: 'link', onclick: () => { v.plain = true; renderEmailPart(); } }, 'Plain text')),
+    el('div', { class: 'frame-wrap' }, frame));
+}
+
+function fitFrame(frame) {
+  const d = frame.contentDocument;
+  if (!d?.documentElement) return;
+  const fit = () => {
+    const root = d.documentElement;
+    root.style.zoom = '';
+    const wide = root.scrollWidth;
+    const room = frame.clientWidth;
+    if (wide > room + 2) root.style.zoom = String(Math.max(0.4, room / wide));
+    const body = d.body || root;
+    frame.style.height = `${Math.ceil(Math.max(body.scrollHeight, body.offsetHeight) * (Number(root.style.zoom) || 1)) + 2}px`;
+  };
+  fit();
+  new ResizeObserver(fit).observe(d.body || d.documentElement);
+  d.querySelectorAll('img').forEach((img) => img.addEventListener('load', fit, { once: true }));
 }
 
 function saveLabel(s) {
