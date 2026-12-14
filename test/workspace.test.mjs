@@ -339,7 +339,7 @@ test('profile photo: asked for on sign-in, fetched once granted, initials stay a
   const bg = fs.readFileSync(new URL('../src/background.js', import.meta.url), 'utf8');
   assert.match(bg, /oauth2\/v3\/userinfo/);
   assert.match(bg, /googleusercontent/);
-  assert.match(bg, /if \(interactive && hasProfile\(auth\.scopes\)\) await saveProfile/);
+  assert.match(bg, /hasProfile\(auth\.scopes\) && \(interactive \|\| !s\.profile\?\.name\)\) await saveProfile/);
   const { avatarEl, displayName } = await import('../src/lib/avatar.js');
   assert.equal(displayName({ profile: { name: 'Joshua Mill' } }), 'Joshua Mill');
   assert.equal(displayName({ voice: { name: 'Josh' }, profile: { name: 'Joshua Mill' } }), 'Josh');
@@ -355,4 +355,11 @@ test('profile photo: asked for on sign-in, fetched once granted, initials stay a
   assert.equal(pic.children[0].referrerPolicy, 'no-referrer');
   const bad = avatarEl(doc, { name: 'A B', photo: 'javascript:alert(1)' });
   assert.equal(bad.children.length, 0);
+});
+
+test('Settings never writes a stale copy of the background-owned keys back', async () => {
+  const fs = await import('node:fs');
+  const opt = fs.readFileSync(new URL('../src/options.js', import.meta.url), 'utf8');
+  assert.match(opt, /BACKGROUND_KEYS = \['account', 'aliases', 'profile', 'googleScopes', 'googleApps', 'imageSenders'\]/);
+  assert.match(opt, /await freshen\(\);\n    await chrome\.storage\.local\.set\(\{ settings \}\)/);
 });

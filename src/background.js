@@ -143,7 +143,7 @@ async function authFlow(interactive, scopes) {
     auth = await once([SCOPE]);
   }
   await session.set({ auth });
-  if (interactive && hasProfile(auth.scopes)) await saveProfile(auth.token);
+  if (hasProfile(auth.scopes) && (interactive || !s.profile?.name)) await saveProfile(auth.token);
   const fresh = await getSettings();
   if ((fresh.googleScopes || []).slice().sort().join() !== auth.scopes.slice().sort().join()) {
     await local.set({ settings: { ...fresh, googleScopes: auth.scopes } });
@@ -160,6 +160,7 @@ async function saveProfile(token) {
     const photo = /^https:\/\/[a-z0-9.-]+\.googleusercontent\.com\//.test(u.picture || '') ? u.picture : '';
     const s = await getSettings();
     await local.set({ settings: { ...s, profile: { name: String(u.name || '').slice(0, 80), photo } } });
+    log.info(photo ? 'Google profile photo saved' : 'Google profile has no photo');
   } catch (e) {
     log.warn(`Google profile could not load: ${e.message}`);
   }

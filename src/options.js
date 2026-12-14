@@ -40,10 +40,19 @@ function toast(text) {
   toastTimer = setTimeout(() => t.classList.remove('show'), 1800);
 }
 
+// Keys the background page writes (sign-in, Google apps, your photo). Settings never writes stale
+// copies of them back over newer ones.
+const BACKGROUND_KEYS = ['account', 'aliases', 'profile', 'googleScopes', 'googleApps', 'imageSenders'];
+async function freshen() {
+  const stored = (await chrome.storage.local.get('settings')).settings || {};
+  for (const k of BACKGROUND_KEYS) if (k in stored) settings[k] = stored[k];
+}
+
 let saveTimer;
 function save(now = false) {
   clearTimeout(saveTimer);
   const run = async () => {
+    await freshen();
     await chrome.storage.local.set({ settings });
     toast('Saved');
   };
@@ -373,6 +382,7 @@ async function connect(button) {
   const res = await send({ type: 'connect' });
   button.disabled = false;
   if (res?.ok) {
+    await freshen();
     settings.account = res.account;
     toast('Gmail connected');
     renderApps();
@@ -546,8 +556,10 @@ async function init() {
     if (area !== 'local' || !c.settings?.newValue) return;
     const fresh = withDefaults(c.settings.newValue);
     const before = JSON.stringify([settings.googleApps, settings.googleScopes, settings.account]);
-    Object.assign(settings, { googleApps: fresh.googleApps, googleScopes: fresh.googleScopes, aliases: fresh.aliases, account: fresh.account });
+    const photoBefore = JSON.stringify(settings.profile);
+    for (const k of BACKGROUND_KEYS) settings[k] = fresh[k];
     if (JSON.stringify([settings.googleApps, settings.googleScopes, settings.account]) !== before) renderApps();
+    if (JSON.stringify(settings.profile) !== photoBefore) renderAccount();
   });
   // A rule added from an email shows up here straight away.
   chrome.storage.onChanged.addListener((c, area) => {
