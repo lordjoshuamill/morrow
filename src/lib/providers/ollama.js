@@ -21,6 +21,12 @@ export async function listOllamaModels(baseUrl = DEFAULT_OLLAMA_URL, fetchImpl =
   return (j.models || []).map((m) => m.name).filter((n) => !isMetaModel(n));
 }
 
+// Pick a sensible installed model when the user hasn't chosen one.
+export function pickModel(names = []) {
+  const ok = names.filter((n) => !isMetaModel(n));
+  return ok.find((n) => /^qwen/i.test(n)) || ok.find((n) => /^gemma/i.test(n)) || ok[0] || '';
+}
+
 export function buildOllamaRequest(email, settings) {
   return {
     model: settings.ollamaModel,
@@ -36,6 +42,11 @@ export function buildOllamaRequest(email, settings) {
 
 export async function classifyOllama(email, settings, fetchImpl = fetch) {
   const names = settings.labels.map((l) => l.name);
+  if (!settings.ollamaModel) {
+    const model = pickModel(await listOllamaModels(settings.ollamaUrl || DEFAULT_OLLAMA_URL, fetchImpl).catch((e) => { throw Object.assign(e, { status: 503 }); }));
+    if (!model) throw Object.assign(new OllamaError('No model in Ollama yet. Run ollama pull qwen3:4b'), { status: 503 });
+    settings = { ...settings, ollamaModel: model };
+  }
   if (isMetaModel(settings.ollamaModel)) throw Object.assign(new OllamaError('Morrow does not use Meta models. Pick another model in Settings'), { status: 503 });
   let res;
   try {

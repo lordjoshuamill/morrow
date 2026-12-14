@@ -16,8 +16,8 @@ Then in Chrome open `chrome://extensions`, turn on **Developer mode**, click **L
 ## Setup (about 10 minutes, once)
 
 1. **Pick the AI** in Morrow's settings, under AI:
-   - **Chrome's built-in AI (free, default).** Google's Gemini Nano runs inside Chrome with nothing to install. It needs Chrome 148 or later, about 16 GB of memory and 22 GB of free disk. Settings shows whether your computer can run it and downloads the model once.
-   - **Ollama (free, open source).** Install Ollama from its website, then run `ollama pull qwen3:4b` (Alibaba's Qwen) or `ollama pull gemma3:4b` (Google's Gemma) once, and pick the model in Settings. Meta's Llama models are hidden on purpose. If Settings says Ollama blocked Morrow, set `OLLAMA_ORIGINS=chrome-extension://*` and restart Ollama.
+   - **Ollama (free, open source, default).** Install Ollama from its website, then run `ollama pull qwen3:4b` (Alibaba's Qwen) or `ollama pull gemma3:4b` (Google's Gemma) once, and Morrow picks it up. You can choose another model in Settings. Meta's Llama models are hidden on purpose. If Settings says Ollama blocked Morrow, set `OLLAMA_ORIGINS=chrome-extension://*` and restart Ollama.
+   - **Chrome's built-in AI (free).** Google's Gemini Nano runs inside Chrome with nothing to install. It needs Chrome 148 or later, about 16 GB of memory and 22 GB of free disk. Settings shows whether your computer can run it and downloads the model once.
    - **Claude (paid).** The best drafts. Paste an API key from the Claude Console.
 2. **Google OAuth client** (free). In Google Cloud Console:
    1. Create a project, for example "Morrow".
