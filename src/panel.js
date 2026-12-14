@@ -2,6 +2,8 @@ import { withDefaults, aiReady } from './lib/settings.js';
 import { isSmallModel } from './lib/providers/ollama.js';
 import { cleanText } from './lib/mime.js';
 import { hasRemoteImages, emailDocument } from './lib/emailhtml.js';
+import { avatarEl, displayName } from './lib/avatar.js';
+import { makeLogger, catchUncaught } from './lib/log.js';
 import { makeEl, relTime, statusOf, groupItems, emailView, answerView, STATUS_NAMES, DAY } from './lib/view.js';
 
 export { relTime };
@@ -22,7 +24,17 @@ const pos = (ts) => {
 
 const clock = (ts) => new Date(ts).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
 const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
-const send = (msg) => chrome.runtime.sendMessage(msg).catch((e) => ({ ok: false, error: e.message }));
+const log = makeLogger(new URLSearchParams(location.search).get('view') === 'full' ? 'full view' : 'panel');
+catchUncaught(window, log);
+const send = (msg) => chrome.runtime.sendMessage(msg)
+  .then((r) => {
+    if (r && r.ok === false && r.error && msg.type !== 'status') log.warn(`${msg.type} failed: ${r.error}`);
+    return r;
+  })
+  .catch((e) => {
+    log.error(`${msg.type} could not reach Morrow: ${e.message}`);
+    return { ok: false, error: e.message };
+  });
 
 function threadLink(threadId, account) {
   const u = account ? `?authuser=${encodeURIComponent(account)}` : '';
@@ -73,11 +85,21 @@ const colorOf = (status) => ui.settings.statusLabels[status]?.color || 'var(--mu
 
 // ---------- Notices and the undo toast ----------
 
+// Puts the log on the clipboard, for sending to whoever is helping.
+async function copyLogs() {
+  const res = await send({ type: 'logs' });
+  if (!res?.ok) return toast('Morrow could not read its log');
+  await navigator.clipboard.writeText(res.text);
+  toast('Logs copied. Paste them into a message.');
+}
+
 function showNotice(text, button, kind = 'error') {
   const notice = $('#notice');
   notice.hidden = false;
   notice.className = `notice ${kind}`;
-  notice.replaceChildren(...[el('p', {}, text), button].filter(Boolean));
+  const copy = kind === 'error' ? el('button', { type: 'button', class: 'link copy-logs', onclick: copyLogs }, 'Copy logs') : null;
+  const actions = [button, copy].filter(Boolean);
+  notice.replaceChildren(...[el('p', {}, text), actions.length ? el('div', { class: 'notice-actions' }, ...actions) : null].filter(Boolean));
   if (ui.view) toast(text);
 }
 
@@ -628,6 +650,7 @@ function renderPage() {
   const { settings, state } = ui;
   const nextRun = settings.paused ? 0 : ui.status?.nextRun || 0;
   $('#date').textContent = new Date().toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long' });
+  drawAvatar();
   $('#notice').hidden = true;
 
   if (!ready()) {
@@ -643,6 +666,7 @@ function renderPage() {
   $('#chat').hidden = false;
 
   if (state.needsAuth) showNotice('Gmail needs you to sign in again.', el('button', { onclick: () => chrome.runtime.openOptionsPage() }, 'Reconnect Gmail'));
+  else if (/slow down/i.test(state.lastError || '')) showNotice(state.lastError, null, 'info');
   else if (state.lastError) showNotice(`The last check stopped: ${state.lastError}`);
   else if (settings.provider === 'ollama' && isSmallModel(settings.ollamaModel)) {
     showNotice(`${settings.ollamaModel} is a very small model, so labels and drafts will be rough. Pick a bigger one, such as qwen2.5:3b, in Settings.`, el('button', { onclick: () => chrome.runtime.openOptionsPage() }, 'Open settings'), '');
@@ -761,7 +785,20 @@ $('#sort').onclick = async () => {
   ui.sorting = false;
   await load();
   if (res && !res.ok && res.error) showNotice(res.error);
+  else if (res?.ok) toast(res.sorted ? `Sorted ${plural(res.sorted, 'email')}${res.drafts ? `, ${plural(res.drafts, 'draft')} ready` : ''}` : 'All caught up. Nothing new to sort.');
 };
+
+// The account's avatar opens Settings.
+const GEAR = document.querySelector('#settings')?.innerHTML || '';
+function drawAvatar() {
+  const { settings } = ui;
+  const name = displayName(settings);
+  const b = $('#settings');
+  if (settings.account) b.replaceChildren(avatarEl(document, { name, email: settings.account, size: 30 }));
+  else b.innerHTML = GEAR;
+  b.classList.toggle('has-avatar', !!settings.account);
+  b.title = settings.account ? `${name || settings.account}: Settings` : 'Settings';
+}
 
 // Replays a short entrance on a part of the page, for changes the person asked for.
 function animateIn(node) {

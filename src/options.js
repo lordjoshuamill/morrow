@@ -2,6 +2,11 @@ import { withDefaults, MODELS, SWATCHES, PROVIDERS, STATUS_KEYS, VOICE_PRESETS, 
 import { listOllamaModelInfo, pickModel, isSmallModel, SUGGESTED_MODELS, pullOllamaModel } from './lib/providers/ollama.js';
 import { chromeAIStatus, chromeAIOptions } from './lib/providers/chromeai.js';
 import { monthlyEstimate, formatUSD } from './lib/cost.js';
+import { avatarEl, displayName } from './lib/avatar.js';
+import { makeLogger, catchUncaught } from './lib/log.js';
+
+const log = makeLogger('settings');
+catchUncaught(window, log);
 
 const $ = (s) => document.querySelector(s);
 const el = (tag, attrs = {}, ...kids) => {
@@ -385,7 +390,14 @@ async function connect(button) {
 
 async function renderAccount() {
   const done = !!settings.account;
+  const name = displayName(settings);
   $('#accountLine').textContent = done ? `Connected as ${settings.account}` : 'Not connected';
+  $('#accountName').textContent = done ? name || settings.account : 'Not connected';
+  $('#accountEmail').textContent = done ? settings.account : 'Connect Gmail to start';
+  $('#accountDot').classList.toggle('on', done && !state.needsAuth);
+  $('#accountDot').title = !done ? 'Not connected' : state.needsAuth ? 'Needs you to sign in again' : 'Connected';
+  $('#accountAvatar').replaceChildren(avatarEl(document, { name, email: settings.account, size: 40 }));
+  $('#accountAvatarBig').replaceChildren(avatarEl(document, { name, email: settings.account, size: 44 }));
   $('#connectBtn').textContent = done ? 'Reconnect' : 'Connect Gmail';
   if (state?.spentToday) $('#spent').textContent = `Spent today: about ${formatUSD(state.spentToday)} on ${plural(state.usedToday, 'email')}.`;
   $('#importLine').textContent = importText(state.import);
@@ -405,7 +417,7 @@ async function init() {
 
   bindText('anthropicKey', () => settings.anthropicKey, (v) => { settings.anthropicKey = v.trim(); checkAI(); });
   bindText('googleClientId', () => settings.googleClientId, (v) => { settings.googleClientId = v.trim(); });
-  for (const k of ['name', 'signOff', 'notes', 'sample']) bindText(`v_${k}`, () => settings.voice[k], (v) => { settings.voice[k] = v; renderSetup(); });
+  for (const k of ['name', 'signOff', 'notes', 'sample']) bindText(`v_${k}`, () => settings.voice[k], (v) => { settings.voice[k] = v; renderSetup(); if (k === 'name') renderAccount(); });
   bindText('instructions', () => settings.instructions.join('\n'), (v) => { settings.instructions = v.split('\n').map((x) => x.trim()).filter(Boolean); });
 
   $('#connectBtn').onclick = (e) => connect(e.currentTarget);
@@ -485,9 +497,27 @@ async function init() {
     if (innerHeight + scrollY >= document.documentElement.scrollHeight - 2) current = sections[sections.length - 1];
     links.forEach((a) => a.classList.toggle('on', a.getAttribute('href') === `#${current?.id}`));
   };
-  addEventListener('scroll', mark, { passive: true });
+  // A link that was just clicked stays chosen, even when the page can't scroll its section to the top.
+  let pinned = 0;
+  links.forEach((a) => a.addEventListener('click', () => {
+    pinned = Date.now();
+    links.forEach((x) => x.classList.toggle('on', x === a));
+  }));
+  addEventListener('wheel', () => (pinned = 0), { passive: true });
+  addEventListener('keydown', () => (pinned = 0));
+  addEventListener('mousedown', () => (pinned = 0));
+  addEventListener('touchmove', () => (pinned = 0), { passive: true });
+  addEventListener('scroll', () => { if (!pinned) mark(); }, { passive: true });
   addEventListener('resize', mark);
   mark();
+  const pinHash = () => {
+    const opened = links.find((a) => a.getAttribute('href') === location.hash);
+    if (!opened) return;
+    pinned = Date.now();
+    links.forEach((x) => x.classList.toggle('on', x === opened));
+  };
+  addEventListener('hashchange', pinHash);
+  pinHash();
 }
 
 // Start over: the user picks what to undo and confirms before anything is deleted.
@@ -572,4 +602,42 @@ function bindPull() {
   if (!$('#pullList').children.length) drawPullList([]);
 }
 
-init().then(() => { bindStartOver(); bindPull(); }, () => { bindStartOver(); bindPull(); });
+const afterInit = () => { bindStartOver(); bindPull(); bindLogs(); };
+init().then(afterInit, (e) => { log.error('Settings failed to load', e?.stack || String(e)); afterInit(); });
+
+// Logs: shown here, copied or downloaded as text for whoever is helping.
+async function loadLogs() {
+  const res = await send({ type: 'logs' });
+  if (!res?.ok) {
+    $('#logView').textContent = res?.error || 'Morrow could not read its log.';
+    return '';
+  }
+  const lines = res.text.split('\n');
+  $('#logView').textContent = lines.slice(-60).join('\n');
+  $('#logView').scrollTop = $('#logView').scrollHeight;
+  $('#logCount').textContent = res.count ? plural(res.count, 'entry', 'entries') : 'Nothing logged yet';
+  return res.text;
+}
+
+function bindLogs() {
+  $('#copyLogs').onclick = async () => {
+    const text = await loadLogs();
+    if (!text) return;
+    await navigator.clipboard.writeText(text);
+    toast('Logs copied. Paste them into a message.');
+  };
+  $('#downloadLogs').onclick = async () => {
+    const text = await loadLogs();
+    if (!text) return;
+    const a = el('a', { href: URL.createObjectURL(new Blob([text], { type: 'text/plain' })), download: `morrow-logs-${new Date().toISOString().slice(0, 10)}.txt` });
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+  };
+  $('#clearLogs').onclick = async () => {
+    if (!confirm('Clear Morrow\'s log?')) return;
+    await send({ type: 'clearLogs' });
+    await loadLogs();
+    toast('Log cleared');
+  };
+  loadLogs();
+}

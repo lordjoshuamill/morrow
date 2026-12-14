@@ -1,7 +1,7 @@
 {
   "name": "morrow",
   "type": "module",
-  "version": "0.8.0",
+  "version": "0.9.0",
   "description": "Morrow: a calm Gmail assistant Chrome extension that sorts mail and drafts replies for review",
   "scripts": {
     "build": "node scripts/build.mjs",

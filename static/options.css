@@ -138,3 +138,23 @@ ol.steps > li.done::before { content: "✓"; background: var(--green); color: #f
 }
 #startOverBtn { color: var(--red); background: var(--red-soft); }
 #startOverBtn:hover:not(:disabled) { background: var(--red-soft); filter: brightness(0.97); }
+
+/* Account card at the top of the sidebar. */
+.account-card { display: flex; align-items: center; gap: 12px; padding: 12px; border-radius: 14px; background: var(--card); box-shadow: inset 0 0 0 0.5px var(--hair), 0 1px 3px rgba(0,0,0,.04); text-decoration: none; color: var(--text); transition: transform .2s var(--spring), box-shadow .2s; }
+.account-card:hover { transform: translateY(-1px); box-shadow: inset 0 0 0 0.5px var(--hair), 0 8px 24px rgba(0,0,0,.08); }
+.account-text { flex: 1; min-width: 0; display: grid; gap: 1px; }
+.account-text b { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.account-text small { color: var(--text-2); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.status-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--text-3); flex: none; }
+.status-dot.on { background: var(--green); box-shadow: 0 0 0 3px rgba(52,199,89,.18); }
+.avatar-slot { display: contents; }
+.account-row { display: flex; align-items: center; gap: 12px; font-weight: 500; }
+
+/* Sidebar items with a small coloured icon, like System Settings. */
+nav a { display: flex; align-items: center; gap: 10px; }
+.nav-ic { width: 24px; height: 24px; border-radius: 6px; display: grid; place-items: center; background: var(--c); flex: none; box-shadow: inset 0 0 0 0.5px rgba(0,0,0,.08); }
+.nav-ic svg { width: 14px; height: 14px; fill: none; stroke: #fff; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+nav a.on .nav-ic { box-shadow: 0 0 0 1.5px rgba(255,255,255,.7); }
+
+/* Logs */
+.logview { margin: 0; max-height: 260px; overflow: auto; padding: 12px 14px; border-radius: 12px; background: var(--fill); font: 11.5px/1.55 ui-monospace, "SF Mono", Menlo, Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--text-2); }

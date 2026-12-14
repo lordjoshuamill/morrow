@@ -242,3 +242,11 @@ body.full { display: grid; grid-template-columns: 248px minmax(340px, 430px) min
 .frame-wrap { margin: 0 -16px -12px; border-top: 0.5px solid var(--hair); border-radius: 0 0 14px 14px; overflow: hidden; background: #fff; }
 .email-frame { display: block; width: 100%; height: 320px; border: 0; background: #fff; transition: height .25s var(--ease); }
 .view-switch { margin-top: 10px; }
+
+/* Account avatar in the title bar, and notice actions. */
+.icon-btn.has-avatar { background: none; padding: 0; width: 32px; }
+.icon-btn.has-avatar:hover:not(:disabled) { background: none; transform: scale(1.05); }
+.notice-actions { display: flex; align-items: center; gap: 14px; margin-top: 10px; flex-wrap: wrap; }
+.notice .notice-actions button { margin-top: 0; }
+.notice.info { background: var(--accent-soft); box-shadow: none; }
+.notice p { overflow-wrap: anywhere; }

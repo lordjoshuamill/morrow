@@ -8,6 +8,10 @@ import { makeGmail as baseGmail, GmailAuthError } from './lib/gmail.js';
 import { buildAuthUrl, parseRedirect } from './lib/auth.js';
 import { makeClient, classify } from './lib/classify.js';
 import { classifyChromeAI } from './lib/providers/chromeai.js';
+import { makeLogger, catchUncaught, formatLogs, LOG_KEY } from './lib/log.js';
+
+const log = makeLogger('worker');
+catchUncaught(self, log);
 
 // Ollama refuses requests that carry a browser extension's Origin unless OLLAMA_ORIGINS is set.
 // Morrow drops that header from its own calls to Ollama on this computer, so no setup is needed.
@@ -67,12 +71,34 @@ async function chromeAIDecide(email, settings, opts) {
 
 // decide(email, { mode, instruction, previousDraft, days }) for whichever AI the user picked.
 function makeDecider(settings) {
+  return logged(settings, baseDecider(settings));
+}
+
+function baseDecider(settings) {
   if (settings.provider === 'ollama') return (email, opts = {}) => viaOffscreen('ollama-classify', email, settings, opts, 'Ollama');
   if (settings.provider === 'chrome') return (email, opts = {}) => chromeAIDecide(email, settings, opts);
   const client = makeClient(settings.anthropicKey);
   return async (email, opts = {}) => {
     const d = await classify(client, email, settings, opts);
     return { ...d, cost: costOf(settings.model, d.usage) };
+  };
+}
+
+const aiName = (s) => (s.provider === 'ollama' ? `Ollama ${s.ollamaModel || '(auto)'}` : s.provider === 'chrome' ? "Chrome's built-in AI" : `Claude ${s.model}`);
+
+// Every AI call that fails, or answers with nothing usable, goes in the log with how long it took.
+function logged(settings, decide) {
+  return async (email, opts = {}) => {
+    const started = Date.now();
+    const mode = opts.mode || 'sort';
+    try {
+      const d = await decide(email, opts);
+      if (d?.skipped) log.warn(`AI gave no usable answer (${mode})`, { ai: aiName(settings), why: d.skipped, ms: Date.now() - started });
+      return d;
+    } catch (e) {
+      log.error(`AI call failed (${mode})`, { ai: aiName(settings), error: e.message, code: e.code, status: e.status, ms: Date.now() - started });
+      throw e;
+    }
   };
 }
 
@@ -112,7 +138,12 @@ async function getToken() {
   }
 }
 
-const makeGmail = () => baseGmail(getToken, fetch, () => session.remove('auth'));
+const makeGmail = () => baseGmail(getToken, fetch, () => session.remove('auth'), {
+  onCall: (c) => c.status >= 400 && log.warn(`Gmail ${c.method} ${c.path} answered ${c.status}`, { ms: c.ms }),
+});
+
+// A failed pass, with Gmail's full answer when there is one.
+const logFailure = (what, e) => log.error(`${what} stopped: ${e.message || e}`, e.detail || e.stack || '');
 
 function costOf(model, usage = {}) {
   const m = MODELS[model];
@@ -183,8 +214,11 @@ function sortNow() {
         settings.aliases = await makeGmail().listOwnAddresses().catch(() => []);
         await local.set({ settings: { ...(await getSettings()), aliases: settings.aliases } });
       }
+      const started = Date.now();
       const out = await runCycle({ gmail: makeGmail(), decide: makeDecider(settings), settings, state, myEmail: myEmailOf(settings), onProgress: saver });
       state = out.state;
+      log.info(`Check done: ${out.results.length} sorted, ${out.drafts} drafts, ${out.waiting} waiting`, { ms: Date.now() - started, ai: aiName(settings) });
+      if (out.error) logFailure('Check', out.error);
       state.waitingCount = out.waiting;
       const startOfDay = new Date().setHours(0, 0, 0, 0);
       state.runs = [...(state.runs || []).filter((r) => r.at >= startOfDay), { at: Date.now(), sorted: out.results.length, drafts: out.drafts }];
@@ -201,6 +235,7 @@ function sortNow() {
       }
       return { ok: !out.error, error: state.lastError, sorted: out.results.length, drafts: out.drafts, followUps: out.followUps.length };
     } catch (e) {
+      logFailure('Check', e);
       state.lastError = String(e.message || e);
       state.needsAuth = e instanceof GmailAuthError;
       await setState(state);
@@ -221,10 +256,13 @@ function importNow() {
     try {
       const out = await importStep({ gmail: makeGmail(), decide: makeDecider(settings), settings, state, myEmail: myEmailOf(settings), onProgress: saver });
       state = out.state;
+      log.info(`Older mail: ${out.results.length} sorted, ${state.import?.done || 0} of about ${state.import?.total || 0}`);
+      if (out.error) logFailure('Sorting older mail', out.error);
       await finish(state, out.results.filter((r) => r.draftId).length, out.error);
       if (!state.import.active) chrome.alarms.clear('import');
       return { ok: !out.error, error: state.lastError, import: state.import };
     } catch (e) {
+      logFailure('Sorting older mail', e);
       state.lastError = String(e.message || e);
       state.needsAuth = e instanceof GmailAuthError;
       await setState(state);
@@ -321,6 +359,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, reply) => {
         const settings = await getSettings();
         const aliases = await makeGmail().listOwnAddresses().catch(() => []);
         await local.set({ settings: { ...settings, account: p.emailAddress, aliases } });
+        log.info(`Gmail connected as ${p.emailAddress}`);
         const state = await getState();
         await setState({ ...state, needsAuth: false, lastError: '' });
         // After the first connect, start sorting the mail already in the inbox.
@@ -394,6 +433,26 @@ chrome.runtime.onMessage.addListener((msg, _sender, reply) => {
       }
       case 'keepalive':
         return { ok: true };
+      case 'logs': {
+        await log.flush();
+        const settings = await getSettings();
+        const state = await getState();
+        const { [LOG_KEY]: logs = [] } = await local.get(LOG_KEY);
+        const text = formatLogs(logs, {
+          version: chrome.runtime.getManifest().version,
+          browser: navigator.userAgent,
+          ai: aiName(settings),
+          extra: `Sorted items: ${(state.items || []).length}. Last check: ${state.lastRun ? new Date(state.lastRun).toISOString() : 'never'}. Checks every ${checkMinutes(settings)} min${settings.paused ? ' (paused)' : ''}. Older mail: ${state.import ? `${state.import.done}/${state.import.total}${state.import.active ? ' running' : ''}` : 'none'}.`,
+        });
+        return { ok: true, text, count: logs.length };
+      }
+      case 'clearLogs':
+        await local.remove(LOG_KEY);
+        return { ok: true };
+      case 'log':
+        // A page reports something for the log. Only its own short text is kept, masked.
+        log[msg.level === 'error' ? 'error' : msg.level === 'warn' ? 'warn' : 'info'](`${String(msg.where || 'page').slice(0, 20)}: ${String(msg.msg || '').slice(0, 300)}`, msg.detail);
+        return { ok: true };
       case 'seen': {
         const state = await getState();
         state.unseen = 0;
@@ -410,6 +469,9 @@ chrome.runtime.onMessage.addListener((msg, _sender, reply) => {
     }
   })()
     .then(reply)
-    .catch((e) => reply({ ok: false, error: String(e.message || e) }));
+    .catch((e) => {
+      log.error(`${msg?.type || 'message'} failed: ${e.message || e}`, e.detail || e.stack || '');
+      reply({ ok: false, error: String(e.message || e) });
+    });
   return true;
 });
