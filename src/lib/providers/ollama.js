@@ -66,15 +66,27 @@ export const isSmallModel = (model) => {
   return b > 0 && b < SMALL_MODEL_B;
 };
 
+// A question about the inbox reads a list of up to this many emails, which needs a bigger context.
+export const OLLAMA_ASK_ITEMS = 40;
+
 export function buildOllamaRequest(email, settings, opts = {}) {
-  const p = buildPrompt(email, settings, opts);
+  const ask = opts.mode === 'ask';
+  const p = buildPrompt(email, settings, ask ? { ...opts, maxItems: Math.min(opts.maxItems || OLLAMA_ASK_ITEMS, OLLAMA_ASK_ITEMS) } : opts);
   return {
     model: settings.ollamaModel,
-    stream: false,
-    format: p.schema,
-    options: { temperature: 0.2 },
+    // Streaming makes Ollama answer at once and keep sending, so slow computers don't hit Chrome's
+    // 30-second wait limit for a first reply.
+    stream: true,
+    keep_alive: '30m',
+    // A second try at a question goes without the JSON format, because some small models stall in it.
+    ...(opts.plain ? {} : { format: p.schema }),
+    // A cap on length and a nudge against repeating keep small local models from looping. Questions get
+    // more room and no repeat penalty, which can push a model off the JSON it is writing.
+    options: ask
+      ? { temperature: 0.2, num_predict: 900, num_ctx: 8192 }
+      : { temperature: 0.2, num_predict: 700, repeat_penalty: 1.15 },
     messages: [
-      { role: 'system', content: p.system },
+      { role: 'system', content: opts.plain ? `${p.system}\nReply with only the answer, in plain text. No JSON.` : p.system },
       { role: 'user', content: p.user },
     ],
   };
@@ -93,13 +105,113 @@ export async function classifyOllama(email, settings, fetchImpl = fetch, opts = 
     res = await fetchImpl(`${base}/api/chat`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(buildOllamaRequest(email, settings, opts)),
+      body: JSON.stringify(buildOllamaRequest(trimForLocal(email), settings, opts)),
     });
   } catch {
     throw new OllamaError('Ollama is not running on this computer', 'not_running');
   }
   if (res.status === 403) throw new OllamaError('Ollama is blocking Morrow. Set OLLAMA_ORIGINS to chrome-extension://* and restart Ollama', 'blocked');
   if (!res.ok) throw new OllamaError(`Ollama answered ${res.status}: ${(await res.text()).slice(0, 120)}`, 'http', res.status === 404 ? 503 : res.status);
-  const j = await res.json();
-  return parseDecision(j.message?.content || '', settings, opts.mode || 'sort');
+  const mode = opts.mode || 'sort';
+  const d = parseDecision(await readOllamaText(res), settings, mode, mode === 'ask' ? { ...opts, maxItems: Math.min(opts.maxItems || OLLAMA_ASK_ITEMS, OLLAMA_ASK_ITEMS) } : opts);
+  if (mode === 'ask' && !d.answer && !opts.plain) return classifyOllama(email, settings, fetchImpl, { ...opts, plain: true });
+  return d;
+}
+
+// Local models are slow on long input, so they read less of each email.
+export const OLLAMA_MAX_BODY = 3000;
+export function trimForLocal(email) {
+  return { ...(email || {}), body: String(email?.body || '').slice(0, OLLAMA_MAX_BODY) };
+}
+
+// Reads Ollama's reply: one JSON object per line when streaming, or a single object.
+export async function readOllamaText(res) {
+  const raw = await res.text();
+  let out = '';
+  for (const line of raw.split('\n')) {
+    const t = line.trim();
+    if (!t) continue;
+    let j;
+    try {
+      j = JSON.parse(t);
+    } catch {
+      continue;
+    }
+    // A failure on one email (the model looped or ran out of room) skips that email, not the whole check.
+    if (j.error) throw new OllamaError(`Ollama: ${String(j.error).slice(0, 160)}`, 'model', 500);
+    out += j.message?.content || '';
+  }
+  return out;
+}
+
+// Models Morrow suggests, smallest first. None are Meta models.
+export const SUGGESTED_MODELS = [
+  { name: 'qwen2.5:3b', size: '1.9 GB', note: 'Light and quick. Fine without a graphics card.' },
+  { name: 'gemma3:4b', size: '3.3 GB', note: 'Natural drafts. Best pick for most graphics cards.' },
+  { name: 'qwen2.5:7b', size: '4.7 GB', note: 'Sharper sorting. Needs about 6 GB of graphics memory.' },
+];
+
+export const validModelName = (name) => /^[a-z0-9][a-z0-9._\-/]*(:[a-z0-9._-]+)?$/i.test(String(name || '').trim());
+
+// Ask Ollama on this computer to download a model, reporting progress as it goes.
+// onProgress gets { status, completed, total, percent }.
+// Pass an AbortSignal to pause: Ollama keeps what it downloaded and carries on from there next time.
+export async function pullOllamaModel(baseUrl = DEFAULT_OLLAMA_URL, name, onProgress = () => {}, fetchImpl = fetch, signal = undefined) {
+  const model = String(name || '').trim();
+  if (!validModelName(model)) throw new OllamaError('That model name doesn’t look right', 'name', 400);
+  if (isMetaModel(model)) throw new OllamaError('Morrow does not use Meta models', 'meta', 400);
+  let res;
+  try {
+    res = await fetchImpl(`${baseUrl}/api/pull`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ model, stream: true }),
+      signal,
+    });
+  } catch (e) {
+    if (signal?.aborted) throw new OllamaError('Download paused', 'paused');
+    throw new OllamaError('Ollama is not running on this computer', 'not_running');
+  }
+  if (res.status === 403) throw new OllamaError('Ollama is blocking Morrow. Set OLLAMA_ORIGINS to chrome-extension://* and restart Ollama', 'blocked');
+  if (!res.ok) throw new OllamaError(`Ollama answered ${res.status}: ${(await res.text()).slice(0, 120)}`, 'http', res.status);
+  const handle = (line) => {
+    const t = line.trim();
+    if (!t) return null;
+    let j;
+    try {
+      j = JSON.parse(t);
+    } catch {
+      return null;
+    }
+    if (j.error) throw new OllamaError(`Ollama: ${String(j.error).slice(0, 160)}`, 'pull', 500);
+    const percent = j.total ? Math.min(100, Math.round(((j.completed || 0) / j.total) * 100)) : null;
+    onProgress({ status: j.status || '', completed: j.completed || 0, total: j.total || 0, percent });
+    return j.status;
+  };
+  let last = '';
+  if (res.body?.getReader) {
+    const reader = res.body.getReader();
+    const dec = new TextDecoder();
+    let buf = '';
+    for (;;) {
+      let chunk;
+      try {
+        chunk = await reader.read();
+      } catch (e) {
+        if (signal?.aborted) throw new OllamaError('Download paused', 'paused');
+        throw e;
+      }
+      const { value, done } = chunk;
+      if (done) break;
+      buf += dec.decode(value, { stream: true });
+      const lines = buf.split('\n');
+      buf = lines.pop();
+      for (const l of lines) last = handle(l) || last;
+    }
+    last = handle(buf) || last;
+  } else {
+    for (const l of (await res.text()).split('\n')) last = handle(l) || last;
+  }
+  if (last !== 'success') throw new OllamaError('The download stopped before it finished. Try again', 'pull', 500);
+  return model;
 }

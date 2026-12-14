@@ -4,7 +4,7 @@ import { chromium } from 'playwright';
 import { readFileSync } from 'node:fs';
 
 const logo = (f) => readFileSync(`brand/logo/${f}`, 'utf8');
-const font = `@font-face{font-family:"Instrument Sans";src:url(data:font/woff2;base64,${readFileSync('static/fonts/InstrumentSans.woff2').toString('base64')}) format("woff2");font-weight:400 700}`;
+const font = `@font-face{font-family:"Instrument Sans";src:url(data:font/woff2;base64,${readFileSync('brand/fonts/InstrumentSans.woff2').toString('base64')}) format("woff2");font-weight:400 700}`;
 const browser = await chromium.launch({ executablePath: process.env.CHROME, args: ['--no-sandbox', '--allow-file-access-from-files'] });
 const page = await browser.newPage();
 

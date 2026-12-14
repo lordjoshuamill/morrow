@@ -1,4 +1,5 @@
 import { BUILT_IN_CLIENT_ID } from '../config.js';
+import { normalizePerson } from './people.js';
 
 export const VERSION = 4;
 
@@ -61,14 +62,22 @@ export const DEFAULTS = {
   instructions: [],
   // Filters: { field: 'from' | 'subject' | 'any', contains, target: 'status:todo' | 'smart:<name>' }
   rules: [],
+  people: [],
   voice: { preset: 'friendly', name: '', signOff: '', notes: '', sample: '' },
   everyMinutes: 0, // 0 means the provider's default
   importDays: 30,
   followUps: true,
   followUpDays: 3,
   digestTime: '07:30',
+  // One AI sentence on top of the morning brief.
+  briefAI: true,
   dailyCap: 60,
   paused: false,
+  // Google apps the user turned on in Settings, and the scopes Google granted at the last sign-in.
+  googleApps: { calendar: false, contacts: false, drive: false },
+  googleScopes: [],
+  profile: { name: '', photo: '' },
+  imageSenders: [],
 };
 
 const OLD_DEFAULT_LABELS = ['important', 'clients', 'money', 'updates', 'newsletters', 'notifications'];
@@ -119,7 +128,12 @@ export function withDefaults(saved = {}) {
     smartLabels: Array.isArray(s.smartLabels) ? s.smartLabels : clone(DEFAULT_SMART_LABELS),
     instructions: Array.isArray(s.instructions) ? s.instructions.filter((x) => String(x).trim()) : [],
     rules: Array.isArray(s.rules) ? s.rules : [],
+    people: Array.isArray(s.people) ? s.people.map(normalizePerson).filter((r) => r.match) : [],
     voice: { ...DEFAULTS.voice, ...(s.voice || {}) },
+    googleApps: { ...DEFAULTS.googleApps, ...(s.googleApps && typeof s.googleApps === 'object' ? s.googleApps : {}) },
+    googleScopes: Array.isArray(s.googleScopes) ? s.googleScopes.filter((x) => typeof x === 'string') : [],
+    imageSenders: Array.isArray(s.imageSenders) ? [...new Set(s.imageSenders.filter((x) => typeof x === 'string' && x.includes('@')).map((x) => x.trim().toLowerCase()))].slice(-300) : [],
+    profile: { name: String(s.profile?.name || ''), photo: /^https:\/\//.test(s.profile?.photo || '') ? s.profile.photo : '' },
   };
 }
 

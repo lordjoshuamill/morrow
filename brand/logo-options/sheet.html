@@ -1,0 +1,20 @@
+<!doctype html><meta charset="utf-8"><style>
+body{margin:0;font:15px/1.4 -apple-system,"Segoe UI",Inter,system-ui,sans-serif;background:#f5f5f7;color:#1d1d1f;padding:40px;width:1120px}
+h1{font-size:28px;margin:0 0 6px;letter-spacing:-.02em}p.sub{color:#6e6e73;margin:0 0 28px}
+.grid{display:grid;grid-template-columns:repeat(4,1fr);gap:18px}
+.card{background:#fff;border-radius:22px;padding:22px;box-shadow:0 1px 3px rgba(0,0,0,.06)}
+.card h2{font-size:17px;margin:14px 0 4px}.card p{margin:0;color:#6e6e73;font-size:13px}
+.big{width:128px;height:128px;display:block;filter:drop-shadow(0 10px 22px rgba(0,0,0,.18))}
+.row{display:flex;align-items:center;gap:14px;margin-top:16px}.row img{display:block}
+.dark{background:#1c1c1e;border-radius:12px;padding:10px;display:flex;gap:10px;align-items:center}
+.tag{display:inline-block;font-size:11px;font-weight:600;padding:3px 8px;border-radius:999px;background:#e8f0fe;color:#0071e3;margin-top:8px}
+</style>
+<h1>Morrow logo options</h1><p class="sub">Each shown as the app icon, at toolbar sizes, and on a dark background.</p>
+<div class="grid" id="g"></div>
+<script>
+const opts=[['a-dawn','A. Dawn','A sharper take on today\'s sunrise: the sun over a horizon, like mail cleared by morning.','Closest to now'],
+['b-envelope','B. Sunrise mail','An envelope with the sun rising over it. Warm and friendly, says email at a glance.',''],
+['c-monogram','C. M at dawn','An M made of two soft arches with a small sun above. Calm, premium, dark like a pro app.',''],
+['d-sorted','D. Sorted','Three lines getting shorter, like an inbox being sorted, with a sun dot. Says what it does.','']];
+for(const [f,t,d,tag] of opts){g.insertAdjacentHTML('beforeend',`<div class="card"><img class="big" src="${f}.svg"><h2>${t}</h2><p>${d}</p>${tag?`<span class="tag">${tag}</span>`:''}<div class="row"><img src="${f}.svg" width="32"><img src="${f}.svg" width="24"><img src="${f}.svg" width="16"><span class="dark"><img src="${f}.svg" width="28"><img src="${f}.svg" width="16"></span></div></div>`)}
+</script>

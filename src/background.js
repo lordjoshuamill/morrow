@@ -1,36 +1,114 @@
+import { openApp } from './lib/app.js';
 import { withDefaults, MODELS, aiReady, clientIdOf, checkMinutes } from './lib/settings.js';
 import { runCycle, freshState } from './lib/run.js';
 import { startImport, importStep } from './lib/importer.js';
-import { redraft, draftReply, learnStyle } from './lib/drafts.js';
+import { redraft, draftReply, saveDraft, learnStyle } from './lib/drafts.js';
+import { readEmail, markOpened, setStatus, archive, unarchive, markDone, summarize, ask } from './lib/inbox.js';
+import { removeDrafts, clearLabels } from './lib/cleanup.js';
+import { snooze, unsnooze, wakeDue } from './lib/snooze.js';
+import { normalizePerson } from './lib/people.js';
 import { makeGmail as baseGmail, GmailAuthError } from './lib/gmail.js';
-import { buildAuthUrl, parseRedirect } from './lib/auth.js';
+import { buildAuthUrl, parseRedirect, scopesFor, silentScopes, appsGranted, appOn, APP_KEYS, GOOGLE_APPS, SCOPE, PROFILE_SCOPE, hasProfile } from './lib/auth.js';
+import { makeWorkspace } from './lib/workspace.js';
+import { makeTimeFinder, withTimes, asksCalendar, eventLine, userZone } from './lib/calendar.js';
+import { sanitizeTags } from './lib/tags.js';
 import { makeClient, classify } from './lib/classify.js';
-import { classifyOllama } from './lib/providers/ollama.js';
 import { classifyChromeAI } from './lib/providers/chromeai.js';
+import { makeLogger, catchUncaught, formatLogs, LOG_KEY } from './lib/log.js';
+
+const log = makeLogger('worker');
+catchUncaught(self, log);
+
+// Ollama refuses requests that carry a browser extension's Origin unless OLLAMA_ORIGINS is set.
+// Morrow drops that header from its own calls to Ollama on this computer, so no setup is needed.
+// The rule matches only requests Morrow itself makes, so websites stay blocked by Ollama as before.
+const OLLAMA_RULE_ID = 1;
+async function allowOllama() {
+  await chrome.declarativeNetRequest.updateDynamicRules({
+    removeRuleIds: [OLLAMA_RULE_ID],
+    addRules: [
+      {
+        id: OLLAMA_RULE_ID,
+        priority: 1,
+        action: { type: 'modifyHeaders', requestHeaders: [{ header: 'origin', operation: 'remove' }] },
+        condition: {
+          regexFilter: '^http://(localhost|127\\.0\\.0\\.1):11434/',
+          initiatorDomains: [chrome.runtime.id],
+          resourceTypes: ['xmlhttprequest', 'other'],
+        },
+      },
+    ],
+  });
+}
+allowOllama().catch(() => {});
+
+// The account and its send-as aliases, so mail the user sent from another address isn't sorted.
+const myEmailOf = (s) => [s.account, ...(s.aliases || [])].filter(Boolean).join(',');
+
+let offscreenReady = null;
+async function ensureOffscreen() {
+  if (await chrome.offscreen.hasDocument?.()) return;
+  offscreenReady ||= chrome.offscreen
+    .createDocument({
+      url: 'offscreen.html',
+      reasons: ['DOM_PARSER'],
+      justification: 'Run the AI that sorts email without the service worker timing out',
+    })
+    .catch((e) => {
+      if (!/single offscreen/i.test(String(e?.message))) throw e;
+    })
+    .finally(() => (offscreenReady = null));
+  await offscreenReady;
+}
+
+// Run an AI call in the hidden page, where a slow model can't get the worker stopped.
+async function viaOffscreen(type, email, settings, opts, what) {
+  await ensureOffscreen();
+  const res = await chrome.runtime.sendMessage({ target: 'offscreen', type, email, settings, opts });
+  if (!res?.ok) throw Object.assign(new Error(res?.error || `${what} didn't answer`), { status: res?.status, code: res?.code });
+  return res.d;
+}
 
 // Chrome's model may not be exposed to service workers, so fall back to a hidden page.
 async function chromeAIDecide(email, settings, opts) {
   if ('LanguageModel' in self) return classifyChromeAI(email, settings, self.LanguageModel, opts);
-  if (!(await chrome.offscreen.hasDocument?.())) {
-    await chrome.offscreen.createDocument({
-      url: 'offscreen.html',
-      reasons: ['DOM_PARSER'],
-      justification: "Run Chrome's on-device language model to sort email",
-    });
-  }
-  const res = await chrome.runtime.sendMessage({ target: 'offscreen', type: 'chromeai-classify', email, settings, opts });
-  if (!res?.ok) throw Object.assign(new Error(res?.error || "Chrome's built-in AI didn't answer"), { status: res?.status });
-  return res.d;
+  return viaOffscreen('chromeai-classify', email, settings, opts, "Chrome's built-in AI");
 }
 
 // decide(email, { mode, instruction, previousDraft, days }) for whichever AI the user picked.
 function makeDecider(settings) {
-  if (settings.provider === 'ollama') return (email, opts = {}) => classifyOllama(email, settings, fetch, opts);
+  return withTimes(logged(settings, baseDecider(settings)), {
+    enabled: () => appOn(settings, 'calendar'),
+    finder: timeFinder(),
+    onError: (e) => log.warn(`Free times skipped: ${e.message}`, { app: 'calendar', status: e.status }),
+  });
+}
+
+function baseDecider(settings) {
+  if (settings.provider === 'ollama') return (email, opts = {}) => viaOffscreen('ollama-classify', email, settings, opts, 'Ollama');
   if (settings.provider === 'chrome') return (email, opts = {}) => chromeAIDecide(email, settings, opts);
   const client = makeClient(settings.anthropicKey);
   return async (email, opts = {}) => {
     const d = await classify(client, email, settings, opts);
     return { ...d, cost: costOf(settings.model, d.usage) };
+  };
+}
+
+const aiName = (s) => (s.provider === 'ollama' ? `Ollama ${s.ollamaModel || '(auto)'}` : s.provider === 'chrome' ? "Chrome's built-in AI" : `Claude ${s.model}`);
+
+// Every AI call that fails, or answers with nothing usable, goes in the log with how long it took.
+function logged(settings, decide) {
+  return async (email, opts = {}) => {
+    const started = Date.now();
+    const mode = opts.mode || 'sort';
+    try {
+      const d = await decide(email, opts);
+      if (d?.skipped) log.warn(`AI gave no usable answer (${mode})`, { ai: aiName(settings), why: d.skipped, ms: Date.now() - started });
+      return d;
+    } catch (e) {
+      log.error(`AI call failed (${mode})`, { ai: aiName(settings), error: e.message, code: e.code, status: e.status, ms: Date.now() - started });
+      throw e;
+    }
   };
 }
 
@@ -41,23 +119,83 @@ const getSettings = async () => withDefaults((await local.get('settings')).setti
 const getState = async () => ({ ...freshState(), ...((await local.get('state')).state || {}) });
 const setState = (state) => local.set({ state });
 
-async function authFlow(interactive) {
+// Interactive sign-in asks for Gmail plus every Google app the user turned on. The quiet refresh
+// asks for exactly what Google granted last time, so background sorting never needs a click.
+async function authFlow(interactive, scopes) {
   const s = await getSettings();
-  const url = buildAuthUrl({
-    clientId: clientIdOf(s),
-    redirectUri: chrome.identity.getRedirectURL(),
-    interactive,
-    loginHint: s.account,
-  });
-  const redirect = await chrome.identity.launchWebAuthFlow({
-    url,
-    interactive,
-    // Let Google's silent prompt=none redirect finish before giving up.
-    ...(interactive ? {} : { abortOnLoadForNonInteractive: false, timeoutMsForNonInteractive: 10000 }),
-  });
-  const auth = parseRedirect(redirect);
+  const want = scopes || (interactive ? scopesFor(s.googleApps) : silentScopes(s));
+  const once = async (list) => {
+    const url = buildAuthUrl({ clientId: clientIdOf(s), redirectUri: chrome.identity.getRedirectURL(), interactive, loginHint: s.account, scopes: list });
+    const redirect = await chrome.identity.launchWebAuthFlow({
+      url,
+      interactive,
+      // Let Google's silent prompt=none redirect finish before giving up.
+      ...(interactive ? {} : { abortOnLoadForNonInteractive: false, timeoutMsForNonInteractive: 10000 }),
+    });
+    return parseRedirect(redirect, Date.now(), list);
+  };
+  let auth;
+  try {
+    auth = await once(want);
+  } catch (e) {
+    // The user took an app's access away in their Google account: keep Gmail working on its own.
+    if (interactive || want.length <= 1) throw e;
+    log.warn('Quiet sign-in with Google apps failed, trying Gmail alone');
+    auth = await once([SCOPE]);
+  }
   await session.set({ auth });
+  if (hasProfile(auth.scopes) && (interactive || !s.profile?.name)) await saveProfile(auth.token);
+  const fresh = await getSettings();
+  if ((fresh.googleScopes || []).slice().sort().join() !== auth.scopes.slice().sort().join()) {
+    await local.set({ settings: { ...fresh, googleScopes: auth.scopes } });
+  }
   return auth.token;
+}
+
+// What this Google account already allowed Morrow, found without a click: after a reinstall or on
+// a second computer, Gmail, the photo and the Google apps come back without connecting again.
+// Google answers quietly only for access the user granted before; anything new still asks.
+async function detectConnection() {
+  const s = await getSettings();
+  let token = '';
+  for (const list of [[SCOPE, PROFILE_SCOPE], [SCOPE]]) {
+    try {
+      token = await authFlow(false, list);
+      break;
+    } catch { /* Not granted before, or no Google session in this browser. */ }
+  }
+  if (!token) return { ok: true, connected: false };
+  const fresh = await getSettings();
+  const granted = appsGranted(fresh.googleScopes || []);
+  const patch = {};
+  if (!fresh.account) {
+    const p = await makeGmail().profile();
+    patch.account = p.emailAddress;
+    patch.aliases = await makeGmail().listOwnAddresses().catch(() => []);
+    // A fresh install: switch back on every Google app this account already allowed.
+    patch.googleApps = Object.fromEntries(APP_KEYS.map((k) => [k, !!granted[k]]));
+    log.info(`Found an earlier Gmail connection for ${p.emailAddress}`);
+  }
+  if (Object.keys(patch).length) await local.set({ settings: { ...(await getSettings()), ...patch } });
+  const state = await getState();
+  if (state.needsAuth) await setState({ ...state, needsAuth: false, lastError: '' });
+  const now = await getSettings();
+  return { ok: true, connected: true, account: now.account, apps: now.googleApps, photo: !!now.profile?.photo, wasConnected: !!s.account };
+}
+
+// Your Google name and photo for the avatar. Only the photo's address is kept, never the image.
+async function saveProfile(token) {
+  try {
+    const res = await fetch('https://www.googleapis.com/oauth2/v3/userinfo', { headers: { Authorization: `Bearer ${token}` } });
+    if (!res.ok) return log.warn(`Google profile answered ${res.status}`);
+    const u = await res.json();
+    const photo = /^https:\/\/[a-z0-9.-]+\.googleusercontent\.com\//.test(u.picture || '') ? u.picture : '';
+    const s = await getSettings();
+    await local.set({ settings: { ...s, profile: { name: String(u.name || '').slice(0, 80), photo } } });
+    log.info(photo ? 'Google profile photo saved' : 'Google profile has no photo');
+  } catch (e) {
+    log.warn(`Google profile could not load: ${e.message}`);
+  }
 }
 
 async function getToken() {
@@ -70,7 +208,76 @@ async function getToken() {
   }
 }
 
-const makeGmail = () => baseGmail(getToken, fetch, () => session.remove('auth'));
+const makeGmail = () => baseGmail(getToken, fetch, () => session.remove('auth'), {
+  onCall: (c) => c.status >= 400 && log.warn(`Gmail ${c.method} ${c.path} answered ${c.status}`, { ms: c.ms }),
+});
+
+// Calendar, Contacts and Drive, read only. One client for the worker's life, so People's warmup runs once.
+let workspace = null;
+const makeWorkspaceClient = () => (workspace ||= makeWorkspace(getToken, fetch, () => session.remove('auth'), {
+  onCall: (c) => c.status >= 400 && log.warn(`${GOOGLE_APPS[c.app]?.name || 'Google'} ${c.method} ${c.path} answered ${c.status}`, { ms: c.ms }),
+}));
+let finder = null;
+const timeFinder = () => (finder ||= makeTimeFinder({ freeBusy: (a, b, tz) => makeWorkspaceClient().freeBusy(a, b, tz), timeZone: userZone() }));
+
+// A Workspace problem in plain words, with the Google Cloud link when an API is switched off.
+function workspaceFailure(e) {
+  if (e?.app) log.warn(`${GOOGLE_APPS[e.app]?.name || 'Google'}: ${e.message}`, { code: e.code, status: e.status });
+  // Don't keep offering times from before Calendar stopped answering.
+  if (e?.app === 'calendar') finder = null;
+  return { ok: false, error: String(e?.message || e), code: e?.code || '', link: e?.link || '', app: e?.app || '' };
+}
+
+async function needApp(key) {
+  const s = await getSettings();
+  if (!appOn(s, key)) return { ok: false, error: `Turn on ${GOOGLE_APPS[key].name} in Settings first`, code: 'off', app: key };
+  return null;
+}
+
+// Settings turned Google apps on or off. Turning one on asks Google once for its access.
+async function setGoogleApps(raw) {
+  const s = await getSettings();
+  const apps = Object.fromEntries(APP_KEYS.map((k) => [k, !!raw?.[k]]));
+  const granted = appsGranted(s.googleScopes || []);
+  const missing = APP_KEYS.filter((k) => apps[k] && !granted[k]);
+  if (missing.length) {
+    try {
+      await authFlow(true, scopesFor(apps));
+    } catch (e) {
+      log.warn(`Google sign-in for ${missing.join(', ')} did not finish: ${e.message}`);
+      const keep = { ...apps };
+      for (const k of missing) keep[k] = false;
+      await local.set({ settings: { ...(await getSettings()), googleApps: keep } });
+      return { ok: false, error: 'Google sign-in was closed, so nothing changed.', apps: keep, granted };
+    }
+  }
+  const now = await getSettings();
+  const ok = appsGranted(now.googleScopes || []);
+  // An app whose box the user left unticked on Google's screen stays off.
+  const saved = Object.fromEntries(APP_KEYS.map((k) => [k, apps[k] && ok[k]]));
+  await local.set({ settings: { ...now, googleApps: saved } });
+  finder = null;
+  const changed = APP_KEYS.filter((k) => !!s.googleApps?.[k] !== saved[k]);
+  if (changed.length) log.info(`Google apps: ${APP_KEYS.filter((k) => saved[k]).join(', ') || 'none'} on`);
+  const refused = APP_KEYS.filter((k) => apps[k] && !ok[k]);
+  return { ok: true, apps: saved, granted: ok, ...(refused.length ? { warning: `Google did not give access to ${refused.map((k) => GOOGLE_APPS[k].name).join(' and ')}. Tick its box on Google's screen to turn it on.` } : {}) };
+}
+
+// One small read per app, so Settings can say whether it works.
+async function checkGoogleApp(key) {
+  const w = makeWorkspaceClient();
+  try {
+    if (key === 'calendar') await w.freeBusy(Date.now(), Date.now() + 864e5, userZone());
+    else if (key === 'contacts') await w.searchPeople('a', 1);
+    else if (key === 'drive') await w.searchFiles('', 1);
+    return { ok: true };
+  } catch (e) {
+    return workspaceFailure(e);
+  }
+}
+
+// A failed pass, with Gmail's full answer when there is one.
+const logFailure = (what, e) => log.error(`${what} stopped: ${e.message || e}`, e.detail || e.stack || '');
 
 function costOf(model, usage = {}) {
   const m = MODELS[model];
@@ -83,6 +290,8 @@ async function schedule() {
   const s = await getSettings();
   const state = await getState();
   await chrome.alarms.clearAll();
+  // Snoozed mail comes back on time even while sorting is paused.
+  chrome.alarms.create('wake', { delayInMinutes: 1, periodInMinutes: 5 });
   if (s.paused) return;
   chrome.alarms.create('sort', { delayInMinutes: 1, periodInMinutes: checkMinutes(s) });
   if (state.import?.active) chrome.alarms.create('import', { delayInMinutes: 1, periodInMinutes: 1 });
@@ -130,14 +339,26 @@ async function finish(state, drafts, error) {
   await setBadge(state);
 }
 
+// Pause stops a pass between emails. A Sort now made while paused runs once to the end.
+const isPaused = async () => !!(await getSettings()).paused;
+
 function sortNow() {
   return exclusive(async () => {
     const settings = await getSettings();
     let state = await getState();
     if (await needsSetup(settings, state)) return { ok: false, error: state.lastError };
     try {
-      const out = await runCycle({ gmail: makeGmail(), decide: makeDecider(settings), settings, state, myEmail: settings.account, onProgress: saver });
+      if (!settings.aliases) {
+        // Connected before Morrow knew about send-as addresses: look them up once.
+        settings.aliases = await makeGmail().listOwnAddresses().catch(() => []);
+        await local.set({ settings: { ...(await getSettings()), aliases: settings.aliases } });
+      }
+      await wakeNow(state);
+      const started = Date.now();
+      const out = await runCycle({ gmail: makeGmail(), decide: makeDecider(settings), settings, state, myEmail: myEmailOf(settings), onProgress: saver, shouldStop: async () => !settings.paused && (await isPaused()) });
       state = out.state;
+      log.info(`Check done: ${out.results.length} sorted, ${out.drafts} drafts, ${out.waiting} waiting`, { ms: Date.now() - started, ai: aiName(settings) });
+      if (out.error) logFailure('Check', out.error);
       state.waitingCount = out.waiting;
       const startOfDay = new Date().setHours(0, 0, 0, 0);
       state.runs = [...(state.runs || []).filter((r) => r.at >= startOfDay), { at: Date.now(), sorted: out.results.length, drafts: out.drafts }];
@@ -154,6 +375,7 @@ function sortNow() {
       }
       return { ok: !out.error, error: state.lastError, sorted: out.results.length, drafts: out.drafts, followUps: out.followUps.length };
     } catch (e) {
+      logFailure('Check', e);
       state.lastError = String(e.message || e);
       state.needsAuth = e instanceof GmailAuthError;
       await setState(state);
@@ -170,14 +392,19 @@ function importNow() {
       chrome.alarms.clear('import');
       return { ok: true, import: state.import };
     }
+    // Paused: keep the place and carry on when sorting resumes.
+    if (settings.paused) return { ok: true, paused: true, import: state.import };
     if (await needsSetup(settings, state)) return { ok: false, error: state.lastError };
     try {
-      const out = await importStep({ gmail: makeGmail(), decide: makeDecider(settings), settings, state, myEmail: settings.account, onProgress: saver });
+      const out = await importStep({ gmail: makeGmail(), decide: makeDecider(settings), settings, state, myEmail: myEmailOf(settings), onProgress: saver, shouldStop: isPaused });
       state = out.state;
+      log.info(`Older mail: ${out.results.length} sorted, ${state.import?.done || 0} of about ${state.import?.total || 0}`);
+      if (out.error) logFailure('Sorting older mail', out.error);
       await finish(state, out.results.filter((r) => r.draftId).length, out.error);
       if (!state.import.active) chrome.alarms.clear('import');
       return { ok: !out.error, error: state.lastError, import: state.import };
     } catch (e) {
+      logFailure('Sorting older mail', e);
       state.lastError = String(e.message || e);
       state.needsAuth = e instanceof GmailAuthError;
       await setState(state);
@@ -205,6 +432,79 @@ function panelDraft(fn, args) {
   });
 }
 
+// Brings back snoozed mail that is due. Runs inside an exclusive job; changes state in place.
+async function wakeNow(state) {
+  const due = (state.items || []).some((i) => i.snoozedUntil && i.snoozedUntil <= Date.now());
+  if (!due) return [];
+  const out = await wakeDue({ gmail: makeGmail(), state });
+  Object.assign(state, out.state);
+  if (out.woke.length) {
+    log.info(`Snoozed mail back: ${out.woke.length}`);
+    state.unseen = (state.unseen || 0) + out.woke.length;
+    chrome.notifications.create(`wake-${Date.now()}`, {
+      type: 'basic',
+      iconUrl: 'icons/icon128.png',
+      title: out.woke.length === 1 ? `Back from snooze: ${out.woke[0].from}` : `${out.woke.length} emails are back from snooze`,
+      message: out.woke.length === 1 ? out.woke[0].subject || '' : 'Open Morrow to see them.',
+    });
+  }
+  return out.woke;
+}
+
+function wakeTick() {
+  return exclusive(async () => {
+    const state = await getState();
+    try {
+      const woke = await wakeNow(state);
+      if (woke.length) {
+        await setState(state);
+        await setBadge(state);
+      }
+      return { ok: true, woke: woke.length };
+    } catch (e) {
+      logFailure('Snooze wake', e);
+      return { ok: false, error: String(e.message || e) };
+    }
+  });
+}
+
+async function archiveMany(ids, undo) {
+  return exclusive(async () => {
+    const settings = await getSettings();
+    let state = await getState();
+    let done = 0;
+    for (const id of ids) {
+      try {
+        state = (await (undo ? unarchive : archive)({ gmail: makeGmail(), settings, state, id })).state;
+        done += 1;
+      } catch (e) {
+        logFailure(undo ? 'Unarchive' : 'Archive', e);
+        if (e?.status === 429) break;
+      }
+    }
+    await setState(state);
+    return { ok: done > 0 || !ids.length, done };
+  });
+}
+
+// Panel actions on one email that change Gmail labels and Morrow's list. They wait their turn
+// behind a running check so the saved state is never written twice at once.
+function panelAction(fn, args) {
+  return exclusive(async () => {
+    const settings = await getSettings();
+    const out = await fn({ gmail: makeGmail(), settings, state: await getState(), ...args });
+    await setState(out.state);
+    return { ok: true, item: out.item, prev: out.prev };
+  });
+}
+
+async function openEmail(id) {
+  const email = await readEmail(makeGmail(), id);
+  // Remembering that it was opened can wait for a running check; the email can't.
+  exclusive(async () => setState(markOpened(await getState(), id))).catch(() => {});
+  return { ok: true, email };
+}
+
 async function digest() {
   const state = await getState();
   const since = Date.now() - 24 * 3600 * 1000;
@@ -221,7 +521,7 @@ async function digest() {
 chrome.runtime.onInstalled.addListener(async ({ reason }) => {
   await chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true });
   await schedule();
-  if (reason === 'install') chrome.runtime.openOptionsPage();
+  if (reason === 'install') openApp('#welcome');
 });
 chrome.runtime.onStartup.addListener(schedule);
 
@@ -238,6 +538,7 @@ chrome.alarms.onAlarm.addListener((a) => {
   // Skip an import tick while another job is running; the next minute picks it up.
   if (a.name === 'import' && !busy) importNow();
   if (a.name === 'digest') digest();
+  if (a.name === 'wake') wakeTick();
 });
 
 chrome.notifications.onClicked.addListener(() => {
@@ -254,7 +555,9 @@ chrome.runtime.onMessage.addListener((msg, _sender, reply) => {
         await authFlow(true);
         const p = await makeGmail().profile();
         const settings = await getSettings();
-        await local.set({ settings: { ...settings, account: p.emailAddress } });
+        const aliases = await makeGmail().listOwnAddresses().catch(() => []);
+        await local.set({ settings: { ...settings, account: p.emailAddress, aliases } });
+        log.info(`Gmail connected as ${p.emailAddress}`);
         const state = await getState();
         await setState({ ...state, needsAuth: false, lastError: '' });
         // After the first connect, start sorting the mail already in the inbox.
@@ -272,9 +575,89 @@ chrome.runtime.onMessage.addListener((msg, _sender, reply) => {
       case 'importStep':
         return importNow();
       case 'redraft':
-        return panelDraft(redraft, { id: msg.id, instruction: String(msg.instruction || '').slice(0, 500) });
+        return panelDraft(redraft, { id: msg.id, instruction: String(msg.instruction || '').slice(0, 500), previous: typeof msg.previous === 'string' ? msg.previous : undefined });
       case 'draftReply':
         return panelDraft(draftReply, { id: msg.id });
+      case 'openEmail':
+        return openEmail(String(msg.id || ''));
+      case 'saveDraft':
+        return panelAction(saveDraft, { id: msg.id, text: String(msg.text ?? '') });
+      case 'setStatus':
+        return panelAction(setStatus, { id: msg.id, status: msg.status });
+      case 'archive':
+        return panelAction(archive, { id: msg.id });
+      case 'unarchive':
+        return panelAction(unarchive, { id: msg.id });
+      case 'snooze':
+        return panelAction(snooze, { id: msg.id, until: Number(msg.until) });
+      case 'unsnooze':
+        return panelAction(unsnooze, { id: msg.id });
+      case 'wake':
+        return wakeTick();
+      case 'archiveMany':
+        return archiveMany((Array.isArray(msg.ids) ? msg.ids : []).map(String).slice(0, 500), !!msg.undo);
+      case 'addPersonRule': {
+        const rule = normalizePerson(msg.rule || {});
+        if (!rule.match) return { ok: false, error: 'Type an address, a domain or a name' };
+        const settings = await getSettings();
+        const people = [...(settings.people || []).filter((r) => r.match.toLowerCase() !== rule.match.toLowerCase()), rule];
+        await local.set({ settings: { ...settings, people } });
+        log.info('People rule saved');
+        return { ok: true, rule };
+      }
+      case 'imageSender': {
+        // Remember (or forget) a sender whose pictures load without asking.
+        const email = String(msg.email || '').trim().toLowerCase();
+        if (!email.includes('@')) return { ok: false, error: 'No sender address' };
+        const settings = await getSettings();
+        const rest = (settings.imageSenders || []).filter((x) => x !== email);
+        await local.set({ settings: { ...settings, imageSenders: msg.on ? [...rest, email].slice(-300) : rest } });
+        log.info(msg.on ? 'Pictures on for a sender' : 'Pictures off for a sender');
+        return { ok: true };
+      }
+      case 'markDone':
+        return panelAction(markDone, { id: msg.id });
+      case 'summarize':
+        return exclusive(async () => {
+          const settings = await getSettings();
+          const out = await summarize({ gmail: makeGmail(), decide: makeDecider(settings), state: await getState(), id: msg.id });
+          await setState(out.state);
+          return { ok: true, summary: out.summary };
+        });
+      case 'ask':
+        return exclusive(async () => {
+          const settings = await getSettings();
+          if (!aiReady(settings)) return { ok: false, error: 'Finish setup in Settings first' };
+          const tags = sanitizeTags(msg.tags) || {};
+          // A question about the calendar gets the next few days' events: titles and times only.
+          if (appOn(settings, 'calendar') && (asksCalendar(msg.question) || tags.times?.length)) {
+            try {
+              const zone = userZone();
+              tags.events = (await makeWorkspaceClient().events(Date.now(), Date.now() + 7 * 864e5, 20)).map((e) => eventLine(e, zone));
+            } catch (e) {
+              workspaceFailure(e);
+            }
+          }
+          const out = await ask({ decide: makeDecider(settings), state: await getState(), question: msg.question, history: msg.history, tags });
+          await setState(out.state);
+          return { ok: true, answer: out.answer, itemIds: out.itemIds };
+        });
+      case 'startOver': {
+        // Started from the settings page, after the user confirms. Edited drafts are kept.
+        const out = await exclusive(async () => {
+          const settings = await getSettings();
+          let state = await getState();
+          const gmail = makeGmail();
+          const d = msg.drafts ? await removeDrafts({ gmail, state }) : { state, deleted: 0, kept: 0 };
+          state = d.state;
+          const l = msg.labels ? await clearLabels({ gmail, state, settings }) : { state, cleared: 0 };
+          state = { ...l.state, import: null, lastError: '' };
+          await setState(state);
+          return { deleted: d.deleted, kept: d.kept, cleared: l.cleared };
+        });
+        if (msg.labels && msg.resort) beginImport((await getSettings()).importDays);
+        return { ok: true, ...out };
+      }
       case 'learnStyle': {
         const out = await learnStyle({ gmail: makeGmail() });
         if (out.count) {
@@ -283,6 +666,61 @@ chrome.runtime.onMessage.addListener((msg, _sender, reply) => {
         }
         return { ok: true, ...out };
       }
+      case 'keepalive':
+        return { ok: true };
+      case 'googleApps':
+        return setGoogleApps(msg.apps);
+      case 'checkGoogleApp':
+        if (!APP_KEYS.includes(msg.app)) return { ok: false, error: 'Unknown app' };
+        return (await needApp(msg.app)) || checkGoogleApp(msg.app);
+      case 'freeTimes': {
+        const off = await needApp('calendar');
+        if (off) return off;
+        try {
+          const f = timeFinder();
+          return { ok: true, times: await f.times(Number(msg.minutes) === 60 ? 60 : 30), timeZone: f.timeZone };
+        } catch (e) {
+          return workspaceFailure(e);
+        }
+      }
+      case 'searchPeople': {
+        const off = await needApp('contacts');
+        if (off) return off;
+        try {
+          return { ok: true, people: await makeWorkspaceClient().searchPeople(String(msg.query || '').slice(0, 60), 6) };
+        } catch (e) {
+          return workspaceFailure(e);
+        }
+      }
+      case 'searchFiles': {
+        const off = await needApp('drive');
+        if (off) return off;
+        try {
+          return { ok: true, files: await makeWorkspaceClient().searchFiles(String(msg.query || '').slice(0, 60), 6) };
+        } catch (e) {
+          return workspaceFailure(e);
+        }
+      }
+      case 'logs': {
+        await log.flush();
+        const settings = await getSettings();
+        const state = await getState();
+        const { [LOG_KEY]: logs = [] } = await local.get(LOG_KEY);
+        const text = formatLogs(logs, {
+          version: chrome.runtime.getManifest().version,
+          browser: navigator.userAgent,
+          ai: aiName(settings),
+          extra: `Sorted items: ${(state.items || []).length}. Last check: ${state.lastRun ? new Date(state.lastRun).toISOString() : 'never'}. Checks every ${checkMinutes(settings)} min${settings.paused ? ' (paused)' : ''}. Older mail: ${state.import ? `${state.import.done}/${state.import.total}${state.import.active ? ' running' : ''}` : 'none'}.`,
+        });
+        return { ok: true, text, count: logs.length };
+      }
+      case 'clearLogs':
+        await local.remove(LOG_KEY);
+        return { ok: true };
+      case 'log':
+        // A page reports something for the log. Only its own short text is kept, masked.
+        log[msg.level === 'error' ? 'error' : msg.level === 'warn' ? 'warn' : 'info'](`${String(msg.where || 'page').slice(0, 20)}: ${String(msg.msg || '').slice(0, 300)}`, msg.detail);
+        return { ok: true };
       case 'seen': {
         const state = await getState();
         state.unseen = 0;
@@ -290,6 +728,17 @@ chrome.runtime.onMessage.addListener((msg, _sender, reply) => {
         await setBadge(state);
         return { ok: true };
       }
+      case 'pause': {
+        // Pause or resume all sorting: new mail and older mail. Snoozed mail still comes back on time.
+        const settings = await getSettings();
+        await local.set({ settings: { ...settings, paused: !!msg.paused } });
+        await schedule();
+        log.info(msg.paused ? 'Sorting paused' : 'Sorting resumed');
+        if (!msg.paused && (await getState()).import?.active) importNow();
+        return { ok: true, paused: !!msg.paused };
+      }
+      case 'detect':
+        return detectConnection();
       case 'status': {
         const a = await chrome.alarms.get('sort');
         return { ok: true, nextRun: a?.scheduledTime || 0, running: busy > 0 };
@@ -299,6 +748,9 @@ chrome.runtime.onMessage.addListener((msg, _sender, reply) => {
     }
   })()
     .then(reply)
-    .catch((e) => reply({ ok: false, error: String(e.message || e) }));
+    .catch((e) => {
+      log.error(`${msg?.type || 'message'} failed: ${e.message || e}`, e.detail || e.stack || '');
+      reply({ ok: false, error: String(e.message || e) });
+    });
   return true;
 });

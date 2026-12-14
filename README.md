@@ -1,6 +1,48 @@
-# Morrow
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="brand/logo/morrow-lockup-paper.png">
+    <img src="brand/logo/morrow-lockup-ink.png" alt="Morrow" width="260">
+  </picture>
+</p>
 
-Morrow is a Chrome extension that sorts your Gmail by what needs you (Needs Reply, To Do, FYI, Promotion, Waiting), adds smart labels you describe in your own words, and leaves reply and follow-up drafts, written in your voice, for you to review. It never sends anything, and it can run completely free on your own computer.
+<p align="center"><b>Your Gmail, sorted by morning.</b><br>
+A free Chrome extension that sorts your inbox by what needs you and leaves replies, written in your voice, waiting in your drafts. It never sends anything.</p>
+
+<p align="center">
+  <img src="docs/full-view-light.png" alt="Morrow's full view: mailboxes on the left, the sorted inbox in the middle, an email and its draft reply on the right" width="880">
+</p>
+
+<table>
+  <tr>
+    <td width="33%"><img src="docs/side-panel.png" alt="The side panel with today's mail sorted by status"></td>
+    <td width="33%"><img src="docs/side-panel-email.png" alt="An email open in the side panel with its summary and draft"></td>
+    <td width="33%"><img src="docs/ask.png" alt="Asking Morrow what needs you today"></td>
+  </tr>
+  <tr>
+    <td align="center"><sub>The side panel, sorted as mail arrives</sub></td>
+    <td align="center"><sub>Read, edit and redo the draft in place</sub></td>
+    <td align="center"><sub>Ask your inbox anything</sub></td>
+  </tr>
+</table>
+
+## Highlights
+
+- **A friendly welcome**: a short, step-by-step setup for Gmail, your AI, your writing style, Google apps and your inbox, then a quick tour.
+
+- **One status for every email**: Needs Reply, To Do, FYI or Promotion, plus Waiting when you wrote last. Smart labels you describe in plain words do the rest.
+- **Drafts in your voice**, saved in the thread for you to review. Tap Shorter, Warmer or Say no politely, or say what to change.
+- **A full mail view** with Apple Mail style mailboxes (Today, Drafts ready, Urgent, Snoozed, Newsletters, Done) next to the side panel.
+- **HTML emails** in a locked-down frame. Pictures stay off until you ask, or always load for senders you trust. Pictures attached inside an email show right away.
+- **Snooze, newsletters and quick actions**: snooze to later, clear newsletters in one go, and archive or mark done straight from the list.
+- **Google Calendar, Contacts and Drive** (optional, read-only): free times in drafts, and **@ tags** for people, emails, labels, files and times in chat and in drafts.
+- **One app**: Settings and the welcome open inside Morrow, the full view stays one tab, and an earlier Google connection is found by itself.
+- **Pause anything**: pause sorting (new and older mail) and model downloads, then pick up where you left off.
+- **Your Google photo** on your avatar, light and dark looks, and a log you can copy instead of taking screenshots.
+- **Free AI on your own computer** with Ollama (Qwen or Gemma) or Chrome's built-in Gemini Nano. Claude is optional and paid.
+
+<p align="center">
+  <img src="docs/full-view-dark.png" alt="The full view in dark mode" width="880">
+</p>
 
 ## Install
 
@@ -27,20 +69,20 @@ Morrow opens its settings page the first time it runs and walks you through four
 
 Morrow signs in with its own Google OAuth client, so there is no Google Cloud setup. If you'd rather use your own client, open **Advanced** under Gmail in settings: it shows the redirect URI to add to a Web application OAuth client (`https://fnjgbdkicgcibojcohcoolcnlgjmfkmb.chromiumapp.org/` for an unpacked install; the extension ID is fixed by the `key` in `static/manifest.json`). On a Google Workspace account, your admin may need to allow the app.
 
-## What it does
+<p align="center"><img src="docs/welcome.png" alt="Morrow's welcome screen for new users" width="640"></p>
 
-- **One status for every email**: `↩️ Needs Reply`, `📋 To Do`, `📌 FYI` or `🏷️ Promotion`. Threads where you sent the last message get `⏳ Waiting`, which comes off when someone replies. These are top-level Gmail labels. If labels with these names already exist (for example from another assistant), Morrow reuses them instead of making duplicates. You can rename them and change their descriptions.
-- **Smart labels** you describe in plain English. The AI adds at most one per email. The defaults are `💰 Finance & Invoices`, `📅 Calendar` and `🔔 App Notifications`; add, edit or delete your own.
-- **Drafts for Needs Reply mail**, written in your voice and saved in the thread, addressed to the sender (never to a Reply-To address). If you add the Needs Reply label to a thread yourself, Morrow drafts a reply on its next check.
-- **Follow-ups.** When nobody has answered your email after 3 days (you can change this, or turn it off), Morrow drafts one short, polite follow-up in that thread to the people you wrote to.
-- **Redo a draft** from the side panel: Shorter, More formal, Warmer, or your own instruction. Morrow replaces only drafts it made itself. To Do and FYI items have a Draft reply button.
-- **Rules in plain English** for the AI, such as "Say no politely to sales pitches" or "Anything from my bank is To Do", and free **filters** that sort mail by sender or subject without the AI.
-- **Near-real-time.** Morrow checks for new mail every 5 minutes with the free AIs and every 15 with Claude (you can pick 5, 15, 30, 60 or 120). Each check only reads mail it hasn't seen.
-- **Importing older mail** at setup, or later from **Sort older mail** under Rhythm. Mail older than a week is labeled but not drafted.
-- Urgent mail sends a notification straight away. A morning note tells you how many drafts are waiting.
-- With Claude, a daily cap limits how many emails go to the AI each day. The free options have no cap.
+Morrow opens a short welcome the first time it runs. It walks you through these steps one at a time:
 
-Morrow never sends anything. Every reply and follow-up waits in Gmail's drafts for you.
+<table>
+  <tr>
+    <td width="70%"><img src="docs/settings.png" alt="Settings inside the full view, with the sections in the left column"></td>
+    <td width="30%"><img src="docs/settings-panel.png" alt="Settings in the side panel, as a list of sections"></td>
+  </tr>
+  <tr>
+    <td align="center"><sub>Settings lives inside Morrow, in the full view</sub></td>
+    <td align="center"><sub>and in the side panel</sub></td>
+  </tr>
+</table>
 
 ## Cost
 
@@ -48,21 +90,24 @@ With Chrome's built-in AI or Ollama, Morrow costs nothing: the Gmail API and the
 
 ## Privacy
 
-- Your keys stay in `chrome.storage.local` in this browser.
-- With the free options, email text never leaves your computer. With Claude, it goes only to Anthropic's API. Morrow has no server.
-- Morrow asks Google only for the `gmail.modify` scope. It reads, labels, and saves or replaces its own drafts. There is no send code.
-- The Google OAuth client ID in `src/config.js` is public by design (it appears in every sign-in URL). It is not a secret.
+- Your settings and keys stay in `chrome.storage.local` in this browser. Morrow has no server.
+- With the free AIs, email text never leaves your computer. With Claude, it goes only to Anthropic's API.
+- Morrow asks Google for `gmail.modify` (read, label, archive when you ask, and save its own drafts) and your basic profile (name and photo for the avatar). Calendar, Contacts and Drive are off until you turn them on, and each is read-only. There is no send code.
+- HTML emails show in a sandboxed frame with no scripts, and nothing loads from outside until you ask for pictures.
+- The Google OAuth client ID in `src/config.js` is public by design. It is not a secret.
+
+The full policy is in [`store/PRIVACY.md`](store/PRIVACY.md).
 
 ## Chrome Web Store
 
-`npm run package` builds the upload file in `store/`. The listing text, permission notes and privacy policy are in `store/LISTING.md` and `store/PRIVACY.md`. `CHROME=/path/to/chrome npm run store-shots` remakes the screenshots.
+`npm run package` builds the upload file in `store/`. The listing text, permission notes and privacy policy are in `store/LISTING.md` and `store/PRIVACY.md`. `CHROME=/path/to/chrome npm run store-shots` remakes the store screenshots and the pictures in `docs/`.
 
 ## Develop
 
 ```bash
 npm test                       # build, then unit tests
 CHROME=/path/to/chrome npm run smoke   # loads dist/ unpacked in Chromium and renders both pages
-CHROME=/path/to/chrome PROVIDER=chrome npm run e2e   # sort, hand-marked draft, follow-up, import and redraft in Chromium with Gmail and the AI faked (chrome, ollama or claude)
+CHROME=/path/to/chrome PROVIDER=chrome npm run e2e   # sort, hand-marked draft, follow-up, import, redraft and the panel (open, edit and save, Ask Morrow, status, archive, inbox chat) in Chromium with Gmail and the AI faked (chrome, ollama or claude)
 ```
 
-Code layout: `src/lib` holds the logic (MIME parsing, prompts for every mode, filters, labels, reply drafts, the sort pass in `run.js`, Waiting and follow-ups in `threads.js`, importing in `importer.js`, panel drafts and style learning in `drafts.js`), `src/background.js` wires it to Chrome, `src/panel.js` and `src/options.js` are the two pages, and `static/` holds the HTML, CSS, manifest and icons.
+Code layout: `src/lib` holds the logic (MIME parsing, prompts for every mode, filters, labels, reply drafts, the sort pass in `run.js`, Waiting and follow-ups in `threads.js`, importing in `importer.js`, panel drafts, saving edits and style learning in `drafts.js`, the panel's email actions, summaries and inbox questions in `inbox.js`, and the panel's testable views in `view.js`), `src/background.js` wires it to Chrome, `src/panel.js` and `src/options.js` are the two pages, and `static/` holds the HTML, CSS, manifest and icons.

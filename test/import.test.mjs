@@ -72,3 +72,19 @@ test('a stopping error keeps the page for the next try', async () => {
   assert.equal(b.state.import.done, 20);
   assert.equal(b.state.import.pageToken, '20');
 });
+
+test('Pause stops sorting older mail between emails and resumes in the same place', async () => {
+  const gmail = inbox();
+  let state = startImport(freshState(), 30, NOW);
+  const settings = withDefaults({});
+  let n = 0;
+  // Pause after 5 emails.
+  let out = await importStep({ gmail, decide: async () => needsReply, settings, state, now: NOW, shouldStop: () => n++ >= 5 });
+  assert.equal(out.paused, true);
+  assert.equal(out.state.import.done, 5);
+  assert.equal(out.state.import.active, true);
+  // Resume: the rest of the first page, then on.
+  out = await importStep({ gmail, decide: async () => needsReply, settings, state: out.state, now: NOW });
+  assert.equal(out.state.import.done, 20);
+  assert.equal(gmail.calls.lists[1].pageToken, '');
+});

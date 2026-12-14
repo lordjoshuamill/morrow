@@ -57,10 +57,10 @@ test('with no model chosen, Ollama uses an installed one', async () => {
   await assert.rejects(classifyOllama(email, withDefaults({}), async () => new Response(JSON.stringify({ models: [] }))), /ollama pull/);
 });
 
-test('Ollama request uses the JSON schema and no streaming', async () => {
+test('Ollama request uses the JSON schema and streams', async () => {
   const s = withDefaults({ provider: 'ollama', ollamaModel: 'gemma3:4b' });
   const req = buildOllamaRequest(email, s);
-  assert.equal(req.stream, false);
+  assert.equal(req.stream, true);
   assert.deepEqual(req.format.properties.smart_label.enum, [...s.smartLabels.map((l) => l.name), 'none']);
   assert.deepEqual(buildOllamaRequest(email, s, { mode: 'followup' }).format.required, ['summary', 'draft']);
   let url;
@@ -122,4 +122,70 @@ test('Meta models are never offered or used', async () => {
   assert.deepEqual((await listOllamaModelInfo(undefined, tags)).map((m) => m.params), [4, 4]);
   assert.ok(isMetaModel('codellama:7b'));
   await assert.rejects(classifyOllama(email, withDefaults({ provider: 'ollama', ollamaModel: 'llama3.1:8b' }), tags), /Meta/);
+});
+
+test('Ollama streamed reply is joined from its lines', async () => {
+  const { readOllamaText } = await import('../src/lib/providers/ollama.js');
+  const body = ['{"message":{"content":"{\\"sta"}}', '{"message":{"content":"tus\\":1}"}}', '{"done":true}', ''].join('\n');
+  assert.equal(await readOllamaText(new Response(body)), '{"status":1}');
+  assert.equal(await readOllamaText(new Response(JSON.stringify({ message: { content: 'x' } }))), 'x');
+  await assert.rejects(readOllamaText(new Response('{"error":"model not found"}\n')), /model not found/);
+});
+
+test('a model download streams progress and needs Ollama to say success', async () => {
+  const { pullOllamaModel, SUGGESTED_MODELS } = await import('../src/lib/providers/ollama.js');
+  assert.ok(SUGGESTED_MODELS.every((m) => !isMetaModel(m.name)));
+  let sent;
+  const lines = ['{"status":"pulling manifest"}', '{"status":"pulling abc","total":200,"completed":50}', '{"status":"pulling abc","total":200,"completed":200}', '{"status":"success"}', ''].join('\n');
+  const seen = [];
+  const name = await pullOllamaModel('http://localhost:11434', 'gemma3:4b', (p) => seen.push(p.percent), async (u, init) => { sent = { u, body: JSON.parse(init.body) }; return new Response(lines); });
+  assert.equal(name, 'gemma3:4b');
+  assert.deepEqual(sent, { u: 'http://localhost:11434/api/pull', body: { model: 'gemma3:4b', stream: true } });
+  assert.deepEqual(seen, [null, 25, 100, null]);
+  await assert.rejects(pullOllamaModel(undefined, 'gemma3:4b', () => {}, async () => new Response('{"status":"pulling"}\n')), /stopped before it finished/);
+  await assert.rejects(pullOllamaModel(undefined, 'nope:1b', () => {}, async () => new Response('{"error":"pull model manifest: file does not exist"}\n')), /does not exist/);
+  await assert.rejects(pullOllamaModel(undefined, 'llama3.1:8b', () => {}, async () => assert.fail('no request for Meta models')), /Meta/);
+  await assert.rejects(pullOllamaModel(undefined, 'bad name; rm -rf', () => {}, async () => assert.fail('no request for bad names')), /doesn’t look right/);
+});
+
+test('a question to Ollama keeps a half-written answer, and retries in plain text when there is none', async () => {
+  const s = withDefaults({ provider: 'ollama', ollamaModel: 'gemma3:4b' });
+  const items = [{ id: 'm1', from: 'Ada', subject: 'Invoice', summary: 'Pay by Friday', status: 'todo', date: Date.now() }];
+  const opts = { mode: 'ask', items, question: "today's summary" };
+  const req = buildOllamaRequest({}, s, opts);
+  assert.equal(req.options.repeat_penalty, undefined);
+  assert.ok(req.options.num_predict >= 900);
+  // Cut off half way through the JSON: the answer so far is kept.
+  let d = await classifyOllama({}, s, async () => new Response(JSON.stringify({ message: { content: '{"answer": "One invoice from Ada is due Friday.", "item_ids": ["m1", "m' } })), opts);
+  assert.equal(d.answer, 'One invoice from Ada is due Friday.');
+  // Nothing usable in JSON mode: Morrow asks again without the JSON format and takes the plain answer.
+  const bodies = [];
+  d = await classifyOllama({}, s, async (u, init) => {
+    const body = JSON.parse(init.body);
+    bodies.push(body);
+    return new Response(JSON.stringify({ message: { content: body.format ? '{"answer": "", "item_ids": []}' : 'Ada wants the invoice paid by Friday.' } }));
+  }, opts);
+  assert.equal(bodies.length, 2);
+  assert.ok(bodies[0].format && !bodies[1].format);
+  assert.equal(d.answer, 'Ada wants the invoice paid by Friday.');
+});
+
+test('a model download can be paused, and says so', async () => {
+  const { pullOllamaModel } = await import('../src/lib/providers/ollama.js');
+  const ctl = new AbortController();
+  const seen = [];
+  // A stream that sends one progress line, then waits until the download is paused.
+  const fetchImpl = async (_u, init) => new Response(new ReadableStream({
+    start(c) {
+      c.enqueue(new TextEncoder().encode('{"status":"pulling","completed":40,"total":100}\n'));
+      init.signal.addEventListener('abort', () => c.error(new DOMException('aborted', 'AbortError')));
+    },
+  }));
+  const run = pullOllamaModel('http://localhost:11434', 'gemma3:4b', (p) => { seen.push(p.percent); ctl.abort(); }, fetchImpl, ctl.signal);
+  await assert.rejects(run, (e) => e.code === 'paused' && /paused/i.test(e.message));
+  assert.deepEqual(seen, [40]);
+  // Paused before it even started.
+  const early = new AbortController();
+  early.abort();
+  await assert.rejects(pullOllamaModel(undefined, 'gemma3:4b', () => {}, async (_u, init) => { if (init.signal.aborted) throw new DOMException('aborted', 'AbortError'); }, early.signal), (e) => e.code === 'paused');
 });

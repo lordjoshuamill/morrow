@@ -1,7 +1,15 @@
 import { withDefaults, MODELS, SWATCHES, PROVIDERS, STATUS_KEYS, VOICE_PRESETS, CHECK_OPTIONS, checkMinutes } from './lib/settings.js';
-import { listOllamaModelInfo, pickModel, isSmallModel } from './lib/providers/ollama.js';
+import { listOllamaModelInfo, pickModel, isSmallModel, SUGGESTED_MODELS, pullOllamaModel } from './lib/providers/ollama.js';
 import { chromeAIStatus, chromeAIOptions } from './lib/providers/chromeai.js';
 import { monthlyEstimate, formatUSD } from './lib/cost.js';
+import { avatarEl, displayName } from './lib/avatar.js';
+import { makeLogger, catchUncaught } from './lib/log.js';
+import { GOOGLE_APPS, APP_KEYS, appsGranted } from './lib/auth.js';
+import { APP_ICONS } from './lib/appicons.js';
+import { moveIntoApp } from './lib/app.js';
+
+const log = makeLogger('settings');
+catchUncaught(window, log);
 
 const $ = (s) => document.querySelector(s);
 const el = (tag, attrs = {}, ...kids) => {
@@ -33,10 +41,19 @@ function toast(text) {
   toastTimer = setTimeout(() => t.classList.remove('show'), 1800);
 }
 
+// Keys the background page writes (sign-in, Google apps, your photo). Settings never writes stale
+// copies of them back over newer ones.
+const BACKGROUND_KEYS = ['account', 'aliases', 'profile', 'googleScopes', 'googleApps', 'imageSenders', 'paused'];
+async function freshen() {
+  const stored = (await chrome.storage.local.get('settings')).settings || {};
+  for (const k of BACKGROUND_KEYS) if (k in stored) settings[k] = stored[k];
+}
+
 let saveTimer;
 function save(now = false) {
   clearTimeout(saveTimer);
   const run = async () => {
+    await freshen();
     await chrome.storage.local.set({ settings });
     toast('Saved');
   };
@@ -137,6 +154,27 @@ function renderRules() {
   );
 }
 
+// People rules: how Morrow treats one sender, a domain or a name.
+function renderPeople() {
+  const opt = (cur, v, t) => el('option', { value: v, ...(cur === v ? { selected: '' } : {}) }, t);
+  $('#peopleList').replaceChildren(
+    ...settings.people.map((r, i) =>
+      el('div', { class: 'person-row' },
+        el('div', { class: 'person-top' },
+          el('input', { value: r.match || '', placeholder: 'ada@bamboo.example, @bamboo.example or Ada Banda', 'aria-label': 'Sender, domain or name', maxlength: '120', oninput: (e) => { r.match = e.target.value.trim(); save(); } }),
+          el('button', { type: 'button', class: 'remove', title: 'Remove person', 'aria-label': 'Remove person', onclick: () => { settings.people.splice(i, 1); renderPeople(); save(); } }, '×')),
+        el('div', { class: 'person-mid' },
+          el('select', { 'aria-label': 'Always mark as', onchange: (e) => { r.status = e.target.value; save(); } },
+            opt(r.status, '', 'Let Morrow decide'), ['needs_reply', 'todo', 'fyi', 'promotion'].map((k) => opt(r.status, k, settings.statusLabels[k].name))),
+          el('select', { 'aria-label': 'Smart label', onchange: (e) => { r.smartLabel = e.target.value; save(); } },
+            opt(r.smartLabel, '', 'No fixed label'), settings.smartLabels.filter((l) => l.name).map((l) => opt(r.smartLabel, l.name, l.name)))),
+        el('div', { class: 'person-checks' },
+          el('label', {}, el('span', {}, 'Urgent'), el('input', { type: 'checkbox', checked: !!r.urgent, onchange: (e) => { r.urgent = e.target.checked; save(); } })),
+          el('label', {}, el('span', {}, 'Never draft'), el('input', { type: 'checkbox', checked: !!r.noDraft, onchange: (e) => { r.noDraft = e.target.checked; save(); } }))),
+        el('textarea', { rows: '2', maxlength: '300', placeholder: 'A note for the AI, for example: my landlord. Keep replies short and polite.', 'aria-label': 'Note for the AI', oninput: (e) => { r.note = e.target.value; save(); } }, r.note || '')))
+  );
+}
+
 function renderPresets() {
   $('#presetList').replaceChildren(
     ...Object.entries(VOICE_PRESETS).map(([id, p]) =>
@@ -175,12 +213,6 @@ function renderProviders() {
         el('span', {}, el('b', {}, p.name), el('br'), el('span', { class: 'muted' }, p.note)),
         el('span', { class: 'price' }, id === 'claude' ? el('span', {}, 'Paid') : el('span', { class: 'free' }, 'Free'))))
   );
-  $('#obProviders').replaceChildren(
-    ...Object.entries(PROVIDERS).map(([id, p]) =>
-      el('label', { class: 'pill' },
-        el('input', { type: 'radio', name: 'obProvider', value: id, checked: settings.provider === id, onchange: () => setProvider(id) }),
-        el('span', {}, p.name)))
-  );
   document.querySelectorAll('.provider-panel').forEach((n) => n.classList.toggle('on', n.dataset.for === settings.provider));
   checkAI();
 }
@@ -199,8 +231,9 @@ async function aiReport() {
   try {
     const models = await listOllamaModelInfo(settings.ollamaUrl);
     fillOllamaModels(models);
+    drawPullList(models);
     if (!models.length) {
-      return { ok: false, text: 'Ollama is running but has no models yet. Run this once in a terminal, then check again:', fix: [['ollama pull qwen3:4b']] };
+      return { ok: false, text: 'Ollama is running but has no models yet. Download one under Get a model in the AI section.' };
     }
     const chosen = models.find((m) => m.name === settings.ollamaModel) || { name: settings.ollamaModel };
     return { ok: true, text: `Ollama is running. Morrow uses ${chosen.name}.`, warn: isSmallModel(chosen) ? smallWarning(chosen.name) : '' };
@@ -217,7 +250,7 @@ async function aiReport() {
   }
 }
 
-const smallWarning = (name) => `${name} is a very small model, and very small models write weak drafts. Try ollama pull qwen3:4b.`;
+const smallWarning = (name) => `${name} is a very small model, and very small models write weak drafts. Download a bigger one under Get a model, such as gemma3:4b.`;
 
 function drawReport(box, r) {
   box.replaceChildren(
@@ -233,7 +266,6 @@ async function checkAI() {
   checking = (async () => {
     const r = await aiReport();
     aiOk = r.ok;
-    drawReport($('#obAi'), r);
     if (settings.provider === 'ollama') drawReport($('#ollamaCheck'), r);
     if (settings.provider === 'chrome') {
       $('#chromeStatus').textContent = r.text;
@@ -340,33 +372,9 @@ async function learn(button) {
   return true;
 }
 
-// The first-run stepper: shown until the user finishes or skips it.
+// Until setup is finished, a banner points to the welcome flow.
 function renderSetup() {
-  const card = $('#setup');
-  card.hidden = settings.onboarded;
-  if (settings.onboarded) return;
-  const done = {
-    connect: !!settings.account,
-    ai: aiOk,
-    style: !!settings.voice.sample || settings.styleSkipped,
-    import: !!state.import,
-  };
-  const summary = {
-    connect: settings.account ? `Connected as ${settings.account}` : '',
-    ai: aiOk ? `${PROVIDERS[settings.provider].name} is ready` : '',
-    style: settings.voice.sample ? 'Samples saved under Your voice' : settings.styleSkipped ? 'Skipped' : '',
-    import: importText(state.import),
-  };
-  const current = Object.keys(done).find((k) => !done[k]);
-  for (const li of card.querySelectorAll('[data-step]')) {
-    const k = li.dataset.step;
-    li.classList.toggle('done', done[k]);
-    li.classList.toggle('current', k === current);
-    li.querySelector('[data-summary]').textContent = summary[k];
-  }
-  $('#obDone').hidden = !!current;
-  $('#obConnect').textContent = settings.account ? 'Reconnect' : 'Connect Gmail';
-  $('#obDays').value = String(settings.importDays);
+  $('#setup').hidden = settings.onboarded;
 }
 
 async function connect(button) {
@@ -375,16 +383,99 @@ async function connect(button) {
   const res = await send({ type: 'connect' });
   button.disabled = false;
   if (res?.ok) {
+    await freshen();
     settings.account = res.account;
     toast('Gmail connected');
+    renderApps();
   } else toast(res?.error || 'Could not connect');
   renderAccount();
   renderSetup();
 }
 
+// ---------- Google apps ----------
+
+const appStatus = {};
+
+function appStateView(key) {
+  const st = appStatus[key];
+  const on = !!settings.googleApps?.[key];
+  const box = el('div', { class: 'app-state', id: `app-state-${key}`, 'aria-live': 'polite' });
+  if (st?.busy) {
+    box.classList.add('wait');
+    box.append(st.busy);
+  } else if (st?.error) {
+    box.classList.add('bad');
+    box.append(el('span', {}, st.error));
+    if (st.link) box.append(el('a', { href: st.link, target: '_blank', rel: 'noopener noreferrer' }, 'Open Google Cloud'));
+    if (st.code === 'disabled') box.append(el('button', { type: 'button', class: 'quiet', onclick: () => checkApp(key) }, 'Check again'));
+  } else if (on && st?.ok) {
+    box.classList.add('ok');
+    box.append(el('span', { class: 'pill' }, 'Working'));
+  } else if (on) {
+    box.classList.add('ok');
+    box.append(el('span', { class: 'pill' }, 'On'));
+  }
+  return box;
+}
+
+function renderApps() {
+  const list = $('#appList');
+  if (!list) return;
+  list.replaceChildren(...APP_KEYS.map((key) => {
+    const app = GOOGLE_APPS[key];
+    const busy = !!appStatus[key]?.busy;
+    const sw = el('input', { type: 'checkbox', id: `app-${key}`, 'aria-label': `Use ${app.name}`, checked: !!settings.googleApps?.[key], disabled: busy || !settings.account || undefined, onchange: (e) => toggleApp(key, e.target.checked) });
+    const tile = el('span', { class: 'app-tile', 'aria-hidden': 'true' });
+    tile.innerHTML = APP_ICONS[key]; // Morrow's own fixed markup, never email content.
+    return el('div', { class: 'app-row', role: 'listitem', 'data-app': key },
+      tile,
+      el('label', { class: 'app-text', for: `app-${key}` }, el('span', { class: 'app-name' }, app.name), el('span', { class: 'app-note' }, app.note)),
+      sw,
+      appStateView(key));
+  }));
+  if (!settings.account) list.append(el('p', { class: 'muted small app-hint' }, 'Connect Gmail first.'));
+}
+
+async function checkApp(key) {
+  appStatus[key] = { busy: 'Checking…' };
+  renderApps();
+  const res = await send({ type: 'checkGoogleApp', app: key });
+  appStatus[key] = res?.ok ? { ok: true } : { error: res?.error || 'Morrow could not reach Google', link: res?.link, code: res?.code };
+  renderApps();
+}
+
+async function toggleApp(key, on) {
+  await save(true);
+  const apps = { ...settings.googleApps, [key]: on };
+  const needsGoogle = on && !appsGranted(settings.googleScopes || [])[key];
+  appStatus[key] = { busy: on ? (needsGoogle ? 'Waiting for Google…' : 'Turning on…') : 'Turning off…' };
+  renderApps();
+  const res = await send({ type: 'googleApps', apps });
+  const fresh = withDefaults((await chrome.storage.local.get('settings')).settings);
+  settings.googleApps = fresh.googleApps;
+  settings.googleScopes = fresh.googleScopes;
+  if (!res?.ok) {
+    appStatus[key] = { error: res?.error || 'Morrow could not reach Google' };
+    renderApps();
+    return;
+  }
+  if (res.warning) toast(res.warning);
+  delete appStatus[key];
+  if (settings.googleApps[key]) return checkApp(key);
+  if (on) appStatus[key] = { error: `Google did not give access to ${GOOGLE_APPS[key].name}. Turn it on again and tick its box on Google's screen.` };
+  renderApps();
+}
+
 async function renderAccount() {
   const done = !!settings.account;
+  const name = displayName(settings);
   $('#accountLine').textContent = done ? `Connected as ${settings.account}` : 'Not connected';
+  $('#accountName').textContent = done ? name || settings.account : 'Not connected';
+  $('#accountEmail').textContent = done ? settings.account : 'Connect Gmail to start';
+  $('#accountDot').classList.toggle('on', done && !state.needsAuth);
+  $('#accountDot').title = !done ? 'Not connected' : state.needsAuth ? 'Needs you to sign in again' : 'Connected';
+  $('#accountAvatar').replaceChildren(avatarEl(document, { name, email: settings.account, size: 40, photo: settings.profile?.photo }));
+  $('#accountAvatarBig').replaceChildren(avatarEl(document, { name, email: settings.account, size: 44, photo: settings.profile?.photo }));
   $('#connectBtn').textContent = done ? 'Reconnect' : 'Connect Gmail';
   if (state?.spentToday) $('#spent').textContent = `Spent today: about ${formatUSD(state.spentToday)} on ${plural(state.usedToday, 'email')}.`;
   $('#importLine').textContent = importText(state.import);
@@ -404,19 +495,12 @@ async function init() {
 
   bindText('anthropicKey', () => settings.anthropicKey, (v) => { settings.anthropicKey = v.trim(); checkAI(); });
   bindText('googleClientId', () => settings.googleClientId, (v) => { settings.googleClientId = v.trim(); });
-  for (const k of ['name', 'signOff', 'notes', 'sample']) bindText(`v_${k}`, () => settings.voice[k], (v) => { settings.voice[k] = v; renderSetup(); });
+  for (const k of ['name', 'signOff', 'notes', 'sample']) bindText(`v_${k}`, () => settings.voice[k], (v) => { settings.voice[k] = v; renderSetup(); if (k === 'name') renderAccount(); });
   bindText('instructions', () => settings.instructions.join('\n'), (v) => { settings.instructions = v.split('\n').map((x) => x.trim()).filter(Boolean); });
 
   $('#connectBtn').onclick = (e) => connect(e.currentTarget);
-  $('#obConnect').onclick = (e) => connect(e.currentTarget);
-  $('#obAiCheck').onclick = () => checkAI();
-  $('#obLearn').onclick = async (e) => { await learn(e.currentTarget); renderSetup(); };
   $('#learnBtn').onclick = (e) => learn(e.currentTarget);
-  $('#obSkipStyle').onclick = async () => { settings.styleSkipped = true; await save(true); renderSetup(); };
-  $('#obImport').onclick = (e) => startImport($('#obDays').value, e.currentTarget);
   $('#importBtn').onclick = (e) => startImport($('#importDays').value, e.currentTarget);
-  $('#obFinish').onclick = async () => { settings.onboarded = true; await save(true); renderSetup(); scrollTo({ top: 0 }); };
-  $('#obSkip').onclick = async () => { settings.onboarded = true; await save(true); renderSetup(); };
 
   $('#addSmart').onclick = () => {
     settings.smartLabels.push({ name: 'New label', color: SWATCHES[settings.smartLabels.length % SWATCHES.length], description: '' });
@@ -424,6 +508,11 @@ async function init() {
     renderRules();
     save();
     $('#smartList').lastElementChild.querySelector('input').select();
+  };
+  $('#addPerson').onclick = () => {
+    settings.people.push({ match: '', status: '', urgent: false, smartLabel: '', noDraft: false, note: '' });
+    renderPeople();
+    $('#peopleList').lastElementChild.querySelector('input').focus();
   };
   $('#addRule').onclick = () => {
     settings.rules.push({ field: 'from', contains: '', target: 'status:fyi' });
@@ -438,7 +527,7 @@ async function init() {
   digest.onchange = async () => { settings.digestTime = digest.value || '07:30'; await save(true); send({ type: 'reschedule' }); };
   const paused = $('#paused');
   paused.checked = settings.paused;
-  paused.onchange = async () => { settings.paused = paused.checked; await save(true); send({ type: 'reschedule' }); };
+  paused.onchange = async () => { settings.paused = paused.checked; await send({ type: 'pause', paused: paused.checked }); toast(paused.checked ? 'Sorting paused' : 'Sorting resumed'); };
   const fu = $('#followUps');
   fu.checked = settings.followUps;
   fu.onchange = () => { settings.followUps = fu.checked; save(); };
@@ -457,9 +546,32 @@ async function init() {
   $('#ollamaModel').onchange = (e) => { settings.ollamaModel = e.target.value; save(); checkAI(); };
   $('#ollamaRefresh').onclick = async () => { await checkAI(); toast('Checked Ollama'); };
 
+  renderApps();
+  for (const k of APP_KEYS) if (settings.googleApps?.[k] && appsGranted(settings.googleScopes)[k]) checkApp(k);
   renderStatusLabels();
   renderSmartLabels();
   renderRules();
+  renderPeople();
+  // The worker keeps the granted Google scopes current: take its copy so a later save keeps them.
+  chrome.storage.onChanged.addListener((c, area) => {
+    if (area !== 'local' || !c.settings?.newValue) return;
+    const fresh = withDefaults(c.settings.newValue);
+    const before = JSON.stringify([settings.googleApps, settings.googleScopes, settings.account]);
+    const photoBefore = JSON.stringify(settings.profile);
+    for (const k of BACKGROUND_KEYS) settings[k] = fresh[k];
+    if (JSON.stringify([settings.googleApps, settings.googleScopes, settings.account]) !== before) renderApps();
+    if (JSON.stringify(settings.profile) !== photoBefore) renderAccount();
+    if ($('#paused')) $('#paused').checked = !!settings.paused;
+  });
+  // A rule added from an email shows up here straight away.
+  chrome.storage.onChanged.addListener((c, area) => {
+    if (area !== 'local' || !c.settings?.newValue || document.activeElement?.closest?.('#peopleList')) return;
+    const fresh = withDefaults(c.settings.newValue).people;
+    if (JSON.stringify(fresh) !== JSON.stringify(settings.people.filter((r) => r.match))) {
+      settings.people = fresh;
+      renderPeople();
+    }
+  });
   renderPresets();
   renderModels();
   renderEvery();
@@ -475,10 +587,220 @@ async function init() {
   });
 
   const links = [...document.querySelectorAll('nav a')];
-  const io = new IntersectionObserver((entries) => {
-    for (const e of entries) if (e.isIntersecting) links.forEach((a) => a.classList.toggle('on', a.getAttribute('href') === `#${e.target.id}`));
-  }, { rootMargin: '-40% 0px -55% 0px' });
-  document.querySelectorAll('main section').forEach((s) => io.observe(s));
+  // Highlight one link: the last section whose top has passed the upper third of the window.
+  const sections = links.map((a) => document.querySelector(a.getAttribute('href'))).filter(Boolean);
+  const mark = () => {
+    const line = innerHeight / 3;
+    let current = sections[0];
+    for (const s of sections) if (s.getBoundingClientRect().top <= line) current = s;
+    if (innerHeight + scrollY >= document.documentElement.scrollHeight - 2) current = sections[sections.length - 1];
+    links.forEach((a) => a.classList.toggle('on', a.getAttribute('href') === `#${current?.id}`));
+  };
+  // A link that was just clicked stays chosen, even when the page can't scroll its section to the top.
+  let pinned = 0;
+  links.forEach((a) => a.addEventListener('click', () => {
+    pinned = Date.now();
+    links.forEach((x) => x.classList.toggle('on', x === a));
+  }));
+  addEventListener('wheel', () => (pinned = 0), { passive: true });
+  addEventListener('keydown', () => (pinned = 0));
+  addEventListener('mousedown', () => (pinned = 0));
+  addEventListener('touchmove', () => (pinned = 0), { passive: true });
+  addEventListener('scroll', () => { if (!pinned) mark(); }, { passive: true });
+  addEventListener('resize', mark);
+  mark();
+  const pinHash = () => {
+    const opened = links.find((a) => a.getAttribute('href') === location.hash);
+    if (!opened) return;
+    pinned = Date.now();
+    links.forEach((x) => x.classList.toggle('on', x === opened));
+  };
+  addEventListener('hashchange', pinHash);
+  pinHash();
 }
 
-init();
+// Start over: the user picks what to undo and confirms before anything is deleted.
+function bindStartOver() {
+  const btn = $('#startOverBtn');
+  const status = $('#startOverStatus');
+  btn.onclick = async () => {
+    const drafts = $('#so_drafts').checked;
+    const labels = $('#so_labels').checked;
+    if (!drafts && !labels) return;
+    const what = [drafts && 'delete the unedited drafts Morrow wrote', labels && "take Morrow's labels off and sort your mail again"].filter(Boolean).join(' and ');
+    if (!confirm(`Morrow will ${what}. Drafts you've edited stay. Go ahead?`)) return;
+    btn.disabled = true;
+    status.textContent = 'Working…';
+    const res = await chrome.runtime.sendMessage({ type: 'startOver', drafts, labels, resort: labels }).catch((e) => ({ ok: false, error: e.message }));
+    btn.disabled = false;
+    status.textContent = res?.ok
+      ? [drafts && `${res.deleted} drafts deleted${res.kept ? `, ${res.kept} edited ones kept` : ''}`, labels && `${res.cleared} emails unlabeled and sorting again`].filter(Boolean).join('. ') + '.'
+      : res?.error || 'Something went wrong';
+  };
+}
+
+// Get a model: download a suggested model (or one by name) through Ollama, with progress.
+let pulling = false;
+function drawPullList(installed = []) {
+  const have = new Set(installed.map((m) => m.name));
+  const list = $('#pullList');
+  list.replaceChildren(
+    ...SUGGESTED_MODELS.map((m) => {
+      const done = have.has(m.name);
+      const btn = el('button', { type: 'button' }, done ? 'Use it' : 'Download');
+      btn.disabled = pulling || (done && settings.ollamaModel === m.name);
+      if (done && settings.ollamaModel === m.name) btn.textContent = 'In use';
+      btn.onclick = () => (done ? useModel(m.name) : startPull(m.name, li));
+      const li = el('li', {},
+        el('div', { class: 'pull-name' }, el('b', {}, m.name), el('span', { class: 'muted small' }, ` ${m.size}`)),
+        el('p', { class: 'muted small' }, m.note),
+        el('div', { class: 'pull-progress', hidden: '' }, el('div', { class: 'meter' }, el('i', {})), el('span', { class: 'small muted', role: 'status' })),
+        btn);
+      return li;
+    })
+  );
+}
+
+async function useModel(name) {
+  settings.ollamaModel = name;
+  await save(true);
+  await checkAI();
+  toast(`Morrow now uses ${name}`);
+}
+
+let pullCtl = null;
+async function startPull(name, li) {
+  if (pulling) return;
+  pulling = true;
+  pullCtl = new AbortController();
+  document.querySelectorAll('#pullList button:not(.pause-btn), #pullOther').forEach((b) => (b.disabled = true));
+  const box = li?.querySelector('.pull-progress') || $('#pullOther').parentElement;
+  const bar = li?.querySelector('.meter i');
+  const label = li?.querySelector('.pull-progress span') || $('#ollamaCheck');
+  // One button that pauses the download and resumes it from where it stopped.
+  const pause = li?.querySelector('.pause-btn') || (li ? el('button', { type: 'button', class: 'pause-btn small' }) : null);
+  if (pause && !pause.isConnected) box.append(pause);
+  if (pause) { pause.textContent = 'Pause'; pause.disabled = false; pause.onclick = () => pullCtl?.abort(); }
+  if (li) box.hidden = false;
+  let pct = 0;
+  try {
+    await pullOllamaModel(settings.ollamaUrl, name, (p) => {
+      pct = p.percent ?? pct;
+      if (bar) bar.style.width = `${pct}%`;
+      label.textContent = p.total ? `Downloading ${name}: ${pct}%` : `${name}: ${p.status}`;
+    }, fetch, pullCtl.signal);
+    pause?.remove();
+    toast(`${name} downloaded`);
+    await useModel(name);
+  } catch (e) {
+    if (e.code === 'paused') {
+      label.textContent = `Paused at ${pct}%. Resume carries on from there.`;
+      if (pause) { pause.textContent = 'Resume'; pause.onclick = () => startPull(name, li); }
+      toast('Download paused');
+    } else {
+      pause?.remove();
+      label.textContent = e.message;
+      toast('Download stopped');
+    }
+  } finally {
+    pulling = false;
+    pullCtl = null;
+    document.querySelectorAll('#pullList button, #pullOther').forEach((b) => (b.disabled = false));
+    await checkAI();
+  }
+}
+
+function bindPull() {
+  $('#pullOther').onclick = () => {
+    const name = $('#pullName').value.trim();
+    if (name) startPull(name, null);
+  };
+  if (!$('#pullList').children.length) drawPullList([]);
+}
+
+const afterInit = () => { bindStartOver(); bindPull(); bindLogs(); bindEmbed(); };
+
+// ---------- Inside the app ----------
+// Settings runs inside Morrow: wide in the full view (the app's left column lists the sections) and
+// narrow in the side panel (a list of sections, then one section at a time, like iOS Settings).
+const Q = new URLSearchParams(location.search);
+const EMBED = Q.get('embed') === '1';
+const NARROW = EMBED && Q.get('layout') === 'narrow';
+const tell = (msg) => parent.postMessage({ ...msg }, location.origin);
+if (EMBED) document.documentElement.classList.add('embed', NARROW ? 'embed-narrow' : 'embed-wide');
+else moveIntoApp(`#settings${location.hash ? `/${location.hash.slice(1)}` : ''}`);
+
+function bindEmbed() {
+  if (!EMBED) return;
+  addEventListener('keydown', (e) => { if (e.key === 'Escape' && !e.target.closest?.('input, textarea, select')) tell({ morrow: 'close-settings' }); });
+  $('#obOpen')?.addEventListener('click', (e) => { e.preventDefault(); tell({ morrow: 'welcome' }); });
+  if (NARROW) {
+    // The list of sections that opens Settings in the side panel.
+    const home = el('div', { class: 'home-list', id: 'home' },
+      $('#accountCard'),
+      el('div', { class: 'home-group' }, [...document.querySelectorAll('nav a')].map((a) => {
+        const row = el('a', { class: 'home-row', href: a.getAttribute('href') }, a.querySelector('.nav-ic').cloneNode(true), el('span', {}, a.textContent.trim()), el('span', { class: 'chev', 'aria-hidden': 'true' }));
+        return row;
+      })),
+      el('p', { class: 'promise muted' }, 'Morrow labels mail and writes drafts. It never sends anything.'));
+    $('main').before(home);
+    const show = () => {
+      const id = location.hash.slice(1);
+      const section = id && id !== 'home' ? document.getElementById(id) : null;
+      document.documentElement.classList.toggle('at-home', !section);
+      document.querySelectorAll('main > section').forEach((n) => n.classList.toggle('current', n === section));
+      scrollTo(0, 0);
+      tell({ morrow: 'section', id: section ? id : '' });
+    };
+    addEventListener('hashchange', show);
+    show();
+  } else {
+    // Tell the app which section is in view, so its left column follows along.
+    let last = '';
+    const report = () => {
+      const on = document.querySelector('nav a.on');
+      const id = on?.getAttribute('href')?.slice(1) || '';
+      if (id && id !== last) { last = id; tell({ morrow: 'section', id }); }
+    };
+    addEventListener('scroll', report, { passive: true });
+    addEventListener('hashchange', () => setTimeout(report, 50));
+  }
+}
+init().then(afterInit, (e) => { log.error('Settings failed to load', e?.stack || String(e)); afterInit(); });
+
+// Logs: shown here, copied or downloaded as text for whoever is helping.
+async function loadLogs() {
+  const res = await send({ type: 'logs' });
+  if (!res?.ok) {
+    $('#logView').textContent = res?.error || 'Morrow could not read its log.';
+    return '';
+  }
+  const lines = res.text.split('\n');
+  $('#logView').textContent = lines.slice(-60).join('\n');
+  $('#logView').scrollTop = $('#logView').scrollHeight;
+  $('#logCount').textContent = res.count ? plural(res.count, 'entry', 'entries') : 'Nothing logged yet';
+  return res.text;
+}
+
+function bindLogs() {
+  $('#copyLogs').onclick = async () => {
+    const text = await loadLogs();
+    if (!text) return;
+    await navigator.clipboard.writeText(text);
+    toast('Logs copied. Paste them into a message.');
+  };
+  $('#downloadLogs').onclick = async () => {
+    const text = await loadLogs();
+    if (!text) return;
+    const a = el('a', { href: URL.createObjectURL(new Blob([text], { type: 'text/plain' })), download: `morrow-logs-${new Date().toISOString().slice(0, 10)}.txt` });
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+  };
+  $('#clearLogs').onclick = async () => {
+    if (!confirm('Clear Morrow\'s log?')) return;
+    await send({ type: 'clearLogs' });
+    await loadLogs();
+    toast('Log cleared');
+  };
+  loadLogs();
+}

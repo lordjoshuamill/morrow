@@ -3,3 +3,4 @@ dist/
 *.pem
 .DS_Store
 store/build/
+store/morrow-*.zip

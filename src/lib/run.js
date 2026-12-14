@@ -7,6 +7,9 @@ import { GmailAuthError } from './gmail.js';
 import { relabel, statusLabelName } from './labels.js';
 import { usesCap } from './settings.js';
 import { manualDrafts, followUps } from './threads.js';
+import { automatedDecision } from './automated.js';
+import { findPerson, personSkipsAI, personDecision, applyPerson } from './people.js';
+import { parseUnsubscribe } from './newsletters.js';
 
 export const MAX_PER_RUN = 15;
 export const DAY = 24 * 3600 * 1000;
@@ -36,6 +39,7 @@ export function freshState() {
     waiting: {}, // threadId -> { threadId, to, subject, since, followUpDraftId }
     followedUp: {}, // threadId -> when Morrow drafted its one follow-up
     sentChecked: {}, // threadId -> when Morrow last looked at it
+    opened: [], // ids of emails the user opened in the side panel, newest first
     import: null,
   };
 }
@@ -43,7 +47,7 @@ export function freshState() {
 export function normalizeState(state = {}) {
   const s = { ...freshState(), ...state };
   for (const k of ['attempts', 'drafted', 'waiting', 'followedUp', 'sentChecked', 'labelIds']) s[k] = { ...(s[k] || {}) };
-  for (const k of ['processed', 'items', 'replyHandled']) s[k] = [...(s[k] || [])];
+  for (const k of ['processed', 'items', 'replyHandled', 'opened']) s[k] = [...(s[k] || [])];
   if (s.import) s.import = { ...s.import, counted: [...(s.import.counted || [])] };
   return s;
 }
@@ -70,7 +74,9 @@ export function countUse(state, d) {
   if (d?.cost) state.spentToday += d.cost;
 }
 
-export const isMine = (email, myEmail) => (email.labelIds || []).includes('SENT') || (!!myEmail && email.fromEmail === myEmail.toLowerCase());
+// myEmail may list several addresses (the account and its send-as aliases), separated by commas.
+export const myAddresses = (myEmail = '') => String(myEmail).toLowerCase().split(',').map((a) => a.trim()).filter(Boolean);
+export const isMine = (email, myEmail) => (email.labelIds || []).includes('SENT') || myAddresses(myEmail).includes(String(email.fromEmail || '').toLowerCase());
 
 export function markReplyHandled(state, threadId) {
   if (!state.replyHandled.includes(threadId)) state.replyHandled.push(threadId);
@@ -92,6 +98,7 @@ export function makeItem(email, d, now, extra = {}) {
     id: email.id,
     threadId: email.threadId,
     from: email.fromName,
+    fromEmail: email.fromEmail || '',
     subject: email.subject,
     status: d.skipped ? '' : d.status,
     smartLabel: d.skipped ? '' : d.smartLabel || '',
@@ -103,6 +110,7 @@ export function makeItem(email, d, now, extra = {}) {
     skipped: d.skipped || '',
     date: email.internalDate || now,
     at: now,
+    ...(email.listUnsubscribe && parseUnsubscribe(email.listUnsubscribe) ? { unsub: parseUnsubscribe(email.listUnsubscribe) } : {}),
     ...extra,
   };
 }
@@ -115,18 +123,24 @@ function alreadyDrafted(state, email) {
 
 // Sort one email: one status label, at most one smart label, and a draft when it needs a reply.
 export async function processEmail({ gmail, decide, settings, state, now }, email) {
-  const rule = matchRule(email, settings.rules);
+  // A rule for this person comes first, then filters, then mail from machines, then the AI.
+  const person = findPerson(email, settings.people);
+  const rule = person ? null : matchRule(email, settings.rules);
   let d;
-  if (rule) d = ruleDecision(rule, settings);
+  const auto = rule || person ? null : automatedDecision(email, settings);
+  if (person && personSkipsAI(person)) d = personDecision(person, settings, email);
+  else if (rule) d = ruleDecision(rule, settings);
+  else if (auto) d = auto;
   else {
-    d = await decide(email);
+    d = await decide(email, person?.note ? { personNote: person.note } : undefined);
     countUse(state, d);
+    if (person) d = applyPerson(d, person, settings);
   }
   if (!d.skipped) await relabel(gmail, state, 'message', email.id, [statusLabelName(settings, d.status), d.smartLabel]);
 
   const item = makeItem(email, d, now);
   // A filter's Needs Reply is left for the hand-marked pass, which writes the draft.
-  if (d.status === 'needs_reply' && !d.byRule) markReplyHandled(state, email.threadId);
+  if (d.status === 'needs_reply' && (!d.byRule || d.noDraft)) markReplyHandled(state, email.threadId);
   const recent = !email.internalDate || now - email.internalDate <= DRAFT_MAX_AGE;
   if (recent && d.needsReply && d.draft && !alreadyDrafted(state, email)) {
     item.draftId = await createReply(gmail, email, d.draft);
@@ -167,11 +181,13 @@ export function tidy(state) {
   state.followedUp = trimMap(state.followedUp, KEEP_THREADS);
   state.sentChecked = trimMap(state.sentChecked, 500);
   state.waiting = trimMap(state.waiting, 300);
+  if (state.opened) state.opened = state.opened.slice(0, 500);
   return state;
 }
 
 // One sorting pass.
-export async function runCycle({ gmail, decide, settings, state, now = Date.now(), myEmail = '', onProgress = async () => {} }) {
+// shouldStop is checked before each email, so Pause takes effect within one email.
+export async function runCycle({ gmail, decide, settings, state, now = Date.now(), myEmail = '', onProgress = async () => {}, shouldStop = () => false }) {
   state = normalizeState(state);
   newDay(state, now);
   const ctx = { gmail, decide, settings, state, now, myEmail };
@@ -184,10 +200,14 @@ export async function runCycle({ gmail, decide, settings, state, now = Date.now(
   const results = [];
   let error = null;
 
-  for (const ref of batch) {
+  let paused = false;
+  for (const [n, ref] of batch.entries()) {
+    if (await shouldStop()) { paused = true; break; }
     try {
       const item = await sortOne(ctx, ref.id, { onError: (e) => (error = e) });
       if (item) results.push(item);
+      // The panel's Sort now button shows how far the pass has got.
+      state.progress = { done: n + 1, total: batch.length, at: now };
       await onProgress(state);
     } catch (e) {
       error = e;
@@ -197,7 +217,7 @@ export async function runCycle({ gmail, decide, settings, state, now = Date.now(
 
   // Threads marked Needs Reply by hand, then Waiting and follow-ups.
   const extra = { manual: [], followUps: [] };
-  if (!error || !stopsPass(error)) {
+  if (!paused && (!error || !stopsPass(error))) {
     try {
       extra.manual = await manualDrafts(ctx);
       extra.followUps = await followUps(ctx);
@@ -207,6 +227,7 @@ export async function runCycle({ gmail, decide, settings, state, now = Date.now(
   }
 
   tidy(state);
+  delete state.progress;
   state.lastRun = now;
   state.lastError = error ? String(error.message || error) : '';
   return {
@@ -218,5 +239,6 @@ export async function runCycle({ gmail, decide, settings, state, now = Date.now(
     error,
     waiting: Math.max(0, fresh.length - batch.length),
     capReached: space === 0 || fresh.length > space,
+    paused,
   };
 }
