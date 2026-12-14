@@ -28,7 +28,7 @@ const page = await ctx.newPage();
 page.on('pageerror', (e) => errors.push(`options: ${e.message}`));
 // Ollama isn't running on test machines, so its refused connection is expected.
 page.on('console', (m) => m.type() === 'error' && !/ERR_CONNECTION_REFUSED/.test(m.text()) && errors.push(`options console: ${m.text()}`));
-await page.goto(`chrome-extension://${id}/options.html`);
+await page.goto(`chrome-extension://${id}/options.html?standalone=1`);
 const res = await page.evaluate(() => chrome.runtime.sendMessage({ type: 'sort' }));
 console.log('sort without setup ->', JSON.stringify(res));
 const redirect = await page.textContent('#redirect');
@@ -39,16 +39,25 @@ if (shots) await page.screenshot({ path: `${shots}/options.png`, fullPage: true 
 
 // The welcome flow: opened on install, one step at a time, and it marks setup as done at the end.
 {
-  const isWelcome = (p) => p.url().includes('/welcome.html');
+  const isWelcome = (p) => p.url().includes('panel.html?view=full#welcome');
   let openedOnInstall = ctx.pages().some(isWelcome);
   if (!openedOnInstall) openedOnInstall = !!(await ctx.waitForEvent('page', { predicate: isWelcome, timeout: 4000 }).catch(() => null));
   console.log('welcome opened on install', openedOnInstall);
-  if (!openedOnInstall) errors.push('the welcome page did not open on install');
+  if (!openedOnInstall) errors.push('the welcome did not open in the app on install');
+  else {
+    const app = ctx.pages().find(isWelcome);
+    await app.waitForSelector('#welcome-frame', { timeout: 8000 }).catch(() => {});
+    const inApp = !!(await app.$('#welcome-frame'));
+    console.log('welcome shown inside the full view', inApp);
+    if (!inApp) errors.push('the welcome did not show inside the app');
+    if (shots) { await app.waitForTimeout(1200); await app.screenshot({ path: `${shots}/app-welcome.png` }); }
+    await app.close();
+  }
   const w = await ctx.newPage();
   w.on('pageerror', (e) => errors.push(`welcome: ${e.message}`));
   w.on('console', (m) => m.type() === 'error' && !/ERR_CONNECTION_REFUSED/.test(m.text()) && errors.push(`welcome console: ${m.text()}`));
   await w.setViewportSize({ width: 1100, height: 860 });
-  await w.goto(`chrome-extension://${id}/welcome.html`);
+  await w.goto(`chrome-extension://${id}/welcome.html?standalone=1`);
   await w.waitForSelector('.card h1');
   const titles = [];
   const shot = async (name) => { titles.push(await w.textContent('.card h1')); await w.waitForTimeout(500); if (shots) await w.screenshot({ path: `${shots}/welcome-${name}.png` }); };
@@ -238,6 +247,58 @@ for (const scheme of ['light', 'dark']) {
   await p.close();
 }
 
+// Settings opens inside the app: a screen with a back button in the side panel, and the left
+// column turns into the list of settings in the full view.
+{
+  const p = await ctx.newPage();
+  p.on('pageerror', (e) => errors.push(`settings in app: ${e.message}`));
+  await p.setViewportSize({ width: 380, height: 760 });
+  await p.goto(`chrome-extension://${id}/panel.html`);
+  await p.waitForSelector('.group');
+  await p.click('#settings');
+  const frame = p.frameLocator('#settings-frame');
+  await frame.locator('.home-row').first().waitFor();
+  const rows = await frame.locator('.home-row').count();
+  if (shots) await p.screenshot({ path: `${shots}/settings-panel-home.png` });
+  await frame.locator('.home-row[href="#ai"]').click();
+  await p.waitForFunction(() => document.querySelector('#settings-title')?.textContent === 'AI');
+  if (shots) await p.screenshot({ path: `${shots}/settings-panel-ai.png` });
+  await p.click('#settings-back');
+  await p.waitForFunction(() => document.querySelector('#settings-title')?.textContent === 'Settings');
+  await p.click('#settings-back');
+  const closed = !(await p.$('#settings-host'));
+  await p.setViewportSize({ width: 1440, height: 900 });
+  await p.goto(`chrome-extension://${id}/panel.html?view=full#settings/labels`);
+  await p.waitForSelector('.set-account');
+  const railOn = await p.textContent('#sidebar .mb.on');
+  if (shots) { await p.waitForTimeout(800); await p.screenshot({ path: `${shots}/settings-full.png` }); }
+  await p.click('.set-back');
+  const backToMail = await p.waitForSelector('#sidebar .mb[data-box]', { timeout: 4000 }).then(() => true, () => false);
+  console.log('settings in app: rows', rows, 'closed', closed, 'rail', railOn?.trim(), 'back to mail', backToMail);
+  if (rows < 8 || !closed || railOn?.trim() !== 'Labels' || !backToMail) errors.push('Settings did not open and close inside the app');
+  await p.close();
+}
+
+// Pause and resume sorting from the panel.
+{
+  const p = await ctx.newPage();
+  p.on('pageerror', (e) => errors.push(`pause: ${e.message}`));
+  await p.setViewportSize({ width: 380, height: 760 });
+  await p.goto(`chrome-extension://${id}/panel.html`);
+  await p.waitForSelector('#import-pause');
+  await p.click('#import-pause');
+  await p.waitForSelector('#resume-sorting');
+  const paused = await sw.evaluate(() => chrome.storage.local.get('settings').then((s) => s.settings.paused));
+  const alarms = await sw.evaluate(() => chrome.alarms.getAll().then((a) => a.map((x) => x.name).sort().join()));
+  if (shots) await p.screenshot({ path: `${shots}/paused.png` });
+  await p.click('#resume-sorting');
+  await p.waitForFunction(() => !document.querySelector('#resume-sorting'));
+  const resumed = await sw.evaluate(() => chrome.storage.local.get('settings').then((s) => !s.settings.paused));
+  console.log('pause: paused', paused, 'alarms while paused', alarms, 'resumed', resumed);
+  if (!paused || alarms !== 'wake' || !resumed) errors.push('Pause and resume did not work');
+  await p.close();
+}
+
 // The side panel's filters sit on one row; the arrow button brings the rest into view.
 {
   const p = await ctx.newPage();
@@ -258,7 +319,7 @@ for (const scheme of ['light', 'dark']) {
   const p = await ctx.newPage();
   p.on('pageerror', (e) => errors.push(`options people: ${e.message}`));
   await p.setViewportSize({ width: 1100, height: 900 });
-  await p.goto(`chrome-extension://${id}/options.html#rules`);
+  await p.goto(`chrome-extension://${id}/options.html?standalone=1#rules`);
   await p.waitForSelector('.person-row');
   const people = await p.$$eval('.person-row input:not([type=checkbox])', (n) => n.map((x) => x.value));
   console.log('settings people', people.join(' | '));

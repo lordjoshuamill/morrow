@@ -169,3 +169,23 @@ test('a question to Ollama keeps a half-written answer, and retries in plain tex
   assert.ok(bodies[0].format && !bodies[1].format);
   assert.equal(d.answer, 'Ada wants the invoice paid by Friday.');
 });
+
+test('a model download can be paused, and says so', async () => {
+  const { pullOllamaModel } = await import('../src/lib/providers/ollama.js');
+  const ctl = new AbortController();
+  const seen = [];
+  // A stream that sends one progress line, then waits until the download is paused.
+  const fetchImpl = async (_u, init) => new Response(new ReadableStream({
+    start(c) {
+      c.enqueue(new TextEncoder().encode('{"status":"pulling","completed":40,"total":100}\n'));
+      init.signal.addEventListener('abort', () => c.error(new DOMException('aborted', 'AbortError')));
+    },
+  }));
+  const run = pullOllamaModel('http://localhost:11434', 'gemma3:4b', (p) => { seen.push(p.percent); ctl.abort(); }, fetchImpl, ctl.signal);
+  await assert.rejects(run, (e) => e.code === 'paused' && /paused/i.test(e.message));
+  assert.deepEqual(seen, [40]);
+  // Paused before it even started.
+  const early = new AbortController();
+  early.abort();
+  await assert.rejects(pullOllamaModel(undefined, 'gemma3:4b', () => {}, async (_u, init) => { if (init.signal.aborted) throw new DOMException('aborted', 'AbortError'); }, early.signal), (e) => e.code === 'paused');
+});

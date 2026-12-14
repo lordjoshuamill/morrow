@@ -1,3 +1,4 @@
+import { openApp } from './lib/app.js';
 import { withDefaults, MODELS, aiReady, clientIdOf, checkMinutes } from './lib/settings.js';
 import { runCycle, freshState } from './lib/run.js';
 import { startImport, importStep } from './lib/importer.js';
@@ -7,7 +8,7 @@ import { removeDrafts, clearLabels } from './lib/cleanup.js';
 import { snooze, unsnooze, wakeDue } from './lib/snooze.js';
 import { normalizePerson } from './lib/people.js';
 import { makeGmail as baseGmail, GmailAuthError } from './lib/gmail.js';
-import { buildAuthUrl, parseRedirect, scopesFor, silentScopes, appsGranted, appOn, APP_KEYS, GOOGLE_APPS, SCOPE, hasProfile } from './lib/auth.js';
+import { buildAuthUrl, parseRedirect, scopesFor, silentScopes, appsGranted, appOn, APP_KEYS, GOOGLE_APPS, SCOPE, PROFILE_SCOPE, hasProfile } from './lib/auth.js';
 import { makeWorkspace } from './lib/workspace.js';
 import { makeTimeFinder, withTimes, asksCalendar, eventLine, userZone } from './lib/calendar.js';
 import { sanitizeTags } from './lib/tags.js';
@@ -149,6 +150,37 @@ async function authFlow(interactive, scopes) {
     await local.set({ settings: { ...fresh, googleScopes: auth.scopes } });
   }
   return auth.token;
+}
+
+// What this Google account already allowed Morrow, found without a click: after a reinstall or on
+// a second computer, Gmail, the photo and the Google apps come back without connecting again.
+// Google answers quietly only for access the user granted before; anything new still asks.
+async function detectConnection() {
+  const s = await getSettings();
+  let token = '';
+  for (const list of [[SCOPE, PROFILE_SCOPE], [SCOPE]]) {
+    try {
+      token = await authFlow(false, list);
+      break;
+    } catch { /* Not granted before, or no Google session in this browser. */ }
+  }
+  if (!token) return { ok: true, connected: false };
+  const fresh = await getSettings();
+  const granted = appsGranted(fresh.googleScopes || []);
+  const patch = {};
+  if (!fresh.account) {
+    const p = await makeGmail().profile();
+    patch.account = p.emailAddress;
+    patch.aliases = await makeGmail().listOwnAddresses().catch(() => []);
+    // A fresh install: switch back on every Google app this account already allowed.
+    patch.googleApps = Object.fromEntries(APP_KEYS.map((k) => [k, !!granted[k]]));
+    log.info(`Found an earlier Gmail connection for ${p.emailAddress}`);
+  }
+  if (Object.keys(patch).length) await local.set({ settings: { ...(await getSettings()), ...patch } });
+  const state = await getState();
+  if (state.needsAuth) await setState({ ...state, needsAuth: false, lastError: '' });
+  const now = await getSettings();
+  return { ok: true, connected: true, account: now.account, apps: now.googleApps, photo: !!now.profile?.photo, wasConnected: !!s.account };
 }
 
 // Your Google name and photo for the avatar. Only the photo's address is kept, never the image.
@@ -357,6 +389,8 @@ function importNow() {
       chrome.alarms.clear('import');
       return { ok: true, import: state.import };
     }
+    // Paused: keep the place and carry on when sorting resumes.
+    if (settings.paused) return { ok: true, paused: true, import: state.import };
     if (await needsSetup(settings, state)) return { ok: false, error: state.lastError };
     try {
       const out = await importStep({ gmail: makeGmail(), decide: makeDecider(settings), settings, state, myEmail: myEmailOf(settings), onProgress: saver });
@@ -484,7 +518,7 @@ async function digest() {
 chrome.runtime.onInstalled.addListener(async ({ reason }) => {
   await chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true });
   await schedule();
-  if (reason === 'install') chrome.tabs.create({ url: chrome.runtime.getURL('welcome.html') });
+  if (reason === 'install') openApp('#welcome');
 });
 chrome.runtime.onStartup.addListener(schedule);
 
@@ -691,6 +725,17 @@ chrome.runtime.onMessage.addListener((msg, _sender, reply) => {
         await setBadge(state);
         return { ok: true };
       }
+      case 'pause': {
+        // Pause or resume all sorting: new mail and older mail. Snoozed mail still comes back on time.
+        const settings = await getSettings();
+        await local.set({ settings: { ...settings, paused: !!msg.paused } });
+        await schedule();
+        log.info(msg.paused ? 'Sorting paused' : 'Sorting resumed');
+        if (!msg.paused && (await getState()).import?.active) importNow();
+        return { ok: true, paused: !!msg.paused };
+      }
+      case 'detect':
+        return detectConnection();
       case 'status': {
         const a = await chrome.alarms.get('sort');
         return { ok: true, nextRun: a?.scheduledTime || 0, running: busy > 0 };

@@ -35,6 +35,8 @@ A free Chrome extension that sorts your inbox by what needs you and leaves repli
 - **HTML emails** in a locked-down frame. Pictures stay off until you ask, or always load for senders you trust. Pictures attached inside an email show right away.
 - **Snooze, newsletters and quick actions**: snooze to later, clear newsletters in one go, and archive or mark done straight from the list.
 - **Google Calendar, Contacts and Drive** (optional, read-only): free times in drafts, and **@ tags** for people, emails, labels, files and times in chat and in drafts.
+- **One app**: Settings and the welcome open inside Morrow, the full view stays one tab, and an earlier Google connection is found by itself.
+- **Pause anything**: pause sorting (new and older mail) and model downloads, then pick up where you left off.
 - **Your Google photo** on your avatar, light and dark looks, and a log you can copy instead of taking screenshots.
 - **Free AI on your own computer** with Ollama (Qwen or Gemma) or Chrome's built-in Gemini Nano. Claude is optional and paid.
 
@@ -71,7 +73,16 @@ Morrow signs in with its own Google OAuth client, so there is no Google Cloud se
 
 Morrow opens a short welcome the first time it runs. It walks you through these steps one at a time:
 
-<p align="center"><img src="docs/settings.png" alt="Morrow's settings, with the account card, Gmail and Google apps" width="760"></p>
+<table>
+  <tr>
+    <td width="70%"><img src="docs/settings.png" alt="Settings inside the full view, with the sections in the left column"></td>
+    <td width="30%"><img src="docs/settings-panel.png" alt="Settings in the side panel, as a list of sections"></td>
+  </tr>
+  <tr>
+    <td align="center"><sub>Settings lives inside Morrow, in the full view</sub></td>
+    <td align="center"><sub>and in the side panel</sub></td>
+  </tr>
+</table>
 
 ## Cost
 

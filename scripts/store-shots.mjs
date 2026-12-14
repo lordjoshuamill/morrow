@@ -106,7 +106,7 @@ await page.screenshot({ path: 'store/screenshot-3-ask.png' });
 
 // The settings shots show the free, local AI.
 await sw.evaluate(() => chrome.storage.local.get('settings').then(({ settings }) => chrome.storage.local.set({ settings: { ...settings, provider: 'ollama', anthropicKey: '' } })));
-await page.goto(`chrome-extension://${id}/options.html#ai`);
+await page.goto(`chrome-extension://${id}/options.html?standalone=1#ai`);
 await page.waitForTimeout(900);
 await page.evaluate(() => {
   const box = document.querySelector('#ollamaCheck');
@@ -116,7 +116,7 @@ await page.evaluate(() => {
   scrollTo(0, document.querySelector('#ai').getBoundingClientRect().top + scrollY - 40);
 });
 await page.screenshot({ path: 'store/screenshot-4-free-ai.png' });
-await page.goto(`chrome-extension://${id}/options.html#labels`);
+await page.goto(`chrome-extension://${id}/options.html?standalone=1#labels`);
 await page.waitForTimeout(600);
 await page.evaluate(() => scrollTo(0, document.querySelector('#labels').getBoundingClientRect().top + scrollY - 40));
 await page.screenshot({ path: 'store/screenshot-5-labels.png' });
@@ -159,10 +159,18 @@ await page.locator('#ask-input').press('Enter');
 await page.locator('.answer .ref').first().waitFor();
 await page.waitForTimeout(400);
 await page.screenshot({ path: 'docs/ask.png' });
-await page.setViewportSize({ width: 1280, height: 800 });
-await page.goto(`chrome-extension://${id}/options.html`);
-await page.waitForTimeout(900);
+await page.setViewportSize({ width: 1440, height: 900 });
+await page.goto(`chrome-extension://${id}/panel.html?view=full#settings/connect`);
+await page.waitForSelector('.set-account');
+await page.waitForTimeout(1200);
 await page.screenshot({ path: 'docs/settings.png' });
+await page.setViewportSize({ width: 400, height: 820 });
+await page.goto(`chrome-extension://${id}/panel.html`);
+await page.waitForTimeout(900);
+await page.click('#settings');
+await page.frameLocator('#settings-frame').locator('.home-row').first().waitFor();
+await page.waitForTimeout(500);
+await page.screenshot({ path: 'docs/settings-panel.png' });
 
 writeFileSync('dist/store-tile.html', `<!doctype html><meta charset="utf-8"><link rel="stylesheet" href="morrow.css">
 <style>body{margin:0;width:440px;height:280px;display:grid;place-items:center;overflow:hidden}

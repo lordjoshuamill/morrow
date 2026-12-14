@@ -6,6 +6,7 @@ import { avatarEl, displayName } from './lib/avatar.js';
 import { makeLogger, catchUncaught } from './lib/log.js';
 import { GOOGLE_APPS, APP_KEYS, appsGranted } from './lib/auth.js';
 import { APP_ICONS } from './lib/appicons.js';
+import { moveIntoApp } from './lib/app.js';
 
 const log = makeLogger('settings');
 catchUncaught(window, log);
@@ -42,7 +43,7 @@ function toast(text) {
 
 // Keys the background page writes (sign-in, Google apps, your photo). Settings never writes stale
 // copies of them back over newer ones.
-const BACKGROUND_KEYS = ['account', 'aliases', 'profile', 'googleScopes', 'googleApps', 'imageSenders'];
+const BACKGROUND_KEYS = ['account', 'aliases', 'profile', 'googleScopes', 'googleApps', 'imageSenders', 'paused'];
 async function freshen() {
   const stored = (await chrome.storage.local.get('settings')).settings || {};
   for (const k of BACKGROUND_KEYS) if (k in stored) settings[k] = stored[k];
@@ -526,7 +527,7 @@ async function init() {
   digest.onchange = async () => { settings.digestTime = digest.value || '07:30'; await save(true); send({ type: 'reschedule' }); };
   const paused = $('#paused');
   paused.checked = settings.paused;
-  paused.onchange = async () => { settings.paused = paused.checked; await save(true); send({ type: 'reschedule' }); };
+  paused.onchange = async () => { settings.paused = paused.checked; await send({ type: 'pause', paused: paused.checked }); toast(paused.checked ? 'Sorting paused' : 'Sorting resumed'); };
   const fu = $('#followUps');
   fu.checked = settings.followUps;
   fu.onchange = () => { settings.followUps = fu.checked; save(); };
@@ -560,6 +561,7 @@ async function init() {
     for (const k of BACKGROUND_KEYS) settings[k] = fresh[k];
     if (JSON.stringify([settings.googleApps, settings.googleScopes, settings.account]) !== before) renderApps();
     if (JSON.stringify(settings.profile) !== photoBefore) renderAccount();
+    if ($('#paused')) $('#paused').checked = !!settings.paused;
   });
   // A rule added from an email shows up here straight away.
   chrome.storage.onChanged.addListener((c, area) => {
@@ -666,27 +668,44 @@ async function useModel(name) {
   toast(`Morrow now uses ${name}`);
 }
 
+let pullCtl = null;
 async function startPull(name, li) {
   if (pulling) return;
   pulling = true;
-  document.querySelectorAll('#pullList button, #pullOther').forEach((b) => (b.disabled = true));
+  pullCtl = new AbortController();
+  document.querySelectorAll('#pullList button:not(.pause-btn), #pullOther').forEach((b) => (b.disabled = true));
   const box = li?.querySelector('.pull-progress') || $('#pullOther').parentElement;
   const bar = li?.querySelector('.meter i');
   const label = li?.querySelector('.pull-progress span') || $('#ollamaCheck');
+  // One button that pauses the download and resumes it from where it stopped.
+  const pause = li?.querySelector('.pause-btn') || (li ? el('button', { type: 'button', class: 'pause-btn small' }) : null);
+  if (pause && !pause.isConnected) box.append(pause);
+  if (pause) { pause.textContent = 'Pause'; pause.disabled = false; pause.onclick = () => pullCtl?.abort(); }
   if (li) box.hidden = false;
+  let pct = 0;
   try {
     await pullOllamaModel(settings.ollamaUrl, name, (p) => {
-      const pct = p.percent ?? 0;
+      pct = p.percent ?? pct;
       if (bar) bar.style.width = `${pct}%`;
       label.textContent = p.total ? `Downloading ${name}: ${pct}%` : `${name}: ${p.status}`;
-    });
+    }, fetch, pullCtl.signal);
+    pause?.remove();
     toast(`${name} downloaded`);
     await useModel(name);
   } catch (e) {
-    label.textContent = e.message;
-    toast('Download stopped');
+    if (e.code === 'paused') {
+      label.textContent = `Paused at ${pct}%. Resume carries on from there.`;
+      if (pause) { pause.textContent = 'Resume'; pause.onclick = () => startPull(name, li); }
+      toast('Download paused');
+    } else {
+      pause?.remove();
+      label.textContent = e.message;
+      toast('Download stopped');
+    }
   } finally {
     pulling = false;
+    pullCtl = null;
+    document.querySelectorAll('#pullList button, #pullOther').forEach((b) => (b.disabled = false));
     await checkAI();
   }
 }
@@ -699,7 +718,54 @@ function bindPull() {
   if (!$('#pullList').children.length) drawPullList([]);
 }
 
-const afterInit = () => { bindStartOver(); bindPull(); bindLogs(); };
+const afterInit = () => { bindStartOver(); bindPull(); bindLogs(); bindEmbed(); };
+
+// ---------- Inside the app ----------
+// Settings runs inside Morrow: wide in the full view (the app's left column lists the sections) and
+// narrow in the side panel (a list of sections, then one section at a time, like iOS Settings).
+const Q = new URLSearchParams(location.search);
+const EMBED = Q.get('embed') === '1';
+const NARROW = EMBED && Q.get('layout') === 'narrow';
+const tell = (msg) => parent.postMessage({ ...msg }, location.origin);
+if (EMBED) document.documentElement.classList.add('embed', NARROW ? 'embed-narrow' : 'embed-wide');
+else moveIntoApp(`#settings${location.hash ? `/${location.hash.slice(1)}` : ''}`);
+
+function bindEmbed() {
+  if (!EMBED) return;
+  addEventListener('keydown', (e) => { if (e.key === 'Escape' && !e.target.closest?.('input, textarea, select')) tell({ morrow: 'close-settings' }); });
+  $('#obOpen')?.addEventListener('click', (e) => { e.preventDefault(); tell({ morrow: 'welcome' }); });
+  if (NARROW) {
+    // The list of sections that opens Settings in the side panel.
+    const home = el('div', { class: 'home-list', id: 'home' },
+      $('#accountCard'),
+      el('div', { class: 'home-group' }, [...document.querySelectorAll('nav a')].map((a) => {
+        const row = el('a', { class: 'home-row', href: a.getAttribute('href') }, a.querySelector('.nav-ic').cloneNode(true), el('span', {}, a.textContent.trim()), el('span', { class: 'chev', 'aria-hidden': 'true' }));
+        return row;
+      })),
+      el('p', { class: 'promise muted' }, 'Morrow labels mail and writes drafts. It never sends anything.'));
+    $('main').before(home);
+    const show = () => {
+      const id = location.hash.slice(1);
+      const section = id && id !== 'home' ? document.getElementById(id) : null;
+      document.documentElement.classList.toggle('at-home', !section);
+      document.querySelectorAll('main > section').forEach((n) => n.classList.toggle('current', n === section));
+      scrollTo(0, 0);
+      tell({ morrow: 'section', id: section ? id : '' });
+    };
+    addEventListener('hashchange', show);
+    show();
+  } else {
+    // Tell the app which section is in view, so its left column follows along.
+    let last = '';
+    const report = () => {
+      const on = document.querySelector('nav a.on');
+      const id = on?.getAttribute('href')?.slice(1) || '';
+      if (id && id !== last) { last = id; tell({ morrow: 'section', id }); }
+    };
+    addEventListener('scroll', report, { passive: true });
+    addEventListener('hashchange', () => setTimeout(report, 50));
+  }
+}
 init().then(afterInit, (e) => { log.error('Settings failed to load', e?.stack || String(e)); afterInit(); });
 
 // Logs: shown here, copied or downloaded as text for whoever is helping.

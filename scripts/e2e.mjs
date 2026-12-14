@@ -465,7 +465,7 @@ await sw.evaluate(() => {
 const extId = new URL(sw.url()).host;
 const opts = await ctx.newPage();
 opts.on('pageerror', (e) => errors.push(`options: ${e.message}`));
-await opts.goto(`chrome-extension://${extId}/options.html#apps`);
+await opts.goto(`chrome-extension://${extId}/options.html?standalone=1#apps`);
 await opts.waitForSelector('#app-calendar');
 const apps = {};
 for (const k of ['calendar', 'contacts', 'drive']) {
@@ -574,7 +574,7 @@ gws.calendarOff = false;
 let pullOk = provider !== 'ollama';
 if (provider === 'ollama') {
   const opt = await ctx.newPage();
-  await opt.goto(`chrome-extension://${new URL(sw.url()).host}/options.html`);
+  await opt.goto(`chrome-extension://${new URL(sw.url()).host}/options.html?standalone=1`);
   await opt.click('#ollamaRefresh');
   await opt.waitForSelector('#pullList li');
   const row = opt.locator('#pullList li', { hasText: 'qwen2.5:3b' });

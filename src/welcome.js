@@ -7,6 +7,7 @@ import { avatarEl, displayName } from './lib/avatar.js';
 import { GOOGLE_APPS, APP_KEYS } from './lib/auth.js';
 import { APP_ICONS } from './lib/appicons.js';
 import { makeLogger, catchUncaught } from './lib/log.js';
+import { moveIntoApp } from './lib/app.js';
 
 const log = makeLogger('welcome');
 catchUncaught(window, log);
@@ -45,8 +46,16 @@ const IC = {
   keys: icon('<rect x="3" y="6" width="18" height="12" rx="2"/><path d="M7 10h.01M11 10h.01M15 10h.01M8 14h8"/>'),
 };
 
+const Q = new URLSearchParams(location.search);
+const EMBED = Q.get('embed') === '1';
+const NARROW = Q.get('layout') === 'narrow';
+const tell = (msg) => parent.postMessage({ ...msg }, location.origin);
+if (EMBED) document.documentElement.classList.add('embed', NARROW ? 'embed-narrow' : 'embed-wide');
+
 let settings;
 let state = {};
+let detecting = false;
+let returning = false;
 let step = 0;
 let windowId;
 let toastTimer;
@@ -114,13 +123,15 @@ function welcomeStep() {
   const feature = (cls, svg, head, text) => el('li', {}, el('span', { class: `ic ${cls}`, html: svg }), el('div', {}, el('b', {}, head), el('span', {}, text)));
   return [
     el('img', { class: 'hero', src: 'icons/icon128.png', alt: '', width: '76', height: '76' }),
-    title('Meet Morrow'),
-    lead('Your Gmail, sorted by morning. Morrow reads new mail, sorts it by what needs you, and leaves replies in your drafts.'),
+    title(returning ? 'Welcome back' : 'Meet Morrow'),
+    lead(returning
+      ? `Morrow found your earlier connection for ${settings.account}, so there's less to set up this time.`
+      : 'Your Gmail, sorted by morning. Morrow reads new mail, sorts it by what needs you, and leaves replies in your drafts.'),
     el('ul', { class: 'features' },
       feature('t-blue', IC.sort, 'Sorted for you', 'Every email gets one status: Needs Reply, To Do, FYI or Promotion, plus smart labels you describe in your own words.'),
       feature('t-violet', IC.draft, 'Drafts in your voice', 'Replies and follow-ups wait in Gmail for you to read, change and send.'),
       feature('t-green', IC.shield, 'Free and private', 'It can run on your own computer at no cost, and it never sends anything.')),
-    nav({ primaryLabel: 'Get started' }),
+    nav({ primaryLabel: returning ? 'Continue' : 'Get started', primary: () => go(nextUndone(1)) }),
   ];
 }
 
@@ -140,7 +151,7 @@ function connectStep() {
           el('li', {}, 'Shows your name and photo on your avatar'),
           el('li', { class: 'no' }, 'Can’t send email, ever'))),
     done
-      ? nav({ extra: el('button', { type: 'button', class: 'quiet', id: 'reconnect', onclick: (e) => connect(e.currentTarget) }, 'Use another account') })
+      ? nav({ primary: () => go(nextUndone(step + 1)), extra: el('button', { type: 'button', class: 'quiet', id: 'reconnect', onclick: (e) => connect(e.currentTarget) }, 'Use another account') })
       : nav({ primaryLabel: 'Connect Gmail', primary: (e) => connect(e.currentTarget) }),
   ];
 }
@@ -293,7 +304,8 @@ function sortStep() {
     el('div', { class: 'body' },
       imp
         ? [el('div', { class: 'meter', role: 'progressbar', 'aria-label': 'Sorting progress', 'aria-valuenow': String(pct), 'aria-valuemin': '0', 'aria-valuemax': '100' }, el('i', { style: `width:${pct}%` })),
-          el('p', { class: 'status', id: 'sortStatus' }, imp.active ? `Sorting: ${imp.done} of about ${total}. You can carry on, it keeps going.` : `Sorted ${plural(imp.done, 'email')} from the last ${imp.days} days.`)]
+          el('p', { class: 'status', id: 'sortStatus' }, !imp.active ? `Sorted ${plural(imp.done, 'email')} from the last ${imp.days} days.` : settings.paused ? `Paused at ${imp.done} of about ${total}.` : `Sorting: ${imp.done} of about ${total}. You can carry on, it keeps going.`),
+          imp.active ? el('div', { class: 'seg' }, el('button', { type: 'button', id: 'sortPause', onclick: async () => { await send({ type: 'pause', paused: !settings.paused }); settings = withDefaults((await chrome.storage.local.get('settings')).settings); redraw(); } }, settings.paused ? 'Resume sorting' : 'Pause sorting')) : null]
         : el('div', { class: 'seg', role: 'radiogroup', 'aria-label': 'How far back' },
           [['7', 'Last 7 days'], ['30', 'Last 30 days'], ['90', 'Last 90 days']].map(([v, label]) =>
             el('label', {}, el('input', { type: 'radio', name: 'days', value: v, checked: days === v, onchange: () => patch({ importDays: Number(v) }) }), el('span', {}, label))))),
@@ -328,10 +340,12 @@ function tourStep() {
         tip('t-pink', IC.at, 'Ask with @', 'Ask “what needs me today?”, and type @ to tag a person, email, label, file or free times.'),
         el('div', { class: 'tip' }, el('span', { class: 'ic t-orange', html: IC.keys }), el('b', {}, 'Keyboard'), keys))),
     el('div', { class: 'actions' },
-      el('button', { type: 'button', class: 'primary', id: 'openPanel', onclick: openPanel }, 'Open the side panel'),
+      EMBED
+        ? el('button', { type: 'button', class: 'primary', id: 'startUsing', onclick: () => tell({ morrow: 'close-welcome' }) }, 'Start using Morrow')
+        : el('button', { type: 'button', class: 'primary', id: 'openPanel', onclick: openPanel }, 'Open the side panel'),
       el('div', { class: 'row' },
-        el('button', { type: 'button', id: 'openFull', onclick: () => chrome.tabs.create({ url: chrome.runtime.getURL('panel.html?view=full') }) }, 'Open full view'),
-        el('button', { type: 'button', id: 'openSettings', onclick: () => chrome.runtime.openOptionsPage() }, 'Settings')),
+        !EMBED || NARROW ? el('button', { type: 'button', id: 'openFull', onclick: () => (EMBED ? tell({ morrow: 'full' }) : chrome.tabs.create({ url: chrome.runtime.getURL('panel.html?view=full') })) }, 'Open full view') : null,
+        el('button', { type: 'button', id: 'openSettings', onclick: () => (EMBED ? tell({ morrow: 'settings', section: 'connect' }) : chrome.runtime.openOptionsPage()) }, 'Settings')),
       el('div', { class: 'nav' }, el('button', { type: 'button', class: 'quiet', onclick: () => go(step - 1, { back: true }) }, 'Back'), el('span', { class: 'spacer' }))),
   ];
 }
@@ -346,6 +360,8 @@ function openPanel() {
 // ---------- Start ----------
 
 async function start() {
+  if (!EMBED && Q.get('standalone') !== '1' && (await moveIntoApp('#welcome'))) return;
+  if (EMBED) document.body.append(el('button', { type: 'button', class: 'close-x', id: 'closeWelcome', 'aria-label': 'Close the welcome', title: 'Close', onclick: () => tell({ morrow: 'close-welcome' }) }, '×'));
   const got = await chrome.storage.local.get(['settings', 'state']);
   settings = withDefaults(got.settings);
   state = got.state || {};
@@ -353,6 +369,31 @@ async function start() {
   const fromHash = STEPS.findIndex((s) => `#${s.id}` === location.hash);
   go(fromHash >= 0 ? fromHash : settings.onboarded ? STEPS.length - 1 : 0);
   log.info('Welcome opened');
+  // Look for an earlier connection while the first screen shows, so nothing is asked twice.
+  if (!settings.account) {
+    detecting = true;
+    const res = await send({ type: 'detect' });
+    detecting = false;
+    settings = withDefaults((await chrome.storage.local.get('settings')).settings);
+    if (res?.connected) {
+      returning = true;
+      toast(`Welcome back. ${settings.account} is already connected.`);
+    }
+    if (STEPS[step].id === 'welcome' || STEPS[step].id === 'connect') redraw();
+  }
+}
+
+// Steps already done, so Get started skips straight to what's left.
+function stepDone(id) {
+  if (id === 'connect') return !!settings.account;
+  if (id === 'voice') return !!settings.voice?.sample || !!settings.styleSkipped;
+  if (id === 'apps') return APP_KEYS.some((k) => settings.googleApps?.[k]);
+  if (id === 'sort') return !!state.import;
+  return false;
+}
+function nextUndone(from) {
+  for (let i = from; i < STEPS.length - 1; i++) if (!stepDone(STEPS[i].id)) return i;
+  return STEPS.length - 1;
 }
 
 chrome.storage.onChanged.addListener((c, area) => {

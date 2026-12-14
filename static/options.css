@@ -197,3 +197,35 @@ nav a.on .nav-ic { box-shadow: 0 0 0 1.5px rgba(255,255,255,.7); }
 .setup-banner p { margin: 4px 0 0; font-size: 13px; }
 .setup-banner .app-mark { border-radius: 10px; }
 @media (max-width: 640px) { .setup-banner { flex-wrap: wrap; } }
+
+/* ---------- Inside the app ---------- */
+html.embed, html.embed body { background: var(--bg); }
+html.embed .setup-card { margin-bottom: 0; }
+html.embed main section { animation: none; }
+
+/* Full view: the app's left column lists the sections, so the page is one calm column. */
+html.embed-wide .page { grid-template-columns: minmax(0, 700px); justify-content: center; padding: 36px 40px 120px; gap: 0; max-width: none; }
+html.embed-wide .side { display: none; }
+html.embed-wide main section { scroll-margin-top: 28px; }
+
+/* Side panel: a list of sections first, then one section at a time, like iOS Settings. */
+html.embed-narrow .page { display: block; padding: 14px 14px 60px; max-width: none; }
+html.embed-narrow .side { display: none; }
+html.embed-narrow main > section { display: none; padding: 18px 16px 20px; border-radius: 14px; }
+html.embed-narrow main > section.current { display: grid; }
+html.embed-narrow main > section > h2:first-child { display: none; }
+html.embed-narrow main > .setup-card { display: none; }
+html.embed-narrow.at-home main { display: none; }
+html.embed-narrow:not(.at-home) .home-list { display: none; }
+.home-list { display: grid; gap: 14px; }
+.home-list .account-card { box-shadow: inset 0 0 0 0.5px var(--hair); }
+.home-group { display: grid; border-radius: 14px; overflow: hidden; background: var(--card); box-shadow: inset 0 0 0 0.5px var(--hair); }
+.home-row { display: flex; align-items: center; gap: 12px; padding: 11px 14px; color: var(--text); text-decoration: none; font-weight: 500; position: relative; transition: background .12s; }
+.home-row:hover { background: var(--card-hover); }
+.home-row:active { background: var(--fill); }
+.home-row + .home-row::before { content: ""; position: absolute; top: 0; left: 50px; right: 0; height: 0.5px; background: var(--hair); }
+.home-row span:nth-child(2) { flex: 1; }
+.home-row .chev { width: 8px; height: 8px; border-right: 1.8px solid var(--text-3); border-bottom: 1.8px solid var(--text-3); transform: rotate(-45deg); margin-right: 4px; }
+.home-list .promise { margin: 0; }
+html.embed-narrow .grid2, html.embed-narrow .rule-row, html.embed-narrow .person-mid { grid-template-columns: 1fr; }
+.pull-progress .pause-btn { height: 26px; padding: 0 10px; font-size: 12px; }

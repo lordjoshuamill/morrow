@@ -155,7 +155,8 @@ export const validModelName = (name) => /^[a-z0-9][a-z0-9._\-/]*(:[a-z0-9._-]+)?
 
 // Ask Ollama on this computer to download a model, reporting progress as it goes.
 // onProgress gets { status, completed, total, percent }.
-export async function pullOllamaModel(baseUrl = DEFAULT_OLLAMA_URL, name, onProgress = () => {}, fetchImpl = fetch) {
+// Pass an AbortSignal to pause: Ollama keeps what it downloaded and carries on from there next time.
+export async function pullOllamaModel(baseUrl = DEFAULT_OLLAMA_URL, name, onProgress = () => {}, fetchImpl = fetch, signal = undefined) {
   const model = String(name || '').trim();
   if (!validModelName(model)) throw new OllamaError('That model name doesn’t look right', 'name', 400);
   if (isMetaModel(model)) throw new OllamaError('Morrow does not use Meta models', 'meta', 400);
@@ -165,8 +166,10 @@ export async function pullOllamaModel(baseUrl = DEFAULT_OLLAMA_URL, name, onProg
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ model, stream: true }),
+      signal,
     });
-  } catch {
+  } catch (e) {
+    if (signal?.aborted) throw new OllamaError('Download paused', 'paused');
     throw new OllamaError('Ollama is not running on this computer', 'not_running');
   }
   if (res.status === 403) throw new OllamaError('Ollama is blocking Morrow. Set OLLAMA_ORIGINS to chrome-extension://* and restart Ollama', 'blocked');
@@ -191,7 +194,14 @@ export async function pullOllamaModel(baseUrl = DEFAULT_OLLAMA_URL, name, onProg
     const dec = new TextDecoder();
     let buf = '';
     for (;;) {
-      const { value, done } = await reader.read();
+      let chunk;
+      try {
+        chunk = await reader.read();
+      } catch (e) {
+        if (signal?.aborted) throw new OllamaError('Download paused', 'paused');
+        throw e;
+      }
+      const { value, done } = chunk;
       if (done) break;
       buf += dec.decode(value, { stream: true });
       const lines = buf.split('\n');

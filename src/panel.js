@@ -1,3 +1,4 @@
+import { openApp } from './lib/app.js';
 import { withDefaults, aiReady } from './lib/settings.js';
 import { isSmallModel } from './lib/providers/ollama.js';
 import { cleanText } from './lib/mime.js';
@@ -247,8 +248,11 @@ function headline(drafts, state, nextRun) {
 function importBlock(imp) {
   const total = Math.max(imp.total || 0, imp.done || 0);
   const pct = total ? Math.round((imp.done / total) * 100) : 0;
-  return el('section', { class: 'import', 'aria-live': 'polite' },
-    el('p', {}, el('b', {}, 'Sorting your inbox: '), `${imp.done} of about ${total}`),
+  const paused = !!ui.settings.paused;
+  return el('section', { class: `import${paused ? ' paused' : ''}`, 'aria-live': 'polite' },
+    el('div', { class: 'import-head' },
+      el('p', {}, el('b', {}, paused ? 'Sorting paused: ' : 'Sorting your inbox: '), `${imp.done} of about ${total}`),
+      el('button', { type: 'button', class: 'small import-pause', id: 'import-pause', onclick: () => setPaused(!paused) }, paused ? 'Resume' : 'Pause')),
     el('div', { class: 'meter', role: 'progressbar', 'aria-label': 'Sorting progress', 'aria-valuemin': '0', 'aria-valuemax': '100', 'aria-valuenow': String(pct) }, el('i', { style: `width:${pct}%` })),
     el('p', { class: 'muted small' }, `Going back ${imp.days} days, newest first. Mail older than a week is labeled, not drafted.`));
 }
@@ -426,7 +430,7 @@ function renderOverview() {
     out.push(el('section', { class: 'empty' }, el('h2', {}, title), el('p', { class: 'muted' }, text)));
   }
   main.replaceChildren(...out);
-  if (FULL) renderSidebar(groups, now);
+  if (FULL) { if (ui.place === 'settings') renderSettingsRail(); else renderSidebar(groups, now); }
   if (focusedId) {
     const back = [...main.querySelectorAll('[data-row]')].find((n) => (n.dataset.id || n.getAttribute('href')) === focusedId);
     back?.focus();
@@ -1102,6 +1106,10 @@ async function load() {
   for (const id of state.opened || []) ui.opened.add(id);
   ui.status = (await send({ type: 'status' })) || {};
   rerender();
+  if (ui.place === 'settings' && !FULL) settingsBar();
+  if (FULL && !ui.followedHash) { ui.followedHash = true; followHash(); }
+  // A reinstall finds its earlier Google connection by itself.
+  if (!ui.settings.account && !ui.detected) { ui.detected = true; send({ type: 'detect' }); }
 }
 
 function rerender() {
@@ -1129,18 +1137,19 @@ function renderPage() {
     $('#tools').hidden = true;
     $('#chat').hidden = true;
     $('#main').replaceChildren($('#setup').content.cloneNode(true));
-    $('#main').querySelector('[data-open-settings]').onclick = () => chrome.tabs.create({ url: chrome.runtime.getURL('welcome.html') });
+    $('#main').querySelector('[data-open-settings]').onclick = () => openWelcome();
     drawStrip({}, 0);
     return;
   }
   $('#tools').hidden = false;
   $('#chat').hidden = false;
 
-  if (state.needsAuth) showNotice('Gmail needs you to sign in again.', el('button', { onclick: () => chrome.runtime.openOptionsPage() }, 'Reconnect Gmail'));
+  if (state.needsAuth) showNotice('Gmail needs you to sign in again.', el('button', { onclick: () => openSettings('connect') }, 'Reconnect Gmail'));
   else if (/slow down/i.test(state.lastError || '')) showNotice(state.lastError, null, 'info');
+  else if (settings.paused) showNotice('Sorting is paused. New mail waits until you resume.', el('button', { type: 'button', id: 'resume-sorting', onclick: () => setPaused(false) }, 'Resume'), 'info');
   else if (state.lastError) showNotice(`The last check stopped: ${state.lastError}`);
   else if (settings.provider === 'ollama' && isSmallModel(settings.ollamaModel)) {
-    showNotice(`${settings.ollamaModel} is a very small model, so labels and drafts will be rough. Pick a bigger one, such as qwen2.5:3b, in Settings.`, el('button', { onclick: () => chrome.runtime.openOptionsPage() }, 'Open settings'), '');
+    showNotice(`${settings.ollamaModel} is a very small model, so labels and drafts will be rough. Pick a bigger one, such as qwen2.5:3b, in Settings.`, el('button', { onclick: () => openSettings('ai') }, 'Open settings'), '');
   }
   const drafts = groupItems({ ...state, items: items() }).needs_reply.filter((i) => i.draftId).length;
   $('#line').textContent = FULL && (ui.sorting || ui.status.running) ? `${sortWords()}…` : headline(drafts, state, nextRun);
@@ -1168,6 +1177,10 @@ document.addEventListener('keydown', (e) => {
   if (e.metaKey || e.ctrlKey || e.altKey) return;
   const t = e.target;
   const typing = t instanceof HTMLElement && (t.matches('input, textarea, select') || t.isContentEditable);
+  if (ui.place === 'settings' || document.body.classList.contains('in-welcome')) {
+    if (e.key === 'Escape' && ui.place === 'settings') settingsBack();
+    return;
+  }
   if (e.key === 'Escape') {
     if (document.querySelector('.sheet-back')) return closeSheet();
     if (document.querySelector('.pop')) {
@@ -1255,13 +1268,13 @@ $('#search').addEventListener('input', (e) => {
   renderOverview();
 });
 
-$('#settings').onclick = () => chrome.runtime.openOptionsPage();
+$('#settings').onclick = () => (ui.place === 'settings' ? closeSettings() : openSettings());
 $('#today').onclick = () => {
   if (ui.view) back();
   ui.tab = ui.tab === 'today' ? 'all' : 'today';
   if (FULL) { const t = ui.tab; ui.tab = ''; pick(t); } else { renderOverview(); animateIn($('#main')); }
 };
-$('#expand').onclick = () => chrome.tabs.create({ url: chrome.runtime.getURL('panel.html?view=full') });
+$('#expand').onclick = () => openFull(ui.view ? `#open=${encodeURIComponent(ui.view.id)}` : '');
 $('#sort').onclick = async () => {
   ui.sorting = true;
   rerender();
@@ -1384,6 +1397,150 @@ function animateIn(node) {
   clearTimeout(node.enterTimer);
   node.enterTimer = setTimeout(() => node.classList.remove('enter'), 600);
 }
+
+
+// Pause or resume all sorting, new mail and older mail alike.
+async function setPaused(paused) {
+  const res = await send({ type: 'pause', paused });
+  if (!res?.ok) return toast(res?.error || 'Morrow could not change that');
+  toast(paused ? 'Sorting paused' : 'Sorting resumed');
+}
+
+// ---------- One app: Settings and the welcome live inside Morrow ----------
+// Settings is a place in the app, not a separate tab. In the full view the left column turns into
+// the list of settings; in the side panel it opens as its own screen with a back button.
+const SETTINGS_SECTIONS = [
+  ['connect', 'Gmail', '#0a84ff', '<rect x="3" y="5" width="18" height="14" rx="2.5"/><path d="m4 7 8 6 8-6"/>'],
+  ['apps', 'Google apps', '#34c759', '<rect x="4" y="4" width="6.5" height="6.5" rx="1.8"/><rect x="13.5" y="4" width="6.5" height="6.5" rx="1.8"/><rect x="4" y="13.5" width="6.5" height="6.5" rx="1.8"/><rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1.8"/>'],
+  ['labels', 'Labels', '#ff9f0a', '<path d="M3 12V5a2 2 0 0 1 2-2h7l9 9-9 9-9-9z"/><circle cx="8" cy="8" r="1.5"/>'],
+  ['rules', 'Rules', '#5e5ce6', '<path d="M4 6h16M4 12h10M4 18h7"/>'],
+  ['voice', 'Your voice', '#ff375f', '<path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/>'],
+  ['rhythm', 'Rhythm', '#30d158', '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>'],
+  ['ai', 'AI', '#bf5af2', '<path d="M12 3l1.8 4.7L18.5 9.5l-4.7 1.8L12 16l-1.8-4.7L5.5 9.5l4.7-1.8z"/>'],
+  ['logs', 'Logs', '#8e8e93', '<path d="M8 6h12M8 12h12M8 18h12"/><circle cx="4" cy="6" r="1"/><circle cx="4" cy="12" r="1"/><circle cx="4" cy="18" r="1"/>'],
+  ['startover', 'Start over', '#ff3b30', '<path d="M3 12a9 9 0 1 0 3-6.7"/><path d="M3 4v5h5"/>'],
+];
+const sectionIcon = (color, paths) => {
+  const i = el('span', { class: 'set-ic', style: `--c:${color}`, 'aria-hidden': 'true' });
+  i.innerHTML = `<svg viewBox="0 0 24 24">${paths}</svg>`; // Morrow's own fixed icons.
+  return i;
+};
+
+function openSettings(section = '') {
+  closeWelcome();
+  if (ui.view) back();
+  ui.place = 'settings';
+  ui.settingsSection = section || (FULL ? 'connect' : '');
+  document.body.classList.add('in-settings');
+  let host = $('#settings-host');
+  if (!host) {
+    host = el('section', { id: 'settings-host', class: 'settings-host', 'aria-label': 'Settings' },
+      FULL ? null : el('div', { class: 'settings-bar' },
+        el('button', { type: 'button', class: 'back settings-back', id: 'settings-back', onclick: settingsBack }, BACK_ICON(), el('span', { id: 'settings-back-label' }, 'Inbox')),
+        el('h2', { id: 'settings-title' }, 'Settings')),
+      el('iframe', { id: 'settings-frame', class: 'settings-frame', title: 'Settings', src: `options.html?embed=1&layout=${FULL ? 'wide' : 'narrow'}${ui.settingsSection ? `#${ui.settingsSection}` : ''}` }));
+    document.body.append(host);
+    animateIn(host);
+  } else goSection(ui.settingsSection);
+  if (FULL) renderSettingsRail();
+  else settingsBar();
+  if (FULL) history.replaceState(null, '', `#settings${ui.settingsSection ? `/${ui.settingsSection}` : ''}`);
+}
+
+function goSection(id) {
+  ui.settingsSection = id;
+  const f = $('#settings-frame');
+  try { f.contentWindow.location.hash = id ? `#${id}` : '#home'; } catch { /* Not loaded yet: the src carries it. */ }
+  if (FULL) { renderSettingsRail(); history.replaceState(null, '', `#settings/${id}`); } else settingsBar();
+}
+
+function settingsBar() {
+  const s = SETTINGS_SECTIONS.find(([id]) => id === ui.settingsSection);
+  $('#settings-title').textContent = s ? s[1] : 'Settings';
+  $('#settings-back-label').textContent = s ? 'Settings' : 'Inbox';
+}
+
+function settingsBack() {
+  if (!FULL && ui.settingsSection) goSection('');
+  else closeSettings();
+}
+
+function closeSettings() {
+  if (ui.place !== 'settings') return;
+  ui.place = '';
+  $('#settings-host')?.remove();
+  document.body.classList.remove('in-settings');
+  if (FULL) { history.replaceState(null, '', location.pathname + location.search); rerender(); }
+}
+
+// The left column while Settings is open: back to mail, your account, then each part of Settings.
+function renderSettingsRail() {
+  const { settings } = ui;
+  const name = displayName(settings);
+  $('#sidebar').replaceChildren(
+    el('button', { type: 'button', class: 'mb set-back', onclick: closeSettings }, BACK_ICON(), el('span', { class: 'mb-name' }, 'Mail')),
+    el('button', { type: 'button', class: `set-account${ui.settingsSection === 'connect' ? ' on' : ''}`, onclick: () => goSection('connect') },
+      avatarEl(document, { name, email: settings.account, size: 36, photo: settings.profile?.photo }),
+      el('span', { class: 'set-account-text' }, el('b', {}, name || settings.account || 'Not connected'), el('small', {}, settings.account || 'Connect Gmail to start'))),
+    el('section', { class: 'mb-section' }, el('div', { class: 'mb-head static' }, 'Settings'),
+      el('div', { class: 'mb-rows' }, SETTINGS_SECTIONS.map(([id, label, color, paths]) =>
+        el('button', { type: 'button', class: `mb${ui.settingsSection === id ? ' on' : ''}`, 'aria-current': ui.settingsSection === id ? 'true' : undefined, onclick: () => goSection(id) },
+          sectionIcon(color, paths), el('span', { class: 'mb-name' }, label))))));
+  $('#list-head')?.replaceChildren();
+}
+
+const BACK_ICON = () => {
+  const i = el('span', { class: 'back-ic', 'aria-hidden': 'true' });
+  i.innerHTML = '<svg viewBox="0 0 24 24"><path d="m15 5-7 7 7 7"/></svg>';
+  return i;
+};
+
+// The welcome: over the app on first run, and from the setup card.
+function openWelcome() {
+  if ($('#welcome-host')) return;
+  const host = el('div', { id: 'welcome-host', class: 'welcome-host' },
+    el('iframe', { id: 'welcome-frame', class: 'welcome-frame', title: 'Welcome to Morrow', src: `welcome.html?embed=1&layout=${FULL ? 'wide' : 'narrow'}` }));
+  document.body.append(host);
+  document.body.classList.add('in-welcome');
+  $('#welcome-frame').focus();
+}
+function closeWelcome() {
+  $('#welcome-host')?.remove();
+  document.body.classList.remove('in-welcome');
+  if (FULL && location.hash === '#welcome') history.replaceState(null, '', location.pathname + location.search);
+}
+
+// Messages from Settings and the welcome, which run inside the app. Only Morrow's own pages count.
+addEventListener('message', (e) => {
+  if (e.origin !== location.origin || !e.data || typeof e.data !== 'object') return;
+  const d = e.data;
+  if (d.morrow === 'close-welcome') closeWelcome();
+  else if (d.morrow === 'close-settings') closeSettings();
+  else if (d.morrow === 'settings') openSettings(typeof d.section === 'string' ? d.section : '');
+  else if (d.morrow === 'welcome') { closeSettings(); openWelcome(); }
+  else if (d.morrow === 'full') openFull();
+  else if (d.morrow === 'section' && typeof d.id === 'string' && ui.place === 'settings' && d.id !== ui.settingsSection) {
+    ui.settingsSection = d.id;
+    if (FULL) renderSettingsRail(); else settingsBar();
+  }
+});
+
+// The full view is one tab: expanding again brings that tab forward, on the email you were reading.
+const openFull = (hash = '') => openApp(hash);
+
+// The full view's address says what is open: #settings/ai, #welcome or #open=<email>.
+function followHash() {
+  const h = decodeURIComponent(location.hash.slice(1));
+  if (h === 'welcome') openWelcome();
+  else if (h.startsWith('settings')) openSettings(h.split('/')[1] || 'connect');
+  else if (h.startsWith('open=')) {
+    const id = h.slice(5);
+    closeSettings();
+    history.replaceState(null, '', location.pathname + location.search);
+    if (itemById(id)) openEmail(id);
+  }
+}
+if (FULL) addEventListener('hashchange', followHash);
 
 // Full view: a column of filters, the list, and the open email side by side.
 function layoutFull() {
