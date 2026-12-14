@@ -1,3 +1,9 @@
+export const PROVIDERS = {
+  chrome: { name: "Chrome's built-in AI", note: 'Free. Runs on this computer with nothing to install. Needs about 16 GB of memory and 22 GB of free disk.' },
+  ollama: { name: 'Ollama', note: 'Free and open source. Runs a model you choose on this computer.' },
+  claude: { name: 'Claude', note: 'The best drafts. Paid per email to Anthropic.' },
+};
+
 export const MODELS = {
   'claude-haiku-5-5': { name: 'Claude Haiku 5.5', note: 'Fast and very cheap', inPerM: 0.1, outPerM: 0.5 },
   'claude-sonnet-5-5': { name: 'Claude Sonnet 5.5', note: 'Sharper replies', inPerM: 2, outPerM: 10 },
@@ -21,7 +27,10 @@ export const DEFAULTS = {
   anthropicKey: '',
   googleClientId: '',
   account: '',
+  provider: 'chrome',
   model: DEFAULT_MODEL,
+  ollamaUrl: 'http://localhost:11434',
+  ollamaModel: '',
   labels: DEFAULT_LABELS,
   rules: [],
   voice: { name: '', signOff: '', notes: 'Warm, direct and brief. Plain words. No filler.', sample: '' },
@@ -33,4 +42,10 @@ export const DEFAULTS = {
 
 export function withDefaults(saved = {}) {
   return { ...DEFAULTS, ...saved, voice: { ...DEFAULTS.voice, ...(saved.voice || {}) } };
+}
+
+export function aiReady(s) {
+  if (s.provider === 'claude') return !!s.anthropicKey;
+  if (s.provider === 'ollama') return !!s.ollamaModel;
+  return true;
 }

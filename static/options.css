@@ -55,3 +55,7 @@ ol.steps > li.done::before { content: "✓"; background: var(--accent); border-c
   .label-row { grid-template-columns: 22px 1fr 32px; }
   .label-row textarea { grid-column: 2 / 3; }
 }
+.provider-panel { display: none; gap: 12px; padding: 16px; border: 1px solid var(--line); border-radius: 10px; }
+.provider-panel.on { display: grid; }
+.provider-panel code { font: 12px ui-monospace, "SF Mono", Menlo, Consolas, monospace; background: var(--surface); border: 1px solid var(--line); padding: 1px 5px; border-radius: 4px; }
+.model .free { color: var(--ok); font-weight: 600; }

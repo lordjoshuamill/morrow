@@ -8,12 +8,12 @@ const manifest = JSON.parse(readFileSync(new URL('manifest.json', dist)));
 
 test('manifest is MV3 and every referenced file exists', () => {
   assert.equal(manifest.manifest_version, 3);
-  const files = [manifest.background.service_worker, manifest.side_panel.default_path, manifest.options_page, ...Object.values(manifest.icons)];
+  const files = ['offscreen.html', 'offscreen.js', manifest.background.service_worker, manifest.side_panel.default_path, manifest.options_page, ...Object.values(manifest.icons)];
   for (const f of files) assert.ok(existsSync(new URL(f, dist)), f);
 });
 
 test('permissions stay narrow', () => {
-  assert.deepEqual(manifest.host_permissions.sort(), ['https://api.anthropic.com/*', 'https://gmail.googleapis.com/*']);
+  assert.deepEqual(manifest.host_permissions.sort(), ['http://127.0.0.1:11434/*', 'http://localhost:11434/*', 'https://api.anthropic.com/*', 'https://gmail.googleapis.com/*']);
   assert.ok(!manifest.permissions.includes('tabs'));
   assert.ok(!manifest.content_scripts);
 });

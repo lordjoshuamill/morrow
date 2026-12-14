@@ -19,12 +19,17 @@ A personal replacement for a paid AI email assistant: sort Gmail with your own l
 - Claude Messages API through `@anthropic-ai/sdk`, structured JSON output, low effort, one call per email, system prompt cached.
 - Keys live in `chrome.storage.local` in your browser only.
 
-## Cost (estimates at 40 new emails a day)
+## Free by default (v0.2)
+- Chrome's built-in AI (Gemini Nano) is the default: free, on-device, no install.
+- Ollama runs an open-source model you choose, such as Qwen 3 or Gemma 3, also free and on-device. Meta models are excluded.
+- Claude stays as a paid option.
+
+## Claude cost (estimates at 40 new emails a day)
 | Model | Per email | Per month |
 | --- | --- | --- |
 | Claude Haiku 5.5 | about $0.0005 | under $1 |
 | Claude Sonnet 5.5 | about $0.01 | about $13 |
-| Claude Opus 5.5 (default) | about $0.02 | about $25 |
+| Claude Opus 5.5 | about $0.02 | about $25 |
 Rules and the daily cap keep this lower. Settings shows what you spent today.
 
 ## Later

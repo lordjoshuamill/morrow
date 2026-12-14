@@ -1,6 +1,6 @@
 # Morrow
 
-Morrow is a Chrome extension that sorts your Gmail with labels you describe in your own words and leaves reply drafts, written in your voice, for you to review. It never sends anything.
+Morrow is a Chrome extension that sorts your Gmail with labels you describe in your own words and leaves reply drafts, written in your voice, for you to review. It never sends anything, and it can run completely free on your own computer.
 
 ## Install
 
@@ -15,8 +15,11 @@ Then in Chrome open `chrome://extensions`, turn on **Developer mode**, click **L
 
 ## Setup (about 10 minutes, once)
 
-1. **Claude API key.** Create one in the Claude Console under API keys and paste it into Morrow's settings.
-2. **Google OAuth client.** In Google Cloud Console:
+1. **Pick the AI** in Morrow's settings, under AI:
+   - **Chrome's built-in AI (free, default).** Google's Gemini Nano runs inside Chrome with nothing to install. It needs Chrome 148 or later, about 16 GB of memory and 22 GB of free disk. Settings shows whether your computer can run it and downloads the model once.
+   - **Ollama (free, open source).** Install Ollama from its website, then run `ollama pull qwen3:4b` (Alibaba's Qwen) or `ollama pull gemma3:4b` (Google's Gemma) once, and pick the model in Settings. Meta's Llama models are hidden on purpose. If Settings says Ollama blocked Morrow, set `OLLAMA_ORIGINS=chrome-extension://*` and restart Ollama.
+   - **Claude (paid).** The best drafts. Paste an API key from the Claude Console.
+2. **Google OAuth client** (free). In Google Cloud Console:
    1. Create a project, for example "Morrow".
    2. Under APIs and Services, open Library and enable the **Gmail API**.
    3. Set up the OAuth consent screen. Choose External (or Internal on a Workspace account), and add your own address as a test user.
@@ -40,12 +43,12 @@ On a Google Workspace account, your admin may need to allow the app.
 
 ## Cost
 
-You pay Anthropic directly. At about 40 new emails a day: Claude Haiku 5.5 costs under $1 a month, Sonnet 5.5 about $13 and Opus 5.5 about $25. Change the model in Settings. See PLAN.md.
+With Chrome's built-in AI or Ollama, Morrow costs nothing: the Gmail API and the Google Cloud project are free, and the model runs on your computer. Only the Claude option is paid. At about 40 new emails a day, Claude Haiku 5.5 costs under $1 a month, Sonnet 5.5 about $13 and Opus 5.5 about $25.
 
 ## Privacy
 
 - Your keys stay in `chrome.storage.local` in this browser.
-- Email text goes only to Anthropic's API for sorting. Morrow has no server.
+- With the free options, email text never leaves your computer. With Claude, it goes only to Anthropic's API. Morrow has no server.
 - Morrow asks Google only for the `gmail.modify` scope. It reads, labels and saves drafts. There is no send code.
 
 ## Develop
@@ -53,7 +56,7 @@ You pay Anthropic directly. At about 40 new emails a day: Claude Haiku 5.5 costs
 ```bash
 npm test                       # build, then unit tests
 CHROME=/path/to/chrome npm run smoke   # loads dist/ unpacked in Chromium and renders both pages
-CHROME=/path/to/chrome npm run e2e     # full sort pass in Chromium with Gmail and Claude faked
+CHROME=/path/to/chrome PROVIDER=chrome npm run e2e   # full sort pass in Chromium with Gmail and the AI faked (chrome, ollama or claude)
 ```
 
 Code layout: `src/lib` holds the logic (MIME parsing, prompt, rules, reply drafts, the sort pass), `src/background.js` wires it to Chrome, `src/panel.js` and `src/options.js` are the two pages, and `static/` holds the HTML, CSS, manifest and icons.

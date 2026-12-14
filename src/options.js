@@ -1,4 +1,6 @@
-import { withDefaults, MODELS, SWATCHES } from './lib/settings.js';
+import { withDefaults, MODELS, SWATCHES, PROVIDERS } from './lib/settings.js';
+import { listOllamaModels } from './lib/providers/ollama.js';
+import { chromeAIStatus, chromeAIOptions } from './lib/providers/chromeai.js';
 import { monthlyEstimate, formatUSD } from './lib/cost.js';
 
 const $ = (s) => document.querySelector(s);
@@ -118,14 +120,81 @@ function renderModels() {
   );
 }
 
+function renderProviders() {
+  $('#providerList').replaceChildren(
+    ...Object.entries(PROVIDERS).map(([id, p]) =>
+      el(
+        'label',
+        { class: 'model' },
+        el('input', { type: 'radio', name: 'provider', value: id, checked: settings.provider === id, onchange: () => { settings.provider = id; renderProviders(); save(); } }),
+        el('span', {}, el('b', {}, p.name), el('br'), el('span', { class: 'muted' }, p.note)),
+        el('span', { class: 'price' }, id === 'claude' ? el('span', {}, 'Paid') : el('span', { class: 'free' }, 'Free'))
+      )
+    )
+  );
+  document.querySelectorAll('.provider-panel').forEach((n) => n.classList.toggle('on', n.dataset.for === settings.provider));
+  if (settings.provider === 'chrome') checkChromeAI();
+  if (settings.provider === 'ollama') refreshOllama(false);
+}
+
+const CHROME_TEXT = {
+  available: "Ready. Chrome's model is on this computer.",
+  downloadable: 'Chrome needs to download its model once (about 2 GB).',
+  downloading: 'Downloading the model. You can keep using Chrome.',
+  unavailable: "This computer can't run Chrome's built-in AI. It needs about 16 GB of memory and 22 GB of free disk. Pick Ollama instead.",
+  unsupported: "This version of Chrome doesn't have built-in AI. Update Chrome, or pick Ollama.",
+};
+
+async function checkChromeAI() {
+  const status = await chromeAIStatus();
+  $('#chromeStatus').textContent = CHROME_TEXT[status] || CHROME_TEXT.unavailable;
+  $('#chromeDownload').hidden = status !== 'downloadable';
+}
+
+$('#chromeDownload').onclick = async () => {
+  const b = $('#chromeDownload');
+  b.disabled = true;
+  try {
+    const session = await LanguageModel.create({
+      ...chromeAIOptions('You sort email.'),
+      monitor(m) {
+        m.addEventListener('downloadprogress', (e) => ($('#chromeStatus').textContent = `Downloading the model: ${Math.round(e.loaded * 100)}%`));
+      },
+    });
+    session.destroy?.();
+  } catch (e) {
+    toast(e.message || 'Download failed');
+  }
+  b.disabled = false;
+  checkChromeAI();
+};
+
+async function refreshOllama(announce = true) {
+  const status = $('#ollamaStatus');
+  const select = $('#ollamaModel');
+  try {
+    const names = await listOllamaModels(settings.ollamaUrl);
+    select.replaceChildren(el('option', { value: '' }, names.length ? 'Pick a model' : 'No models yet'), ...names.map((n) => el('option', { value: n, ...(n === settings.ollamaModel ? { selected: '' } : {}) }, n)));
+    if (!settings.ollamaModel && names.length) {
+      settings.ollamaModel = names[0];
+      select.value = names[0];
+      save();
+    }
+    status.textContent = names.length ? `Connected. ${names.length} ${names.length === 1 ? 'model' : 'models'} found.` : 'Connected, but no models yet. Run ollama pull qwen3:4b.';
+  } catch (e) {
+    status.textContent = e.message;
+    if (settings.ollamaModel) select.replaceChildren(el('option', { value: settings.ollamaModel, selected: '' }, settings.ollamaModel));
+  }
+  if (announce) toast('Checked Ollama');
+}
+
 async function renderAccount() {
   const done = !!settings.account;
   $('#accountLine').textContent = done ? `Connected as ${settings.account}` : 'Not connected';
   $('#connectBtn').textContent = done ? 'Reconnect' : 'Connect Gmail';
   const steps = document.querySelectorAll('ol.steps > li');
-  steps[0].classList.toggle('done', !!settings.anthropicKey);
-  steps[1].classList.toggle('done', !!settings.googleClientId);
-  steps[2].classList.toggle('done', done);
+  steps[0].classList.toggle('done', !!settings.googleClientId);
+  steps[1].classList.toggle('done', done);
   const { state } = await chrome.storage.local.get('state');
   if (state?.spentToday) $('#spent').textContent = `Spent today: about ${formatUSD(state.spentToday)} on ${state.usedToday} emails.`;
 }
@@ -181,9 +250,16 @@ async function init() {
   cap.value = String(settings.dailyCap);
   cap.oninput = () => { settings.dailyCap = Math.max(5, Math.min(500, Number(cap.value) || 60)); renderModels(); save(); };
 
+  const ou = $('#ollamaUrl');
+  ou.value = settings.ollamaUrl;
+  ou.oninput = () => { settings.ollamaUrl = ou.value.trim().replace(/\/+$/, ''); save(); };
+  $('#ollamaModel').onchange = (e) => { settings.ollamaModel = e.target.value; save(); };
+  $('#ollamaRefresh').onclick = () => refreshOllama(true);
+
   renderLabels();
   renderRules();
   renderModels();
+  renderProviders();
   renderAccount();
 
   const links = [...document.querySelectorAll('nav a')];

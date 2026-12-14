@@ -1,4 +1,4 @@
-import { withDefaults } from './lib/settings.js';
+import { withDefaults, aiReady } from './lib/settings.js';
 
 const $ = (s) => document.querySelector(s);
 const el = (tag, attrs = {}, ...kids) => {
@@ -102,7 +102,7 @@ async function render() {
   const notice = $('#notice');
   notice.hidden = true;
 
-  if (!settings.anthropicKey || !settings.googleClientId || !settings.account) {
+  if (!aiReady(settings) || !settings.googleClientId || !settings.account) {
     $('#line').textContent = 'Not set up yet.';
     main.append($('#setup').content.cloneNode(true));
     main.querySelector('[data-open-settings]').onclick = () => chrome.runtime.openOptionsPage();

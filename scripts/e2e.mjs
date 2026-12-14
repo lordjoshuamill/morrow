@@ -1,5 +1,5 @@
 // End-to-end pass inside real Chromium with Gmail and Claude faked at the network layer.
-// Usage: CHROME=/path/to/chrome node scripts/e2e.mjs
+// Usage: CHROME=/path/to/chrome [PROVIDER=ollama|claude] node scripts/e2e.mjs
 import { chromium } from 'playwright';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -30,6 +30,17 @@ await ctx.route('https://gmail.googleapis.com/**', async (route) => {
   if (p === '/drafts') { hits.drafts.push(JSON.parse(route.request().postData())); return json({ id: 'd1' }); }
   return route.fulfill({ status: 404, body: 'nope' });
 });
+const provider = process.env.PROVIDER || 'ollama';
+const decisionFor = (text) => text.includes('jokob')
+  ? { label: 'Clients', needs_reply: true, priority: 'urgent', summary: 'Jokob wants the final files by tomorrow.', draft: 'Hi Jokob, I will send them tomorrow morning.' }
+  : { label: 'Newsletters', needs_reply: false, priority: 'low', summary: 'Weekly digest.', draft: '' };
+await ctx.route('http://localhost:11434/**', async (route) => {
+  if (route.request().method() !== 'POST') return route.fulfill({ status: 204, headers: { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*' } });
+  hits.claude++;
+  const body = JSON.parse(route.request().postData());
+  const ok = body.stream === false && body.format?.type === 'object' && body.model === 'gemma3:4b';
+  route.fulfill({ status: ok ? 200 : 400, contentType: 'application/json', body: JSON.stringify({ message: { role: 'assistant', content: JSON.stringify(decisionFor(body.messages[1].content)) } }) });
+});
 await ctx.route('https://api.anthropic.com/**', async (route) => {
   hits.claude++;
   const body = JSON.parse(route.request().postData());
@@ -42,20 +53,40 @@ await ctx.route('https://api.anthropic.com/**', async (route) => {
 
 let [sw] = ctx.serviceWorkers();
 if (!sw) sw = await ctx.waitForEvent('serviceworker');
-await sw.evaluate(() => Promise.all([
-  chrome.storage.local.set({ settings: { anthropicKey: 'sk-test', googleClientId: 'cid', account: 'me@example.com', model: 'claude-haiku-5-5' } }),
+await sw.evaluate((provider) => Promise.all([
+  chrome.storage.local.set({ settings: { provider, anthropicKey: 'sk-test', googleClientId: 'cid', account: 'me@example.com', model: 'claude-haiku-5-5', ollamaModel: 'gemma3:4b' } }),
   chrome.storage.session.set({ auth: { token: 'tok', expiresAt: Date.now() + 3600e3 } }),
-]));
+]), provider);
+if (provider === 'chrome') {
+  // Stand in for Gemini Nano, which test machines can't run.
+  await sw.evaluate(() => {
+    self.__calls = 0;
+    self.LanguageModel = {
+      availability: async () => 'available',
+      create: async () => ({
+        destroy() {},
+        prompt: async (text, o) => {
+          self.__calls++;
+          if (o?.responseConstraint?.type !== 'object') throw new Error('no schema');
+          return JSON.stringify(text.includes('jokob')
+            ? { label: 'Clients', needs_reply: true, priority: 'urgent', summary: 'Jokob wants the final files.', draft: 'Hi Jokob, I will send them tomorrow morning.' }
+            : { label: 'Newsletters', needs_reply: false, priority: 'low', summary: 'Weekly digest.', draft: '' });
+        },
+      }),
+    };
+  });
+}
 const page = await ctx.newPage();
 await page.goto(`chrome-extension://${new URL(sw.url()).host}/panel.html`);
 const res = await page.evaluate(() => chrome.runtime.sendMessage({ type: 'sort' }));
 const again = await page.evaluate(() => chrome.runtime.sendMessage({ type: 'sort' }));
+if (provider === 'chrome') hits.claude = await sw.evaluate(() => self.__calls);
 const state = await sw.evaluate(() => chrome.storage.local.get('state').then((s) => s.state));
 const draft = hits.drafts[0] ? Buffer.from(hits.drafts[0].message.raw, 'base64url').toString() : '';
 const checks = {
   'first sort ok': res.ok && res.sorted === 2 && res.drafts === 1,
   'second sort finds nothing new': again.sorted === 0,
-  'two Claude calls only': hits.claude === 2,
+  [`two ${provider} calls only`]: hits.claude === 2,
   'both emails labeled': hits.modify === 2,
   'one draft, in the right thread': hits.drafts.length === 1 && hits.drafts[0].message.threadId === 't1',
   'draft addressed to sender': /^To: Jokob <jokob@bamboo.example>/.test(draft),

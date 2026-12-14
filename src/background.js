@@ -1,8 +1,35 @@
-import { withDefaults, MODELS } from './lib/settings.js';
+import { withDefaults, MODELS, aiReady } from './lib/settings.js';
 import { runCycle, freshState } from './lib/run.js';
 import { makeGmail as baseGmail, GmailAuthError } from './lib/gmail.js';
 import { buildAuthUrl, parseRedirect } from './lib/auth.js';
 import { makeClient, classify } from './lib/classify.js';
+import { classifyOllama } from './lib/providers/ollama.js';
+import { classifyChromeAI } from './lib/providers/chromeai.js';
+
+// Chrome's model may not be exposed to service workers, so fall back to a hidden page.
+async function chromeAIDecide(email, settings) {
+  if ('LanguageModel' in self) return classifyChromeAI(email, settings);
+  if (!(await chrome.offscreen.hasDocument?.())) {
+    await chrome.offscreen.createDocument({
+      url: 'offscreen.html',
+      reasons: ['DOM_PARSER'],
+      justification: "Run Chrome's on-device language model to sort email",
+    });
+  }
+  const res = await chrome.runtime.sendMessage({ target: 'offscreen', type: 'chromeai-classify', email, settings });
+  if (!res?.ok) throw Object.assign(new Error(res?.error || "Chrome's built-in AI didn't answer"), { status: res?.status });
+  return res.d;
+}
+
+function makeDecider(settings) {
+  if (settings.provider === 'ollama') return (email) => classifyOllama(email, settings);
+  if (settings.provider === 'chrome') return (email) => chromeAIDecide(email, settings);
+  const client = makeClient(settings.anthropicKey);
+  return async (email) => {
+    const d = await classify(client, email, settings);
+    return { ...d, cost: costOf(settings.model, d.usage) };
+  };
+}
 
 const local = chrome.storage.local;
 const session = chrome.storage.session;
@@ -74,16 +101,12 @@ async function sortNow() {
   running = (async () => {
     const settings = await getSettings();
     let state = await getState();
-    if (!settings.anthropicKey || !settings.googleClientId) {
+    if (!aiReady(settings) || !settings.googleClientId) {
       state.lastError = 'Finish setup in Settings';
       await setState(state);
       return { ok: false, error: state.lastError };
     }
-    const client = makeClient(settings.anthropicKey);
-    const decide = async (email) => {
-      const d = await classify(client, email, settings);
-      return { ...d, cost: costOf(settings.model, d.usage) };
-    };
+    const decide = makeDecider(settings);
     try {
       // Save after every email so a stopped worker never redoes finished mail.
       const save = async (s) => {
