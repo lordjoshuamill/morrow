@@ -82,9 +82,13 @@ export function buildOllamaRequest(email, settings, opts = {}) {
     ...(opts.plain ? {} : { format: p.schema }),
     // A cap on length and a nudge against repeating keep small local models from looping. Questions get
     // more room and no repeat penalty, which can push a model off the JSON it is writing.
+    // A second try at sorting goes steadier: no randomness and no repeat penalty, which can push a
+    // small model off the JSON it is writing.
     options: ask
       ? { temperature: 0.2, num_predict: 900, num_ctx: 8192 }
-      : { temperature: 0.2, num_predict: 700, repeat_penalty: 1.15 },
+      : opts.retry
+        ? { temperature: 0, num_predict: 700 }
+        : { temperature: 0.2, num_predict: 700, repeat_penalty: 1.15 },
     messages: [
       { role: 'system', content: opts.plain ? `${p.system}\nReply with only the answer, in plain text. No JSON.` : p.system },
       { role: 'user', content: p.user },
@@ -115,6 +119,7 @@ export async function classifyOllama(email, settings, fetchImpl = fetch, opts = 
   const mode = opts.mode || 'sort';
   const d = parseDecision(await readOllamaText(res), settings, mode, mode === 'ask' ? { ...opts, maxItems: Math.min(opts.maxItems || OLLAMA_ASK_ITEMS, OLLAMA_ASK_ITEMS) } : opts);
   if (mode === 'ask' && !d.answer && !opts.plain) return classifyOllama(email, settings, fetchImpl, { ...opts, plain: true });
+  if (mode !== 'ask' && d.skipped === 'unreadable' && !opts.retry) return classifyOllama(email, settings, fetchImpl, { ...opts, retry: true });
   return d;
 }
 
