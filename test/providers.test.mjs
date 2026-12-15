@@ -189,3 +189,28 @@ test('a model download can be paused, and says so', async () => {
   early.abort();
   await assert.rejects(pullOllamaModel(undefined, 'gemma3:4b', () => {}, async (_u, init) => { if (init.signal.aborted) throw new DOMException('aborted', 'AbortError'); }, early.signal), (e) => e.code === 'paused');
 });
+
+test('a sort answer wrapped in a code block or after some thinking is still read, and an unreadable one is tried once more', async () => {
+  const { parseDecision, extractJson, salvageAnswer } = await import('../src/lib/prompt.js');
+  const s = withDefaults({ provider: 'ollama', ollamaModel: 'gemma4:e2b' });
+  const good = '{"status": "todo", "summary": "Pay the invoice by Friday"}';
+  for (const text of [`\`\`\`json\n${good}\n\`\`\``, `<think>It is a bill.</think>\n${good}`, `Here is the result:\n${good}\nHope that helps.`]) {
+    const d = parseDecision(text, s, 'sort');
+    assert.equal(d.skipped, undefined, text);
+    assert.equal(d.status, 'todo');
+  }
+  assert.deepEqual(extractJson('noise {"a": "x } y", "b": {"c": 1}} more'), { a: 'x } y', b: { c: 1 } });
+  assert.equal(salvageAnswer('{"response": "Ada wants the invoice paid."}'), 'Ada wants the invoice paid.');
+
+  const bodies = [];
+  const d = await classifyOllama({ from: 'a@b.c', subject: 'Invoice', body: 'Pay by Friday' }, s, async (u, init) => {
+    const body = JSON.parse(init.body);
+    bodies.push(body);
+    return new Response(JSON.stringify({ message: { content: bodies.length === 1 ? 'I think this' : good } }));
+  });
+  assert.equal(bodies.length, 2);
+  assert.equal(bodies[1].options.temperature, 0);
+  assert.equal(bodies[1].options.repeat_penalty, undefined);
+  assert.equal(d.status, 'todo');
+  assert.equal(d.skipped, undefined);
+});

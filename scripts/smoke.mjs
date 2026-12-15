@@ -125,7 +125,8 @@ for (const scheme of ['light', 'dark']) {
     if (scheme === 'light' && !brief) errors.push('the morning brief should open the first time each day');
     if (scheme === 'dark' && brief) errors.push('the morning brief should open only once a day');
   }
-  if (scheme === 'dark') await p.click('#today');
+  // Before 5 AM the brief isn't due yet, so open it from Today.
+  if (scheme === 'dark' || new Date().getHours() < 5) await p.click('#today');
   await p.waitForSelector('.brief');
   await p.waitForTimeout(500);
   console.log(`panel ${scheme}: brief`, (await p.textContent('.brief .stats')).replace(/\s+/g, ' '));

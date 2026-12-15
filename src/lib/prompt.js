@@ -307,20 +307,50 @@ export function salvageAnswer(text) {
   if (m) {
     try { return JSON.parse(`"${m[1]}"`).trim(); } catch { return m[1].replace(/\\n/g, '\n').replace(/\\"/g, '"').trim(); }
   }
-  if (/^[{[]/.test(t)) return '';
+  if (/^[{[]/.test(t)) {
+    // Some models still answer in JSON under another name, like "response" or "text".
+    try {
+      const d = extractJson(t);
+      const s = Object.values(d || {}).find((v) => typeof v === 'string' && v.trim().length > 1);
+      return s ? s.trim() : '';
+    } catch { return ''; }
+  }
   return t.replace(/^```\w*\s*|```$/g, '').trim();
 }
 
+// Small local models often wrap their JSON in a code block, think out loud first, or add a line
+// after it. Finds the first whole JSON object in what they wrote.
+export function extractJson(text) {
+  let t = String(text ?? '').replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
+  try { return JSON.parse(t); } catch { /* look inside */ }
+  t = t.replace(/```(?:json)?/gi, '');
+  const start = t.indexOf('{');
+  if (start < 0) throw new SyntaxError('no JSON');
+  let depth = 0;
+  let inStr = false;
+  for (let i = start; i < t.length; i++) {
+    const c = t[i];
+    if (inStr) {
+      if (c === '\\') i++;
+      else if (c === '"') inStr = false;
+    } else if (c === '"') inStr = true;
+    else if (c === '{') depth++;
+    else if (c === '}' && --depth === 0) return JSON.parse(t.slice(start, i + 1));
+  }
+  throw new SyntaxError('unfinished JSON');
+}
+
 export function parseDecision(text, settings, mode = 'sort', opts = {}) {
+  text = String(text ?? '').replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
   if (mode === 'ask') {
     let d = null;
-    try { d = normalizeAnswer(JSON.parse(text), opts); } catch { /* fall through */ }
+    try { d = normalizeAnswer(extractJson(text), opts); } catch { /* fall through */ }
     if (d?.answer) return d;
     const answer = salvageAnswer(text).slice(0, 1500);
     return answer ? { answer, itemIds: d?.itemIds || [] } : { answer: '', itemIds: [], skipped: 'unreadable' };
   }
   try {
-    return normalizeFor(JSON.parse(text), settings, mode, opts);
+    return normalizeFor(extractJson(text), settings, mode, opts);
   } catch {
     return { ...normalizeFor({}, settings, mode, opts), skipped: 'unreadable' };
   }

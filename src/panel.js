@@ -828,11 +828,20 @@ function fitFrame(frame) {
     const room = frame.clientWidth;
     if (wide > room + 2) root.style.zoom = String(Math.max(0.4, room / wide));
     const body = d.body || root;
-    frame.style.height = `${Math.ceil(Math.max(body.scrollHeight, body.offsetHeight) * (Number(root.style.zoom) || 1)) + 2}px`;
+    const height = `${Math.ceil(Math.max(body.scrollHeight, body.offsetHeight) * (Number(root.style.zoom) || 1)) + 2}px`;
+    if (frame.style.height !== height) frame.style.height = height;
+  };
+  // Fitting changes the frame's size, which can resize what the observer watches. Waiting a frame
+  // keeps that from looping, which Chrome reports as a ResizeObserver error.
+  let queued = false;
+  const later = () => {
+    if (queued) return;
+    queued = true;
+    requestAnimationFrame(() => { queued = false; fit(); });
   };
   fit();
-  new ResizeObserver(fit).observe(d.body || d.documentElement);
-  d.querySelectorAll('img').forEach((img) => img.addEventListener('load', fit, { once: true }));
+  new ResizeObserver(later).observe(d.body || d.documentElement);
+  d.querySelectorAll('img').forEach((img) => img.addEventListener('load', later, { once: true }));
 }
 
 function saveLabel(s) {
