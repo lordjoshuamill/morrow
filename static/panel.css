@@ -10,7 +10,7 @@ body.titled .brand { cursor: pointer; }
 body.titled .brand-name { opacity: 0; transform: translateY(-6px); }
 body.titled .brand-date { opacity: 1; transform: none; }
 .full .brand-date { display: none; }
-.brand .app-mark { width: 24px; height: 24px; border-radius: 6px; box-shadow: 0 2px 6px rgba(28, 76, 214, 0.25); }
+.brand .app-mark { width: 24px; height: 24px; border-radius: 6px; }
 .actions { display: flex; gap: 8px; align-items: center; }
 .icon-btn { width: 32px; padding: 0; color: var(--text-2); }
 .icon-btn:hover:not(:disabled) { color: var(--text); }
@@ -192,7 +192,7 @@ button.link:hover:not(:disabled) { background: none; text-decoration: underline;
 .empty { margin-top: 36px; text-align: center; display: grid; justify-items: center; gap: 6px; }
 .empty h2 { font-size: 18px; }
 .setup { margin-top: 36px; display: grid; gap: 10px; justify-items: center; text-align: center; animation: rise .5s var(--ease) both; }
-.setup .app-mark.hero { width: 64px; height: 64px; border-radius: 15px; margin-bottom: 6px; box-shadow: 0 8px 24px rgba(28, 76, 214, 0.25); }
+.setup .app-mark.hero { width: 64px; height: 64px; border-radius: 15px; margin-bottom: 6px; }
 .setup h2 { font-size: 22px; font-weight: 700; letter-spacing: -0.025em; }
 .setup p { max-width: 280px; }
 .setup button { height: 38px; padding: 0 20px; font-size: 14px; margin-top: 6px; border-radius: 19px; }
@@ -646,7 +646,7 @@ body:not(.full) .review-btn .label { display: none; }
 .brief-review kbd, .rv-key.primary kbd { background: rgba(255,255,255,.22); }
 
 .review-back { position: fixed; inset: 0; z-index: 25; display: grid; place-items: center; padding: 24px; background: rgba(0,0,0,.32); backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); animation: fade .2s var(--ease) both; }
-.review { width: min(760px, 100%); height: min(820px, 100%); display: flex; flex-direction: column; border-radius: 20px; background: var(--bg-solid); box-shadow: var(--shadow); overflow: hidden; outline: none; animation: pop-in .28s var(--spring) both; }
+.review { width: min(1240px, 100%); height: min(960px, 100%); display: flex; flex-direction: column; border-radius: 20px; background: var(--bg-solid); box-shadow: var(--shadow); overflow: hidden; outline: none; animation: pop-in .28s var(--spring) both; }
 .rv-head { display: flex; align-items: center; gap: 4px; padding: 14px 12px 10px 20px; }
 .rv-title { flex: 1; display: flex; align-items: baseline; gap: 10px; min-width: 0; }
 .rv-title h2 { margin: 0; font: 700 19px/1.2 var(--display); letter-spacing: -0.02em; }
@@ -664,8 +664,20 @@ body:not(.full) .review-btn .label { display: none; }
 .rv-subject { margin: 0; font: 650 18px/1.3 var(--display); letter-spacing: -0.015em; }
 .rv-summary { margin: 0; color: var(--text); font-size: 14.5px; line-height: 1.5; }
 .rv-handled { margin: 0; padding: 8px 12px; border-radius: 10px; background: var(--accent-soft); color: var(--accent); font-size: 13px; font-weight: 500; }
+.rv-email { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; min-width: 0; }
 .rv-email .link { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; }
-.rv-email.open .email { margin-top: 10px; padding: 12px 14px; border-radius: 12px; background: var(--bg); max-height: 320px; overflow-y: auto; }
+.rv-email-box { align-self: stretch; min-width: 0; }
+.rv-email-box:empty { display: none; }
+.rv-email.shown .rv-email-box { padding: 14px 16px; border-radius: 12px; background: var(--bg); max-height: 420px; overflow-y: auto; }
+.rv-email .email-frame { height: 260px; }
+.rv-main { display: grid; gap: 16px; min-width: 0; }
+/* Wide screens: the email and its draft side by side, each with room to read. */
+@media (min-width: 980px) {
+  .rv-main.with-email { grid-template-columns: minmax(0, 1.15fr) minmax(340px, .85fr); align-items: start; }
+  .rv-main.with-email .rv-email.shown .rv-email-box { max-height: calc(min(960px, 100vh - 48px) - 330px); min-height: 260px; }
+  .rv-main.with-email .rv-draft { border-top: 0; padding-top: 0; }
+  .rv-main.with-email .rv-draft textarea { min-height: 240px; }
+}
 .rv-email .email-body { white-space: pre-wrap; font-size: 13.5px; line-height: 1.5; }
 .rv-draft { display: grid; gap: 10px; padding-top: 12px; border-top: 0.5px solid var(--hair); }
 .rv-draft.busy textarea { opacity: .55; }
@@ -736,3 +748,33 @@ body.in-review .toast { bottom: 84px; }
   .full .rail-settings { justify-content: center; padding: 0; }
   .full .rail-settings .mb-name, .full .rail-settings kbd { display: none; }
 }
+
+/* The reading pane fills its height: the email's card stretches, and "Up next" closes the pane,
+   so a short email never ends in empty space. */
+.full .reader .detail:not([hidden]) { flex: 1 0 auto; width: 100%; display: flex; flex-direction: column; padding-bottom: 70px; }
+.full .reader .detail .email-wrap { flex: 1 0 auto; }
+.up-next-slot { flex: none; }
+.up-next { width: 100%; height: auto; margin-top: 14px; padding: 10px 14px; gap: 12px; justify-content: flex-start; border-radius: 14px; background: transparent; box-shadow: inset 0 0 0 0.5px var(--hair); text-align: left; }
+.up-next:hover:not(:disabled) { background: var(--card-hover); }
+.up-next .eyebrow { margin: 0; flex: none; }
+.up-next-text { flex: 1; min-width: 0; display: flex; gap: 8px; align-items: baseline; overflow: hidden; }
+.up-next-text b { flex: none; font-weight: 600; font-size: 13.5px; }
+.up-next-text .muted { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13.5px; }
+.up-next kbd { font: 600 10.5px/1 var(--font); padding: 3px 6px; border-radius: 5px; background: var(--fill); color: var(--text-3); }
+.up-next-end { margin: 14px 0 0; text-align: center; }
+
+/* The morning brief, as a pop-up that greets you once a day. */
+.brief-back { position: fixed; inset: 0; z-index: 24; display: grid; place-items: center; padding: 24px; background: rgba(0,0,0,.28); animation: fade .2s var(--ease) both; }
+.brief.brief-pop { width: min(460px, 100%); max-height: calc(100vh - 48px); overflow-y: auto; margin: 0; padding: 20px; border-radius: 20px; background: var(--bg-solid); box-shadow: var(--shadow); animation: pop-in .28s var(--spring) both; }
+.brief-pop .brief-top { margin: 0 -8px; }
+@media (max-width: 560px) { .brief-back { padding: 12px; align-items: start; } }
+
+/* Categories on top of the inbox, as in Apple Mail: the chosen one shows its name. */
+.cats { display: flex; gap: 6px; margin: 10px 0 4px; }
+.cats[hidden] { display: none; }
+.cat { flex: 1 1 0; height: 34px; padding: 0; gap: 7px; border-radius: 10px; background: var(--fill); color: var(--text-2); transition: flex-grow .3s var(--spring), background-color .2s, color .2s; }
+.cat svg { width: 17px; height: 17px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.cat:hover:not(:disabled) { color: var(--text); }
+.cat.on { flex-grow: 3.2; background: var(--accent); color: #fff; font-weight: 600; font-size: 13px; }
+.cat.on:hover:not(:disabled) { background: var(--accent-hover); color: #fff; }
+.cat-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

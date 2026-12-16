@@ -390,3 +390,21 @@ test('pictures load and logos show unless turned off', async () => {
   const off = withDefaults({ loadImages: false, showLogos: false, tourDone: true, setupHidden: true });
   assert.deepEqual([off.loadImages, off.showLogos, off.tourDone, off.setupHidden], [false, false, true, true]);
 });
+
+test('contact photos: real photos by address from both lists, Google letter pictures left out, pages followed', async () => {
+  const urls = [];
+  const fetch = async (url) => {
+    urls.push(url);
+    const u = new URL(url);
+    let body = {};
+    if (u.pathname.endsWith('/connections') && !u.searchParams.get('pageToken')) body = { connections: [{ emailAddresses: [{ value: 'Ada@X.com' }, { value: 'ada@work.example' }], photos: [{ url: 'https://lh3.googleusercontent.com/ada=s100' }] }, { emailAddresses: [{ value: 'bo@x.com' }], photos: [{ url: 'https://lh3.googleusercontent.com/b=s100', default: true }] }], nextPageToken: 'p2' };
+    else if (u.pathname.endsWith('/connections')) body = { connections: [{ emailAddresses: [{ value: 'cy@x.com' }], photos: [{ url: 'https://lh3.googleusercontent.com/cy' }] }] };
+    else body = { otherContacts: [{ emailAddresses: [{ value: 'ada@x.com' }], photos: [{ url: 'https://lh3.googleusercontent.com/other' }] }, { emailAddresses: [{ value: 'di@x.com' }], photos: [{ url: 'http://insecure.example/p' }] }] };
+    return new Response(JSON.stringify(body), { status: 200 });
+  };
+  const photos = await ws(fetch).contactPhotos();
+  assert.deepEqual(photos, { 'ada@x.com': 'https://lh3.googleusercontent.com/ada=s100', 'ada@work.example': 'https://lh3.googleusercontent.com/ada=s100', 'cy@x.com': 'https://lh3.googleusercontent.com/cy' });
+  assert.ok(urls.some((x) => x.includes('personFields=emailAddresses%2Cphotos')));
+  assert.ok(urls.some((x) => x.includes('/otherContacts?readMask=emailAddresses%2Cphotos')));
+  assert.equal(urls.length, 3);
+});

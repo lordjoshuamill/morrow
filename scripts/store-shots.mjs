@@ -16,7 +16,7 @@ h1{font-size:56px;line-height:1.04;font-weight:700;letter-spacing:-.04em;max-wid
 p{font-size:20px;color:var(--muted);max-width:32ch;margin-top:18px;line-height:1.45}
 .frame{height:720px;border-radius:22px;overflow:hidden;background:var(--paper);box-shadow:var(--shadow)}
 iframe{border:0;width:100%;height:100%}
-.app-mark{width:72px;height:72px;border-radius:16px;margin-bottom:30px;box-shadow:0 10px 28px rgba(28,76,214,.28)}
+.app-mark{width:72px;height:72px;border-radius:16px;margin-bottom:30px}
 </style>
 <div><img class="app-mark" src="icons/icon128.png" alt="">
 <h1 id="h"></h1><p id="p"></p></div><div class="frame"><iframe src="panel.html"></iframe></div>
@@ -131,6 +131,9 @@ for (const scheme of ['light', 'dark']) {
   await page.waitForTimeout(900);
   await page.locator('#main [data-id="2"]').click();
   await page.locator('.email-body').waitFor();
+  await page.addStyleTag({ content: '*,*::before,*::after{animation:none!important}' });
+  await page.waitForTimeout(500);
+  await page.screenshot({ path: `/tmp/full-short-${scheme}.png` });
   // Open the reply window, so the pictures show the draft too.
   await page.keyboard.press('r');
   await page.waitForTimeout(700);
@@ -139,15 +142,33 @@ for (const scheme of ['light', 'dark']) {
   await page.waitForTimeout(200);
   await page.screenshot({ path: `docs/full-view-${scheme}.png` });
 }
+// The morning brief, as the pop-up that greets you once a day.
+await page.emulateMedia({ colorScheme: 'light' });
+await page.evaluate(() => localStorage.removeItem('morrow.briefDay'));
+await page.goto(`chrome-extension://${id}/panel.html?view=full`);
+await page.evaluate(() => localStorage.removeItem('morrow.briefDay'));
+await page.reload();
+await page.locator('.brief-pop').waitFor({ timeout: 8000 }).catch(() => {});
+await page.waitForTimeout(700);
+await page.screenshot({ path: '/tmp/brief-pop.png' });
+await page.keyboard.press('Escape');
+await page.click('#cat-updates').catch(() => {});
+await page.waitForTimeout(500);
+await page.screenshot({ path: '/tmp/cats-updates.png' });
+await page.click('#cat-primary').catch(() => {});
 // Review: the pop-up that goes through what needs you one email at a time.
 for (const scheme of ['light', 'dark']) {
   await page.emulateMedia({ colorScheme: scheme });
   await page.goto(`chrome-extension://${id}/panel.html?view=full#review`);
   await page.locator('#review .rv-card').waitFor();
+  // The second email has its text here, so the picture shows the email beside its draft.
+  await page.keyboard.press('j');
+  await page.locator('.rv-email .email-body').waitFor();
   await page.waitForTimeout(700);
   await page.addStyleTag({ content: '*,*::before,*::after{animation:none!important}' });
   await page.waitForTimeout(200);
   await page.screenshot({ path: `docs/review-${scheme}.png` });
+  if (process.env.PROBE) console.log('PROBE', JSON.stringify(await page.evaluate(() => ['.rv-main', '.rv-email', '.rv-email-box', '.rv-email .email', '.rv-summary'].map((q) => { const n = document.querySelector(q); const r = n?.getBoundingClientRect(); return [q, r && Math.round(r.left), r && Math.round(r.width), n && getComputedStyle(n).padding]; }))));
   if (scheme === 'light') await page.keyboard.press('Escape');
 }
 await page.keyboard.press('?');
@@ -204,7 +225,7 @@ await page.screenshot({ path: 'docs/settings-panel.png' });
 writeFileSync('dist/store-tile.html', `<!doctype html><meta charset="utf-8"><link rel="stylesheet" href="morrow.css">
 <style>body{margin:0;width:440px;height:280px;display:grid;place-items:center;overflow:hidden}
 div{display:flex;align-items:center;gap:16px;font:700 42px/1 var(--display);letter-spacing:-.035em}
-img{width:64px;height:64px;border-radius:14px;box-shadow:0 8px 24px rgba(28,76,214,.28)}
+img{width:64px;height:64px;border-radius:14px}
 p{position:absolute;bottom:44px;width:100%;text-align:center;color:var(--muted);font-size:16px}</style>
 <div><img src="icons/icon128.png" alt="">Morrow</div><p>Your inbox, sorted by morning.</p>`);
 await page.setViewportSize({ width: 440, height: 280 });

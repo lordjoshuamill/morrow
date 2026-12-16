@@ -125,3 +125,38 @@ export function boxItems(state = {}, key = '', { now = Date.now(), query = '', d
     .filter((i) => !i.skipped && (box?.all || (i.wokeAt || i.date || i.at) >= now - days * DAY) && test(i) && matchesQuery(i, query))
     .sort(box?.order || ((a, b) => (b.wokeAt || b.date || b.at) - (a.wokeAt || a.date || a.at)));
 }
+
+// Categories at the top of the inbox, as in Apple Mail. Primary holds people and anything that
+// needs you; Transactions holds receipts, orders, bills and bookings; Updates holds the rest of
+// what companies and apps send; Promotions holds offers and newsletters.
+export const CATEGORIES = [
+  ['primary', 'Primary'],
+  ['transactions', 'Transactions'],
+  ['updates', 'Updates'],
+  ['promotions', 'Promotions'],
+  ['everything', 'All mail'],
+];
+const MONEY = /finance|invoice|receipt|order|shipping|deliver|travel|booking|bank|payment|bill/i;
+const MONEY_SUBJECT = /\b(receipt|order|invoice|payment|paid|refund|shipped|shipping|delivered|delivery|booking|reservation|ticket|statement|bill|subscription|renewal)\b/i;
+
+export function categoryOf(item = {}) {
+  const status = statusOf(item);
+  if (status === 'promotion') return 'promotions';
+  if (status === 'needs_reply' || status === 'todo') return 'primary';
+  const company = !!item.org || item.fromPerson === false;
+  if (MONEY.test(item.smartLabel || '') || (company && MONEY_SUBJECT.test(item.subject || ''))) return 'transactions';
+  return company ? 'updates' : 'primary';
+}
+
+// The inbox's groups, kept to one category. Waiting threads are the user's own, so they're Primary.
+export function inCategory(groups, category) {
+  if (!category || category === 'everything') return groups;
+  const keep = (list) => list.filter((i) => categoryOf(i) === category);
+  return {
+    needs_reply: keep(groups.needs_reply),
+    todo: keep(groups.todo),
+    waiting: category === 'primary' ? groups.waiting : [],
+    fyi: keep(groups.fyi),
+    promotion: keep(groups.promotion),
+  };
+}

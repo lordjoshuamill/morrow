@@ -139,5 +139,35 @@ export function makeWorkspace(getToken, fetchImpl = fetch, onAuthFail = async ()
     return (r?.files || []).map((f) => ({ id: f.id, name: String(f.name || '').slice(0, 120), link: /^https:\/\//.test(f.webViewLink || '') ? f.webViewLink : `https://drive.google.com/open?id=${encodeURIComponent(f.id)}`, type: String(f.mimeType || '') }));
   }
 
-  return { freeBusy, events, searchPeople, searchFiles };
+  // Profile photos of the people in Contacts and other contacts, by email address. Google's
+  // generated letter pictures are left out, so Morrow's own initials show instead.
+  async function contactPhotos(maxPages = 3) {
+    const out = {};
+    const add = (people) => {
+      for (const p of people || []) {
+        const photo = (p.photos || []).find((x) => !x.default && /^https:\/\//.test(x.url || ''));
+        if (!photo) continue;
+        for (const e of p.emailAddresses || []) {
+          const key = String(e.value || '').trim().toLowerCase();
+          if (key.includes('@') && !out[key]) out[key] = photo.url;
+        }
+      }
+    };
+    const lists = [
+      [`${PEOPLE}/people/me/connections`, 'connections', { personFields: 'emailAddresses,photos' }],
+      [`${PEOPLE}/otherContacts`, 'otherContacts', { readMask: 'emailAddresses,photos' }],
+    ];
+    for (const [url, key, mask] of lists) {
+      let token = '';
+      for (let i = 0; i < maxPages; i++) {
+        const r = await call('contacts', `${url}?${q({ ...mask, pageSize: '1000', pageToken: token })}`);
+        add(r?.[key]);
+        token = r?.nextPageToken || '';
+        if (!token) break;
+      }
+    }
+    return out;
+  }
+
+  return { freeBusy, events, searchPeople, searchFiles, contactPhotos };
 }

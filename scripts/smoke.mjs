@@ -123,6 +123,7 @@ for (const scheme of ['light', 'dark']) {
   if (new Date().getHours() >= 5) {
     // The brief opens by itself once a day.
     const brief = await p.isVisible('.brief');
+    if (brief && process.env.SHOTS) await p.screenshot({ path: `${process.env.SHOTS}/brief-pop-${scheme}.png` });
     if (scheme === 'light' && !brief) errors.push('the morning brief should open the first time each day');
     if (scheme === 'dark' && brief) errors.push('the morning brief should open only once a day');
   }
