@@ -311,7 +311,7 @@ function row(item, { newest = false } = {}) {
       item.summary ? el('span', { class: 'summary' }, item.summary) : null,
       newest || item.draftId || item.smartLabel || (item.wokeAt && !item.snoozedUntil)
         ? el('span', { class: 'item-tags' },
-          newest ? (item.unsorted ? el('span', { class: 'tag unsorted' }, 'Not sorted yet')
+          newest ? (item.unsorted ? el('span', { class: 'tag st unsorted' }, el('i', { class: 'dot ring', 'aria-hidden': 'true' }), 'Not sorted yet')
             : el('span', { class: 'tag st' }, el('i', { class: 'dot', style: `background:${colorOf(status)}`, 'aria-hidden': 'true' }), STATUS_NAMES[status] || 'Sorted')) : null,
           item.wokeAt && !item.snoozedUntil ? el('span', { class: 'mark-woke' }, 'Back from snooze') : null,
           item.draftId ? el('span', { class: 'mark-ok' }, 'Draft ready') : null,
@@ -691,7 +691,7 @@ function renderDetailMeta() {
   if (!item) return;
   const status = statusOf(item);
   if (item.unsorted) {
-    refs.meta.replaceChildren(chip('Not sorted yet', '', 'unsorted'));
+    refs.meta.replaceChildren(el('span', { class: 'chip-label unsorted' }, el('i', { class: 'dot ring', 'aria-hidden': 'true' }), 'Not sorted yet'));
     refs.tools.replaceChildren(el('span', { class: 'pop-wrap' }, el('button', { type: 'button', class: 'tb', id: 'move-btn', title: 'Move to… (m)', 'aria-label': 'Move to…', 'aria-haspopup': 'true', 'aria-expanded': 'false', onclick: (e) => { e.stopPropagation(); toggleMove(item.id); } }, tbIcon('move'))));
     refs.actions.replaceChildren();
     return;

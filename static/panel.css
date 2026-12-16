@@ -902,7 +902,8 @@ html.desktop body.full .top .brand { -webkit-app-region: no-drag; }
 /* All mail: each email says where Morrow put it, or that it hasn't sorted it yet. */
 .item-tags .tag.st { display: inline-flex; align-items: center; gap: 5px; }
 .item-tags .tag.st .dot { width: 6px; height: 6px; border-radius: 50%; }
-.item-tags .tag.unsorted, .chip-label.unsorted { color: var(--text-3); border-style: dashed; }
+.item-tags .tag.unsorted, .chip-label.unsorted { color: var(--text-2); }
+.dot.ring { width: 7px; height: 7px; border-radius: 50%; background: none; box-shadow: inset 0 0 0 1.3px var(--text-3); flex: none; }
 
 /* Ask Morrow, like Ask Linear: a small button in the corner opens a floating chat window over
    the reader. The list keeps its full height. */
