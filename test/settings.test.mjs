@@ -21,18 +21,18 @@ test('0.3 settings migrate: custom labels become smart labels, old defaults are 
     labels: [
       { name: 'Important', color: '#C2410C', description: 'x' },
       { name: 'Money', color: '#4D7C0F', description: 'x' },
-      { name: 'Biennale', color: '#7C3AED', description: 'Lusaka Biennale work' },
+      { name: 'Gallery', color: '#7C3AED', description: 'Gallery work' },
     ],
-    rules: [{ field: 'from', contains: 'zanaco', label: 'Money' }, { field: 'subject', contains: 'biennale', label: 'Biennale' }],
-    voice: { name: 'Joshua', notes: 'Warm, direct and brief. Plain words. No filler.' },
+    rules: [{ field: 'from', contains: 'bankco', label: 'Money' }, { field: 'subject', contains: 'gallery', label: 'Gallery' }],
+    voice: { name: 'Alex', notes: 'Warm, direct and brief. Plain words. No filler.' },
   };
   const s = withDefaults(old);
-  assert.deepEqual(s.smartLabels, [{ name: 'Biennale', color: '#7C3AED', description: 'Lusaka Biennale work' }]);
-  assert.deepEqual(s.rules.map((r) => r.target), [`smart:${DEFAULT_SMART_LABELS[0].name}`, 'smart:Biennale']);
+  assert.deepEqual(s.smartLabels, [{ name: 'Gallery', color: '#7C3AED', description: 'Gallery work' }]);
+  assert.deepEqual(s.rules.map((r) => r.target), [`smart:${DEFAULT_SMART_LABELS[0].name}`, 'smart:Gallery']);
   assert.equal(s.labels, undefined);
   assert.equal(s.everyMinutes, 0);
   assert.equal(s.onboarded, true);
-  assert.equal(s.voice.name, 'Joshua');
+  assert.equal(s.voice.name, 'Alex');
   assert.equal(s.voice.notes, '');
   assert.deepEqual(withDefaults(s), s, 'migrating twice changes nothing');
 });

@@ -10,23 +10,23 @@ import { processEmail, freshState } from '../src/lib/run.js';
 import { buildSystemPrompt } from '../src/lib/prompt.js';
 
 const NOW = new Date(2026, 11, 15, 9, 0).getTime(); // Tuesday 9:00
-const ada = { fromEmail: 'ada@bamboo.example', fromName: 'Ada Banda', from: 'Ada Banda <ada@bamboo.example>' };
+const ada = { fromEmail: 'ada@harbor.example', fromName: 'Ada Banda', from: 'Ada Banda <ada@harbor.example>' };
 
 test('people rules match an address, a domain or a name', () => {
-  assert.ok(personMatches({ match: 'ada@bamboo.example' }, ada));
-  assert.ok(personMatches({ match: '@bamboo.example' }, ada));
-  assert.ok(personMatches({ match: 'bamboo.example' }, { fromEmail: 'x@mail.bamboo.example' }));
+  assert.ok(personMatches({ match: 'ada@harbor.example' }, ada));
+  assert.ok(personMatches({ match: '@harbor.example' }, ada));
+  assert.ok(personMatches({ match: 'harbor.example' }, { fromEmail: 'x@mail.harbor.example' }));
   assert.ok(personMatches({ match: 'Ada Banda' }, ada));
   assert.ok(personMatches({ match: 'banda' }, ada));
   assert.ok(!personMatches({ match: 'ad' }, ada));
-  assert.ok(!personMatches({ match: 'bob@bamboo.example' }, ada));
-  assert.ok(!personMatches({ match: '@evil-bamboo.example' }, ada));
-  assert.equal(findPerson(ada, [{ match: 'nobody' }, { match: '@bamboo.example', urgent: true }]).urgent, true);
+  assert.ok(!personMatches({ match: 'bob@harbor.example' }, ada));
+  assert.ok(!personMatches({ match: '@evil-harbor.example' }, ada));
+  assert.equal(findPerson(ada, [{ match: 'nobody' }, { match: '@harbor.example', urgent: true }]).urgent, true);
   assert.deepEqual(normalizePerson({ match: ' x ', status: 'bogus', note: 'n'.repeat(400) }).note.length, 300);
 });
 
 test('a people rule can skip the AI, or steer it with a note', async () => {
-  const settings = withDefaults({ people: [{ match: '@bamboo.example', status: 'todo', urgent: true, smartLabel: '💰 Finance & Invoices' }] });
+  const settings = withDefaults({ people: [{ match: '@harbor.example', status: 'todo', urgent: true, smartLabel: '💰 Finance & Invoices' }] });
   assert.equal(settings.people.length, 1);
   const rule = settings.people[0];
   assert.ok(personSkipsAI(rule));
@@ -43,7 +43,7 @@ test('a people rule can skip the AI, or steer it with a note', async () => {
 });
 
 test('processEmail applies a people rule and passes its note to the AI', async () => {
-  const settings = withDefaults({ people: [{ match: 'ada@bamboo.example', note: 'Always reply formally.', urgent: true }] });
+  const settings = withDefaults({ people: [{ match: 'ada@harbor.example', note: 'Always reply formally.', urgent: true }] });
   const calls = [];
   const gmail = { listLabels: async () => [], createLabel: async (n) => ({ id: `L-${n}` }), modifyMessage: async () => {}, createDraft: async () => ({ id: 'd1' }) };
   const decide = async (email, opts) => (calls.push(opts), { status: 'needs_reply', smartLabel: '', priority: 'normal', summary: 's', draft: 'Dear Ada', needsReply: true });
@@ -52,7 +52,7 @@ test('processEmail applies a people rule and passes its note to the AI', async (
   assert.equal(calls[0].personNote, 'Always reply formally.');
   assert.equal(item.priority, 'urgent');
   assert.equal(item.draftId, 'd1');
-  assert.equal(item.fromEmail, 'ada@bamboo.example');
+  assert.equal(item.fromEmail, 'ada@harbor.example');
 });
 
 test('snooze times, snoozing, waking and unsnoozing', async () => {

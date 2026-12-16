@@ -34,7 +34,7 @@ export function displayName(settings = {}) {
 // Big mail providers, where an address belongs to one person and the domain says nothing about them.
 const PERSONAL = /^(gmail|googlemail|yahoo|ymail|rocketmail|outlook|hotmail|live|msn|icloud|me|mac|aol|proton|protonmail|pm|gmx|mail|yandex|zoho|fastmail|hey|tutanota|tuta|qq|163|126|naver|rediffmail)\./i;
 const NOT_A_PERSON = /^(no-?reply|do-?not-?reply|donotreply|noreply|notifications?|notify|alerts?|news(letters?)?|digest|marketing|promo(tions)?|updates?|support|team|hello|hi|info|billing|receipts?|accounts?|security|admin|system|mailer|services?|orders?|invoices?|feedback|community|welcome|product|announcements?|messages?|reminders?|mail)([._+-]|$)/i;
-// Second-level names that sit under a country, as in zamtel.co.zm or bbc.co.uk.
+// Second-level names that sit under a country, as in bbc.co.uk.
 const SLD = /^(co|com|org|net|ac|gov|edu|ltd|plc|or|ne|go)$/i;
 
 // The company's own web address for a sender, such as aliexpress.com for em.aliexpress.com.

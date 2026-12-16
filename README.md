@@ -9,10 +9,12 @@
 A free Chrome extension and Windows app that sorts your inbox by what needs you and leaves replies, written in your voice, waiting in your drafts. It never sends anything.</p>
 
 <p align="center">
-  <a href="https://chromewebstore.google.com/detail/morrow/emidhhjdgginefeklmlklcpamdihkaio"><b>Add to Chrome</b></a>
-  &nbsp;·&nbsp;
-  <a href="https://github.com/lordjoshuamill/morrow/releases/latest"><b>Download for Windows</b></a>
+  <a href="https://github.com/lordjoshuamill/morrow/releases/latest/download/Morrow-Setup.exe"><img src="https://img.shields.io/badge/Download_for_Windows-0071e3?style=for-the-badge&logo=windows11&logoColor=white" alt="Download Morrow for Windows" height="40"></a>
+  &nbsp;
+  <a href="https://chromewebstore.google.com/detail/morrow/emidhhjdgginefeklmlklcpamdihkaio"><img src="https://img.shields.io/badge/Add_to_Chrome-1d1d1f?style=for-the-badge&logo=googlechrome&logoColor=white" alt="Add Morrow to Chrome" height="40"></a>
 </p>
+
+<p align="center"><sub>Always the latest version. The Windows app updates itself after you install it. <a href="https://github.com/lordjoshuamill/morrow/releases/latest/download/Morrow-extension.zip">Extension zip</a> for Load unpacked · <a href="https://github.com/lordjoshuamill/morrow/releases">All releases</a></sub></p>
 
 <p align="center">
   <img src="docs/full-view-light.png" alt="Morrow's full view: mailboxes on the left, the sorted inbox in the middle, an email and its draft reply on the right" width="880">
@@ -61,7 +63,7 @@ Morrow for Windows puts the same app in the system tray, so your mail keeps gett
 - **Click the tray icon** for Up next: the emails that need you, urgent first, with Start review and Open Morrow.
 - **Right-click it** for Pause, Start with Windows, Settings and Quit.
 - **Updates install themselves.** When a new version is ready, the tray shows Restart to Update.
-- **One installer.** Download `Morrow-Setup.exe` from the [latest release](https://github.com/lordjoshuamill/morrow/releases/latest) and open it. The app isn't signed yet, so Windows may show "Windows protected your PC": click More info, then Run anyway.
+- **One installer.** [Download Morrow-Setup.exe](https://github.com/lordjoshuamill/morrow/releases/latest/download/Morrow-Setup.exe) and open it. That link always gets the latest version. The app isn't signed yet, so Windows may show "Windows protected your PC": click More info, then Run anyway.
 
 Run one Morrow per Gmail account. If you use both, pause sorting in the Chrome extension while the Windows app sorts. Build and test notes are in [`desktop/README.md`](desktop/README.md).
 
@@ -75,6 +77,8 @@ npm run build
 ```
 
 Then in Chrome open `chrome://extensions`, turn on **Developer mode**, click **Load unpacked** and choose the `dist` folder. Pin Morrow and click it to open the side panel.
+
+To skip building, download the [extension zip](https://github.com/lordjoshuamill/morrow/releases/latest/download/Morrow-extension.zip), unzip it, and choose that folder instead.
 
 ## Setup (one click, then a few minutes)
 

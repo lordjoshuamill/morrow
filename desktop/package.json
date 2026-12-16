@@ -8,10 +8,13 @@
     "test": "node --test test/*.test.mjs && node build.mjs --dev && xvfb-run -a node test/smoke.mjs"
   },
   "devDependencies": {
-    "electron": "^38.8.6",
+    "electron": "^45.7.0",
     "electron-builder": "^26.18.0"
   },
   "dependencies": {
     "electron-updater": "^6.8.11"
+  },
+  "overrides": {
+    "semver": "^7.8.6"
   }
 }

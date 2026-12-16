@@ -24,7 +24,7 @@ const msg = (id, threadId, from, subject, body, ageDays, labelIds = ['INBOX'], e
 });
 const store = [
   // Markup in the text must reach the panel as text only, and the quoted history folds away.
-  msg('m1', 't1', 'Jokob <jokob@bamboo.example>', 'Final files', 'Can you send the final files by tomorrow? <img src=x onerror="window.__pwned=1">\n\nOn Mon, Dec 14, 2026 Jokob wrote:\n> Earlier note about the logo.', 0.1, ['INBOX'], [{ name: 'Reply-To', value: 'someone@else.example' }]),
+  msg('m1', 't1', 'Tomas <tomas@harbor.example>', 'Final files', 'Can you send the final files by tomorrow? <img src=x onerror="window.__pwned=1">\n\nOn Mon, Dec 14, 2026 Tomas wrote:\n> Earlier note about the logo.', 0.1, ['INBOX'], [{ name: 'Reply-To', value: 'someone@else.example' }]),
   msg('m2', 't2', 'News <news@x.example>', 'Weekly digest', 'Top stories', 0.2, ['INBOX'], [{ name: 'List-Unsubscribe', value: '<https://x.example/unsub?u=1>, <mailto:leave@x.example>' }]),
   msg('m3a', 't3', 'Ada <ada@x.example>', 'Proposal', 'Could you send the proposal?', 6),
   { ...msg('m3', 't3', 'Me <me@example.com>', 'Re: Proposal', 'Here is the proposal. Does it work for you?', 5, ['SENT']),
@@ -104,24 +104,24 @@ const provider = process.env.PROVIDER || 'ollama';
 const fakeAI = `function (system, text) {
   const mode = /Summarize the email below/.test(system) ? 'summarize' : /question about their inbox/.test(system) ? 'ask'
     : /follow-up/.test(system) ? 'followup' : /rewrite a reply draft/.test(system) ? 'redraft' : /wants to reply/.test(system) ? 'draft' : 'sort';
-  if (mode === 'summarize') return { mode, out: { summary: 'Jokob wants the final files. He needs them by tomorrow.' } };
+  if (mode === 'summarize') return { mode, out: { summary: 'Tomas wants the final files. He needs them by tomorrow.' } };
   if (mode === 'ask') {
     const ids = [...text.matchAll(/"id":"([^"]+)"/g)].map((m) => m[1]);
     // A command: archive the weekly digest, plus a made-up id that must be dropped.
     if (/The user's question: archive the digest/.test(text)) {
       return { mode, out: { answer: 'I will archive the weekly digest.', item_ids: ['m2'], action: 'archive', action_status: '', action_ids: ['m2', 'made-up-id'] } };
     }
-    return { mode, out: { answer: /untrusted/.test(system) ? 'Jokob is waiting on the final files.' : 'no warning', item_ids: [ids.includes('m1') ? 'm1' : ids[0], 'made-up-id'] } };
+    return { mode, out: { answer: /untrusted/.test(system) ? 'Tomas is waiting on the final files.' : 'no warning', item_ids: [ids.includes('m1') ? 'm1' : ids[0], 'made-up-id'] } };
   }
   const t = text.toLowerCase();
-  const needs = /jokob|chanda|olduser|lina/.test(t);
+  const needs = /tomas|chanda|olduser|lina/.test(t);
   // Offer only the free times the prompt lists.
   const block = system.split('Times you can offer')[1];
   const offered = block ? block.split('\\n').slice(1).filter((l) => l.startsWith('- ')).map((l) => l.slice(2)) : [];
   return { mode, out: {
     status: needs ? 'needs_reply' : /digest/.test(t) ? 'promotion' : 'fyi',
     smart_label: /digest/.test(t) ? '📅 Calendar' : 'none',
-    priority: /jokob/.test(t) ? 'urgent' : 'normal',
+    priority: /tomas/.test(t) ? 'urgent' : 'normal',
     summary: /note about this sender\. Follow it: Pat is my landlord/.test(system) ? 'Noted.' : 'Summary.',
     draft: mode === 'followup' ? 'Just checking in on the proposal.' : mode === 'redraft' ? 'Short reply.' : offered.length ? 'Hi Lina, ' + offered[0] + ' works for me.' : 'Hi, I will send them tomorrow morning.',
   } };
@@ -266,7 +266,7 @@ view.earlierShown = await page.$eval('.email-earlier', (n) => !n.hidden && n.tex
 view.draft = await page.inputValue('#draft-text');
 const draftBeforeSave = (await m1Item()).draftId;
 const draftsBeforeSave = hits.drafts.length;
-const edited = 'Thanks Jokob, the files are coming tomorrow at 9.';
+const edited = 'Thanks Tomas, the files are coming tomorrow at 9.';
 await page.fill('#draft-text', edited);
 await page.click('#save-draft');
 await page.waitForSelector('.save-state.saved');
@@ -380,13 +380,13 @@ await page.keyboard.press('Escape');
 await page.waitForSelector('#overview:not([hidden])');
 const modes = await modesSeen();
 
-// Rule for this sender, from the email view: everything from @bamboo.example becomes urgent To Do, never drafted.
+// Rule for this sender, from the email view: everything from @harbor.example becomes urgent To Do, never drafted.
 await page.click('#tab-all');
 await page.click('#main [data-id="m1"]');
 await page.waitForSelector('#person-rule');
 await page.click('#person-rule');
 await page.waitForSelector('.sheet');
-await page.check('.sheet input[name=pmatch][value="@bamboo.example"]');
+await page.check('.sheet input[name=pmatch][value="@harbor.example"]');
 await page.selectOption('#p-status', 'todo');
 await page.click('.sheet .check:has-text("Mark as urgent")');
 await page.click('.sheet .check:has-text("Never write a draft")');
@@ -397,7 +397,7 @@ await page.keyboard.press('Escape');
 await page.waitForSelector('#overview:not([hidden])');
 // A second person, with a note for the AI.
 await send({ type: 'addPersonRule', rule: { match: 'pat@note.example', note: 'Pat is my landlord. Keep replies short.' } });
-store.push(msg('m7', 't7', 'Jokob <jokob@bamboo.example>', 'Invoice for December', 'Please find the invoice attached. jokob', 0.01));
+store.push(msg('m7', 't7', 'Tomas <tomas@harbor.example>', 'Invoice for December', 'Please find the invoice attached. tomas', 0.01));
 store.push(msg('m8', 't8', 'Pat <pat@note.example>', 'Rent', 'Is the rent coming this week?', 0.01));
 const callsBeforePeople = await aiCalls();
 const draftsBeforePeople = hits.drafts.length;
@@ -457,7 +457,7 @@ await ctx.route('https://www.googleapis.com/**', async (route) => {
   if (u.pathname === '/calendar/v3/calendars/primary/events' && req.method() === 'GET') return json({ items: [{ summary: 'Team standup', start: { dateTime: new Date(Date.now() + 864e5).toISOString() }, end: { dateTime: new Date(Date.now() + 864e5 + 18e5).toISOString() } }] });
   if (u.pathname === '/oauth2/v3/userinfo' && req.method() === 'GET') {
     gws.userinfo++;
-    return json({ name: 'Joshua Mill', picture: 'https://lh3.googleusercontent.com/a/test=s96-c' });
+    return json({ name: 'Alex Banda', picture: 'https://lh3.googleusercontent.com/a/test=s96-c' });
   }
   if (u.pathname === '/drive/v3/files' && req.method() === 'GET') {
     gws.files.push(u.searchParams.get('q'));
@@ -621,7 +621,7 @@ const G = { gmail: 'https://www.googleapis.com/auth/gmail.modify https://www.goo
 const interactive = apps.auth.filter((a) => a.interactive).map((a) => a.scope);
 const checks = {
   'google apps: each toggle signs in with Gmail plus the scopes turned on so far': interactive.length === 3 && interactive[0] === `${G.gmail} ${G.cal}` && interactive[1] === `${G.gmail} ${G.cal} ${G.con} ${G.other}` && interactive[2] === `${G.gmail} ${G.cal} ${G.con} ${G.other} ${G.drive}`,
-  'profile: name and photo fetched at sign-in and kept for the avatar': gws.userinfo > 0 && apps.settings.profile?.name === 'Joshua Mill' && apps.settings.profile?.photo === 'https://lh3.googleusercontent.com/a/test=s96-c',
+  'profile: name and photo fetched at sign-in and kept for the avatar': gws.userinfo > 0 && apps.settings.profile?.name === 'Alex Banda' && apps.settings.profile?.photo === 'https://lh3.googleusercontent.com/a/test=s96-c',
   'google apps: granted scopes saved, all three on': [...G.gmail.split(' '), G.cal, G.con, G.other, G.drive].every((x) => apps.settings.googleScopes.includes(x)) && apps.settings.googleApps.calendar && apps.settings.googleApps.contacts && apps.settings.googleApps.drive,
   'google apps: the quiet refresh asks for exactly the granted set': apps.quiet && !apps.quiet.interactive && apps.quiet.scope.split(' ').sort().join() === apps.settings.googleScopes.slice().sort().join(),
   'google apps: turning one off asks Google nothing and keeps the grant': apps.off.auth === 0 && apps.off.settings.googleApps.calendar === false && apps.off.settings.googleScopes.includes(G.cal),
@@ -638,7 +638,7 @@ const checks = {
   'existing Needs Reply label reused by name': m1?.addLabelIds[0] === 'JNR' && !hits.created.some((n) => /needs reply/i.test(n)),
   'newsletter labeled without the AI, status and smart label in one modify': nameOf(m2?.addLabelIds[0]) === '📌 FYI' && nameOf(m2?.addLabelIds[1]) === '🔔 App Notifications',
   'new labels are top-level': hits.created.length > 0 && hits.created.every((n) => !n.includes('/')),
-  'reply draft in its thread, to the sender (not Reply-To)': draftsBeforeRedo === 3 && /^To: Jokob <jokob@bamboo.example>/.test(draftIn('t1')[0].raw),
+  'reply draft in its thread, to the sender (not Reply-To)': draftsBeforeRedo === 3 && /^To: Tomas <tomas@harbor.example>/.test(draftIn('t1')[0].raw),
   'hand-marked Needs Reply thread drafted once': draftIn('t4').length === 1 && /^To: Chanda <chanda@x.example>/.test(draftIn('t4')[0].raw),
   'Waiting added to the sent thread': hits.threadModify.some((m) => m.id === 't3' && nameOf(m.addLabelIds[0]) === '⏳ Waiting'),
   'one follow-up, only to the To of the last message': draftIn('t3').length === 1 && /^To: Ada <ada@x.example>\r\n/.test(followUp) && !/boss@/.test(followUp),
@@ -649,21 +649,21 @@ const checks = {
   'panel: email view shows the text as plain text, no markup run': view.subject === 'Final files' && view.body.includes('<img src=x onerror=') && view.imgs === 0 && view.pwned === undefined,
   'panel: quoted history folded behind Show earlier messages': view.earlierHidden && view.earlierShown && !view.body.includes('Earlier note'),
   'panel: editor shows Morrow\'s draft': view.draft === 'Short reply.',
-  'panel: Save to Gmail updates that draft in place (PUT to its id), to the sender': draftsAfterSave === draftsBeforeSave && hits.updated.length === 1 && put?.id === draftBeforeSave && put.bodyId === draftBeforeSave && put.threadId === 't1' && /^To: Jokob <jokob@bamboo.example>/.test(put.raw) && /In-Reply-To: <m1@x>/.test(put.raw),
+  'panel: Save to Gmail updates that draft in place (PUT to its id), to the sender': draftsAfterSave === draftsBeforeSave && hits.updated.length === 1 && put?.id === draftBeforeSave && put.bodyId === draftBeforeSave && put.threadId === 't1' && /^To: Tomas <tomas@harbor.example>/.test(put.raw) && /In-Reply-To: <m1@x>/.test(put.raw),
   'panel: saved text kept as the user\'s version': savedItem.draftText === edited && savedItem.userEdited === true && savedItem.draftId === draftBeforeSave,
   'panel: Ask Morrow chip writes a new draft from the edited text': afterChip.drafts === draftsBeforeSave + 1 && afterChip.item.draftText === 'Short reply.' && hits.deleted.includes(draftBeforeSave),
   'panel: Summarize and Ask use their own modes': modes.includes('summarize') && modes.includes('ask'),
   'panel: setStatus moves Needs Reply to To Do': statusAfter === 'todo' && statusMove?.addLabelIds.includes(todoId()) && statusMove?.removeLabelIds.includes('JNR'),
   'panel: archive takes the conversation out of the inbox, Undo puts it back': archiveMove?.removeLabelIds.join() === 'INBOX' && archiveMove.addLabelIds.length === 0 && archivedItem.archived === true && undoMove?.addLabelIds.includes('INBOX') && m1Labels.includes('INBOX'),
   'panel: a command in Ask waits for Confirm, runs, and undoes': cmd.title === 'Archive 1 email' && cmd.rows === 1 && cmd.result === 'Archived 1 email.' && cmd.archived && cmd.restored,
-  'panel: inbox chat answers with tappable emails, made-up ids dropped': chat.text === 'Jokob is waiting on the final files.' && chat.refs.join() === 'm1' && chat.opened === 'Final files',
+  'panel: inbox chat answers with tappable emails, made-up ids dropped': chat.text === 'Tomas is waiting on the final files.' && chat.refs.join() === 'm1' && chat.opened === 'Final files',
   'panel: HTML email shows in a sandbox with no scripts and no pictures until asked': htmlView.sandbox === 'allow-same-origin allow-popups allow-popups-to-escape-sandbox' && htmlView.heading === 'Your parcel is on its way' && htmlView.pixelsBefore === 0 && htmlView.pwned === 0 && htmlView.scripts === 0 && htmlView.links.join() === 'https://shop.example/track|_blank,|_blank' && htmlView.fits,
   'panel: pictures inside the email (cid) show at once; outside ones wait as blank stand-ins': htmlView.inline && htmlView.offStandIns === 'lazy,proto,track',
   'panel: scheme-less and lazy-loaded pictures load after Show images; Always for this sender is saved': htmlView.protoAndLazy && htmlView.trusted?.join() === 'shop@notice.example',
   'panel: Show images loads the pictures for that email, Plain text switches back': htmlView.pixelsAfter === 1 && !htmlView.cssLoaded && htmlView.plain === 'Your parcel is on its way',
-  'rule for this sender: saved from the email view for the whole domain': people.saved?.some((r) => r.match === '@bamboo.example' && r.status === 'todo' && r.urgent && r.noDraft),
+  'rule for this sender: saved from the email view for the whole domain': people.saved?.some((r) => r.match === '@harbor.example' && r.status === 'todo' && r.urgent && r.noDraft),
   'people rule applies without the AI: urgent To Do, no draft': people.ok && people.m7?.status === 'todo' && people.m7.priority === 'urgent' && !people.m7.draftId && people.t7drafts === 0,
-  // Two AI calls: Pat's email, and the parcel email added to the inbox earlier. Jokob's skips the AI.
+  // Two AI calls: Pat's email, and the parcel email added to the inbox earlier. Tomas's skips the AI.
   'people note reaches the AI for that sender only': people.m8?.summary === 'Noted.' && people.m6 === 'Summary.' && people.calls === 2 && people.m7?.summary !== 'Summary.',
   'snooze takes the conversation out of the inbox until a set time': snoozed.move?.removeLabelIds?.join() === 'INBOX' && snoozed.item?.snoozedUntil > Date.now() && !snoozed.inList && !snoozed.labels.includes('INBOX'),
   'wake puts it back in the inbox, unread, at the top': woke.res?.woke === 1 && woke.move?.addLabelIds?.join() === 'INBOX,UNREAD' && woke.state.items[0].id === 'm4' && !woke.state.items[0].snoozedUntil && woke.state.items[0].wokeAt > 0 && woke.labels.includes('INBOX') && woke.labels.includes('UNREAD'),

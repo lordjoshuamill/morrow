@@ -59,7 +59,7 @@ test('service mail gets no draft: company addresses, known apps and bulk headers
     { fromEmail: 'team@mail.anthropic.com' },
     { fromEmail: 'hello@figma.com' },
     { fromEmail: 'billing@hostinger.com' },
-    { fromEmail: 'jokob@github.com' },
+    { fromEmail: 'tomas@github.com' },
     { fromEmail: 'ana@x.com', listId: '<repo.github.com>' },
     { fromEmail: 'ana@x.com', feedbackId: '123:campaign:esp' },
     { fromEmail: 'ana@x.com', githubReason: 'review_requested' },

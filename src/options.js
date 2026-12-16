@@ -161,7 +161,7 @@ function renderPeople() {
     ...settings.people.map((r, i) =>
       el('div', { class: 'person-row' },
         el('div', { class: 'person-top' },
-          el('input', { value: r.match || '', placeholder: 'ada@bamboo.example, @bamboo.example or Ada Banda', 'aria-label': 'Sender, domain or name', maxlength: '120', oninput: (e) => { r.match = e.target.value.trim(); save(); } }),
+          el('input', { value: r.match || '', placeholder: 'ada@harbor.example, @harbor.example or Ada Banda', 'aria-label': 'Sender, domain or name', maxlength: '120', oninput: (e) => { r.match = e.target.value.trim(); save(); } }),
           el('button', { type: 'button', class: 'remove', title: 'Remove person', 'aria-label': 'Remove person', onclick: () => { settings.people.splice(i, 1); renderPeople(); save(); } }, '×')),
         el('div', { class: 'person-mid' },
           el('select', { 'aria-label': 'Always mark as', onchange: (e) => { r.status = e.target.value; save(); } },
