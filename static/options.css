@@ -2,7 +2,7 @@
 .page { display: grid; grid-template-columns: 210px minmax(0, 660px); gap: 48px; max-width: 980px; margin: 0 auto; padding: 44px 32px 96px; }
 .side { position: sticky; top: 44px; align-self: start; display: grid; gap: 26px; }
 .brand { display: flex; align-items: center; gap: 12px; font: 700 24px/1 var(--display); letter-spacing: -0.03em; }
-.brand .app-mark { width: 44px; height: 44px; border-radius: 10px; box-shadow: 0 6px 18px rgba(28, 76, 214, 0.25); }
+.brand .app-mark { width: 44px; height: 44px; border-radius: 10px; }
 nav { display: grid; gap: 2px; }
 nav a { text-decoration: none; color: var(--text); font-weight: 500; padding: 7px 10px; border-radius: 8px; margin-left: -10px; }
 nav a:hover { background: var(--fill); }

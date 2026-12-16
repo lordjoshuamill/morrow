@@ -17,7 +17,7 @@ body { min-height: 100vh; display: grid; justify-items: center; align-items: sta
 @keyframes step-back { from { opacity: 0; transform: translateX(-18px); } }
 @media (prefers-reduced-motion: reduce) { .card.in, .card.back-in { animation: fade .2s both; } .dots i { transition: none; } }
 
-.hero { width: 76px; height: 76px; border-radius: 18px; display: block; margin: 0 auto 22px; box-shadow: 0 12px 30px rgba(28, 76, 214, .28); }
+.hero { width: 76px; height: 76px; border-radius: 18px; display: block; margin: 0 auto 22px; }
 .icon-tile { width: 56px; height: 56px; border-radius: 15px; margin: 0 auto 20px; display: grid; place-items: center; color: #fff; }
 .icon-tile svg { width: 28px; height: 28px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 .t-blue { background: linear-gradient(160deg, #3d8bff, #0060df); }
@@ -158,3 +158,15 @@ html.embed-narrow .tips { grid-template-columns: 1fr; }
 .close-x { position: fixed; top: 14px; right: 14px; z-index: 5; width: 32px; height: 32px; padding: 0; border-radius: 50%; font-size: 20px; font-weight: 400; color: var(--text-2); background: var(--fill); }
 html.embed-wide .close-x { background: rgba(255, 255, 255, .7); color: #1d1d1f; backdrop-filter: blur(10px); }
 @keyframes turn { to { transform: rotate(360deg); } }
+
+/* Connecting Gmail: each step with a tick, a spinner for the one under way, and a way out. */
+.connect-steps { list-style: none; margin: 4px 0 0; padding: 0; display: grid; gap: 12px; text-align: left; }
+.connect-steps li { display: flex; align-items: center; gap: 12px; color: var(--text-3); font-size: 14.5px; transition: color .2s var(--ease); }
+.connect-steps li.now { color: var(--text); font-weight: 500; }
+.connect-steps li.done { color: var(--text-2); }
+.connect-steps .mark { width: 22px; height: 22px; flex: none; display: grid; place-items: center; border-radius: 50%; background: var(--fill); font-size: 12px; font-weight: 700; }
+.connect-steps li.done .mark { background: var(--green); color: #fff; }
+.connect-steps li.now .mark { background: var(--accent-soft); color: var(--accent); }
+.connect-steps .spin { width: 12px; height: 12px; border-radius: 50%; border: 2px solid currentColor; border-right-color: transparent; display: inline-block; animation: turn .8s linear infinite; }
+.connect-slow { margin-top: 16px; display: grid; justify-items: start; gap: 6px; text-align: left; }
+.connect-slow p { margin: 0; }

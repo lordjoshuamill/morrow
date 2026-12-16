@@ -317,9 +317,11 @@ await page.keyboard.press('?');
 rv.help = await page.$$eval('.rv-help dt', (n) => n.length);
 await page.keyboard.press('Escape');
 await page.waitForSelector('#review .rv-card');
-await page.keyboard.press('v');
-await page.waitForSelector('.rv-email .email-body');
+// A wide window shows the email beside its draft at once; V hides it.
+await page.waitForSelector('.rv-main.with-email .rv-email .email-body');
 rv.email = (await page.textContent('.rv-email .email-body')).length > 0;
+await page.keyboard.press('v');
+await page.waitForSelector('.rv-email .email-body', { state: 'detached' });
 await page.keyboard.press('j');
 await page.waitForFunction((f) => document.querySelector('.rv-subject')?.textContent !== f, rv.first);
 rv.second = await page.textContent('.rv-subject');
@@ -513,6 +515,7 @@ await ctx.route('https://people.googleapis.com/**', async (route) => {
   gws.people.push(u.searchParams.get('query'));
   const q = (u.searchParams.get('query') || '').toLowerCase();
   const zed = { person: { names: [{ displayName: 'Zed Mwale' }], emailAddresses: [{ value: 'zed@contacts.example' }] } };
+  if (u.pathname.endsWith('/people/me/connections')) return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ connections: [{ emailAddresses: [{ value: 'tomas@harbor.example' }], photos: [{ url: 'https://lh3.googleusercontent.com/tomas-photo=s100' }] }] }) });
   return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(q && 'zed mwale'.includes(q) && u.pathname.includes('searchContacts') ? { results: [zed] } : {}) });
 });
 // Profile photos: a tiny stand-in image, so the test never reaches Google.
@@ -612,6 +615,7 @@ await page.keyboard.type(' @pla');
 await page.waitForFunction(() => [...document.querySelectorAll('.mention .mention-label')].some((n) => n.textContent === 'Q4 plan'), null, { timeout: 15000 });
 await page.keyboard.press('Enter');
 const draftAt = await page.inputValue('#draft-text');
+const senderPhoto = await page.$eval('#detail .detail-head .avatar img', (i) => i.src).catch(() => '');
 await page.click('#suggest-times');
 await page.waitForFunction((n) => document.querySelector('#draft-text').value.split('\n').filter((l) => l.startsWith('- ')).length >= n, 1, { timeout: 15000 });
 const draftTimes = await page.inputValue('#draft-text');
@@ -671,6 +675,7 @@ const checks = {
   'free times: no calendar writes, no Drive contents': gws.writes.length === 0,
   '@ menu in chat: Contacts person picked with the keyboard, shown as a chip': menu.allHeads.join() === 'People,Emails,Labels,Files,Times' && menu.heads.includes('People') && menu.expanded === 'true' && menu.chip === 'Zed Mwale' && menu.input === '' && menu.closed,
   '@ menu in chat: the ask carries the tagged person, the bubble shows it': /- Person: Zed Mwale <zed@contacts\.example>/.test(menu.sent) && /Calendar event: .*Team standup/.test(menu.sent) === false && menu.qChip.includes('Zed Mwale') && menu.chipsLeft === 0 && menu.escClosed,
+  'photos: a sender in Google Contacts shows their own photo in the email view': /lh3\.googleusercontent\.com\/tomas-photo=s80-c$/.test(senderPhoto),
   '@ in the draft: a Drive file goes in as name and link; Suggest times adds the slots': draftAt === 'Here it is Q4 plan: https://docs.google.com/document/d/f1/edit ' && draftTimes.split('\n').filter((l) => l.startsWith('- ')).length === 3 && draftTimes.includes(meeting.times[0]),
   'SERVICE_DISABLED: plain words with the Google Cloud link, in Settings, the panel answer and the log': /Turn on the Google Calendar API in your Google Cloud project/.test(disabled.text) && disabled.link === 'https://console.cloud.google.com/apis/library/calendar-json.googleapis.com?project=morrow-517716' && disabled.freeTimes.ok === false && disabled.freeTimes.code === 'disabled' && /Google Calendar: Turn on the Google Calendar API/.test(disabled.logged.text),
   'Get a model downloads through Ollama and switches to it': pullOk,

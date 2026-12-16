@@ -136,23 +136,52 @@ function welcomeStep() {
     done
       ? el('div', { class: 'body' }, el('div', { class: 'account', id: 'account' }, avatarEl(document, { name, email: settings.account, size: 40, photo: settings.profile?.photo }), el('div', {}, el('b', {}, name || settings.account), el('span', { class: 'muted' }, settings.account))))
       : null,
-    done
-      ? nav({ primary: () => go(nextUndone(1)), extra: el('button', { type: 'button', class: 'quiet', id: 'reconnect', onclick: (e) => connect(e.currentTarget) }, 'Use another account') })
-      : nav({ primaryLabel: detecting ? 'Checking…' : 'Continue with Google', disabled: detecting, primaryHtml: detecting ? null : G_LOGO, primary: (e) => connect(e.currentTarget) }),
-    done ? null : el('p', { class: 'fine' }, 'Your browser opens once so you can sign in with Google.'),
+    conn.busy
+      ? connectingView()
+      : done
+        ? nav({ primary: () => go(nextUndone(1)), extra: el('button', { type: 'button', class: 'quiet', id: 'reconnect', onclick: connect }, 'Use another account') })
+        : nav({ primaryLabel: detecting ? 'Checking…' : 'Continue with Google', disabled: detecting, primaryHtml: detecting ? null : G_LOGO, primary: connect }),
+    done || conn.busy ? null : el('p', { class: 'fine' }, 'Your browser opens once so you can sign in with Google.'),
   ];
 }
 
-async function connect(button) {
-  button.disabled = true;
-  const label = button.lastChild;
-  const before = label.textContent;
-  label.textContent = 'Waiting for Google…';
+// Connecting Gmail happens partly in the browser, so this screen shows each step as it goes,
+// and offers a way out when it takes long.
+const conn = { busy: false, stage: 'open', slow: false, run: 0, timer: 0 };
+const CONNECT_STEPS = [
+  ['open', 'Opening Google sign-in'],
+  ['browser', 'Sign in and allow Morrow in your browser, then come back here'],
+  ['account', 'Connecting to your Gmail'],
+];
+function connectingView() {
+  const at = Math.max(0, CONNECT_STEPS.findIndex(([k]) => k === conn.stage));
+  return el('div', { class: 'body' },
+    el('ol', { class: 'connect-steps', id: 'connectSteps', role: 'status', 'aria-live': 'polite' },
+      CONNECT_STEPS.map(([k, text], i) => el('li', { class: i < at ? 'done' : i === at ? 'now' : '', 'data-stage': k },
+        el('span', { class: 'mark', 'aria-hidden': 'true' }, i < at ? '✓' : i === at ? el('span', { class: 'spin' }) : ''),
+        el('span', {}, text)))),
+    conn.slow
+      ? el('div', { class: 'connect-slow' },
+        el('p', { class: 'muted small' }, conn.stage === 'account' ? 'Gmail is taking longer than usual to answer.' : 'Still waiting for Google. If you closed the browser tab or it didn’t open, start again.'),
+        el('button', { type: 'button', class: 'quiet', id: 'connectAgain', onclick: connect }, 'Start again'))
+      : null);
+}
+async function connect() {
+  const run = ++conn.run;
+  clearTimeout(conn.timer);
+  Object.assign(conn, { busy: true, stage: 'open', slow: false });
+  redraw();
+  conn.timer = setTimeout(() => { if (conn.run === run) { conn.slow = true; redraw(); } }, 45000);
   const res = await send({ type: 'connect' });
-  button.disabled = false;
-  label.textContent = before;
+  // A newer try took over: its answer counts, not this one.
+  if (conn.run !== run) return;
+  clearTimeout(conn.timer);
+  conn.busy = false;
   settings = withDefaults((await chrome.storage.local.get('settings')).settings);
-  if (!res?.ok) return toast(res?.error || 'Google sign-in did not finish');
+  if (!res?.ok) {
+    redraw();
+    return toast(res?.error || 'Google sign-in did not finish');
+  }
   toast('Gmail connected');
   go(nextUndone(1));
 }
@@ -411,6 +440,10 @@ chrome.storage.onChanged.addListener((c, area) => {
   if (c.state) {
     state = c.state.newValue || {};
     if (STEPS[step].id === 'sort') redraw();
+  }
+  if (c.connecting && conn.busy && c.connecting.newValue) {
+    conn.stage = c.connecting.newValue;
+    if (STEPS[step].id === 'welcome') redraw();
   }
   if (c.settings && STEPS[step].id === 'welcome') {
     settings = withDefaults(c.settings.newValue);

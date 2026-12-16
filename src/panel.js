@@ -81,6 +81,8 @@ const ui = {
   edits: new Map(), // id -> draft text the user typed but hasn't saved
   chat: [], // { q, a, ids, error, pending, tags }
   askTokens: [], // what the user @ tagged in the next question
+  photos: {}, // email -> the person's own photo, from Google Contacts
+  photosAt: 0,
 };
 
 // Mail sorted by older versions can still hold codes like &#39; in its subject or summary.
@@ -551,11 +553,18 @@ function renderDetail() {
       el('div', { class: 'glass' },
         el('a', { class: 'tb', href: threadLink(item.threadId, ui.settings.account), target: '_blank', rel: 'noopener', title: 'Open in Gmail', 'aria-label': 'Open in Gmail' }, tbIcon('gmail')))),
     el('div', { class: 'detail-head' },
-      avatarEl(document, { name: item.from || item.fromEmail, email: item.fromEmail, size: 40, logo: logoFor(item) }),
+      avatarEl(document, { name: item.from || item.fromEmail, email: item.fromEmail, size: 40, photo: photoFor(item), logo: logoFor(item) }),
       el('div', { class: 'who' }, el('b', {}, item.from || item.fromEmail || 'Unknown sender'), el('span', {}, item.fromEmail || '')),
       el('span', { class: 'when', title: when ? new Date(when).toLocaleString() : '' }, relTime(when))),
     el('h2', { class: 'detail-subject', tabindex: '-1' }, item.subject || '(no subject)'),
     ...[refs.meta, refs.actions, refs.summary, refs.email, FULL ? null : refs.draft].filter(Boolean));
+  // In the full view, the end of the pane says what comes next, so a short email doesn't end in
+  // empty space.
+  if (FULL) {
+    refs.next = el('div', { class: 'up-next-slot' });
+    d.append(refs.next);
+    renderUpNext();
+  }
   // In the full view the email gets the whole pane, and the draft sits in a reply window
   // at the bottom, as in Gmail. It opens small, and r or a click opens it.
   $('#compose')?.remove();
@@ -800,6 +809,18 @@ function briefCard(groups, now, dismissable) {
 }
 
 // A company's logo for its mail, when the setting is on and the sender isn't one person.
+// A person's own photo, from Google Contacts, when Contacts is on and they have one.
+const photoFor = (item) => (ui.settings.showLogos === false ? '' : ui.photos[String(item.fromEmail || '').toLowerCase()] || '');
+async function loadPhotos() {
+  if (!ready() || Date.now() - ui.photosAt < 10 * 60e3) return;
+  ui.photosAt = Date.now();
+  const res = await send({ type: 'photos' });
+  if (res?.ok && res.photos && Object.keys(res.photos).length !== Object.keys(ui.photos).length) {
+    ui.photos = res.photos;
+    rerender();
+    if (rv.open) renderReview();
+  }
+}
 const logoFor = (item) => (ui.settings.showLogos && isCompanySender(item) ? senderDomain(item.fromEmail) : '');
 
 // ---------- Setup card and tour ----------
@@ -970,7 +991,10 @@ async function rvGo(i) {
   }
   renderReview();
   rv.node?.querySelector('#review')?.focus({ preventScroll: true });
+  // On a wide screen the email shows beside its draft from the start.
+  if (id && rvWide()) rvToggleEmail();
 }
+const rvWide = () => innerWidth >= 980;
 const rvNext = () => rvGo(nextIndex(rv.queue, rv.i + 1, 1, itemById, rv.handled));
 function rvBack() {
   const i = nextIndex(rv.queue, rv.i - 1, -1, itemById, rv.handled);
@@ -1015,7 +1039,7 @@ function renderReview() {
   const status = statusOf(item);
   const card = el('article', { class: 'rv-card', 'aria-label': item.subject || 'Email' },
     el('div', { class: 'rv-from' },
-      avatarEl(document, { name: item.from || item.fromEmail, email: item.fromEmail, size: 40, logo: logoFor(item) }),
+      avatarEl(document, { name: item.from || item.fromEmail, email: item.fromEmail, size: 40, photo: photoFor(item), logo: logoFor(item) }),
       el('div', { class: 'who' }, el('b', {}, item.from || item.fromEmail || 'Unknown sender'), el('span', { class: 'muted small' }, item.fromEmail || '')),
       el('span', { class: 'rv-tags' },
         item.priority === 'urgent' ? chip('Urgent', 'var(--red, #ff453a)') : null,
@@ -1024,8 +1048,7 @@ function renderReview() {
     el('h3', { class: 'rv-subject' }, item.subject || '(no subject)'),
     handled ? el('p', { class: 'rv-handled' }, `${{ done: 'Marked done', archived: 'Archived', snoozed: 'Snoozed', moved: 'Moved' }[handled]}. Press Z to undo.`) : null,
     item.summary ? el('p', { class: 'rv-summary' }, item.summary) : null,
-    rvEmailPart(item),
-    rvDraftPart(item));
+    el('div', { class: `rv-main${rv.showEmail ? ' with-email' : ''}` }, rvEmailPart(item), rvDraftPart(item)));
   const upNext = rv.queue.slice(rv.i + 1).map(itemById).filter((i) => i && (rv.handled.has(i.id) ? false : stillOpen(i))).slice(0, 3);
   box.replaceChildren(head, bar,
     el('div', { class: 'rv-scroll' }, card,
@@ -1039,13 +1062,30 @@ function renderReview() {
 function rvEmailPart(item) {
   const toggle = el('button', { type: 'button', class: 'link', id: 'rv-show', 'aria-expanded': String(rv.showEmail), onclick: rvToggleEmail }, rv.showEmail ? 'Hide the email' : 'Show the whole email', el('kbd', {}, 'V'));
   if (!rv.showEmail) return el('div', { class: 'rv-email' }, toggle);
-  const body = rv.loading ? el('p', { class: 'muted small' }, 'Loading the email…')
+  const body = rv.loading ? el('div', { class: 'skeleton-block' }, el('span', { class: 'sk sk-line' }), el('span', { class: 'sk sk-line' }), el('span', { class: 'sk sk-line short' }))
     : rv.email?.error ? el('p', { class: 'muted small' }, rv.email.error)
-      : rv.email ? emailView(document, rv.email) : null;
-  return el('div', { class: 'rv-email open' }, toggle, body);
+      : rv.email?.html ? rvHtml(rv.email)
+        : rv.email ? emailView(document, rv.email) : null;
+  return el('div', { class: 'rv-email shown' }, rvWide() ? null : toggle, el('div', { class: 'rv-email-box' }, body));
+}
+// An HTML email keeps its own layout, in the same locked-down frame as the reading pane.
+function rvHtml(e) {
+  const trusted = (ui.settings.imageSenders || []).includes(String(e.fromEmail || '').toLowerCase());
+  const frame = el('iframe', { class: 'email-frame', title: `Email from ${e.fromName || e.fromEmail || 'sender'}`,
+    sandbox: 'allow-same-origin allow-popups allow-popups-to-escape-sandbox', referrerpolicy: 'no-referrer', loading: 'eager' });
+  frame.srcdoc = emailDocument(new DOMParser().parseFromString(e.html, 'text/html'), { images: !!(ui.settings.loadImages || trusted) });
+  frame.addEventListener('load', () => fitFrame(frame));
+  const people = [e.to && `To ${e.to}`, e.cc && `Cc ${e.cc}`].filter(Boolean).join(' · ');
+  return el('div', { class: 'email html' },
+    el('div', { class: 'email-meta' },
+      el('p', { class: 'email-from' }, el('b', {}, e.fromName || e.fromEmail || 'Unknown sender'),
+        e.fromEmail && e.fromName && e.fromName !== e.fromEmail ? el('span', { class: 'muted' }, ` <${e.fromEmail}>`) : null),
+      people ? el('p', { class: 'muted small email-people' }, people) : null),
+    el('div', { class: 'frame-wrap' }, frame));
 }
 async function rvToggleEmail() {
   rv.showEmail = !rv.showEmail;
+  if (!rv.open) return;
   const id = rv.queue[rv.i];
   if (rv.showEmail && !rv.email) {
     rv.loading = true;
@@ -1344,6 +1384,20 @@ function fitFrame(frame) {
 
 function saveLabel(s) {
   return { dirty: 'Unsaved changes', saving: 'Saving…', saved: 'Saved', writing: 'Writing…' }[s] || '';
+}
+
+function renderUpNext() {
+  if (!FULL || !ui.view || !refs.next) return;
+  const rows = rowsInList().filter((n) => n.dataset.id && itemById(n.dataset.id));
+  const at = rows.findIndex((n) => n.dataset.id === ui.view.id);
+  const next = at >= 0 ? itemById(rows[at + 1]?.dataset.id) : null;
+  refs.next.replaceChildren(next
+    ? el('button', { type: 'button', class: 'up-next', id: 'up-next', onclick: () => { stashEdit(); openEmail(next.id); } },
+      el('span', { class: 'eyebrow' }, 'Up next'),
+      avatarEl(document, { name: next.from || next.fromEmail, email: next.fromEmail, size: 28, photo: photoFor(next), logo: logoFor(next) }),
+      el('span', { class: 'up-next-text' }, el('b', {}, next.from || next.fromEmail || 'Unknown sender'), el('span', { class: 'muted' }, next.subject || '(no subject)')),
+      el('kbd', { 'aria-hidden': 'true' }, 'J'))
+    : el('p', { class: 'up-next-end muted small' }, at >= 0 ? 'That’s the last email in this list.' : ''));
 }
 
 function renderDraft() {
@@ -1714,6 +1768,7 @@ async function load() {
   rerender();
   if (ui.place === 'settings' && !FULL) settingsBar();
   if (FULL && !ui.followedHash) { ui.followedHash = true; followHash(); }
+  loadPhotos();
   // A reinstall finds its earlier Google connection by itself.
   if (!ui.settings.account && !ui.detected) { ui.detected = true; send({ type: 'detect' }); }
 }
@@ -1734,6 +1789,7 @@ function rerender() {
     if (!itemById(ui.view.id)) return back();
     // Keep an open snooze menu where it is.
     if (!document.querySelector('.pop')) renderDetailMeta();
+    renderUpNext();
     // Leave the editor alone while someone is typing or has unsaved changes.
     if (ui.view.saveState !== 'dirty' && !document.activeElement?.closest?.('.draft')) renderDraft();
     if (!FULL) return;

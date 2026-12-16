@@ -604,8 +604,15 @@ chrome.runtime.onMessage.addListener((msg, _sender, reply) => {
       case 'sort':
         return sortNow();
       case 'connect': {
-        await authFlow(true);
-        const p = await makeGmail().profile();
+        // The welcome screen shows each step, so it never looks frozen.
+        await local.set({ connecting: 'browser' });
+        try {
+          await authFlow(true);
+        } finally {
+          await local.remove('connecting');
+        }
+        await local.set({ connecting: 'account' });
+        const p = await makeGmail().profile().finally(() => local.remove('connecting'));
         const settings = await getSettings();
         const aliases = await makeGmail().listOwnAddresses().catch(() => []);
         await local.set({ settings: { ...settings, account: p.emailAddress, aliases } });
@@ -734,6 +741,23 @@ chrome.runtime.onMessage.addListener((msg, _sender, reply) => {
           const f = timeFinder();
           return { ok: true, times: await f.times(Number(msg.minutes) === 60 ? 60 : 30), timeZone: f.timeZone };
         } catch (e) {
+          return workspaceFailure(e);
+        }
+      }
+      case 'photos': {
+        // People's own photos, from Google Contacts. Kept for half a day, then fetched again.
+        const s = await getSettings();
+        if (!appOn(s, 'contacts') || s.showLogos === false) return { ok: true, photos: {}, off: !appOn(s, 'contacts') };
+        const { photos: cached } = await local.get('photos');
+        if (cached?.at && Date.now() - cached.at < 12 * 3600e3 && cached.account === s.account && !msg.fresh) return { ok: true, photos: cached.map || {} };
+        try {
+          const map = await makeWorkspaceClient().contactPhotos();
+          const kept = Object.fromEntries(Object.entries(map).slice(0, 5000));
+          await local.set({ photos: { at: Date.now(), account: s.account, map: kept } });
+          log.info(`Contact photos: ${Object.keys(kept).length}`);
+          return { ok: true, photos: kept };
+        } catch (e) {
+          if (cached?.map) return { ok: true, photos: cached.map };
           return workspaceFailure(e);
         }
       }
