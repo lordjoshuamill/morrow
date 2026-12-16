@@ -64,7 +64,7 @@ const QUICK = [
   ['Say no politely', 'Say no politely and kindly.'],
   ['Ask for more time', 'Ask politely for a little more time before giving a full answer.'],
 ];
-const SUGGEST = ['What needs me today?', 'Summarize today', 'Anything about money?'];
+const SUGGEST = ['What needs me today?', 'Archive all promotions', 'Summarize today', 'Anything about money?'];
 
 // What the panel knows. The saved state comes from storage; the rest lives only while the panel is open.
 const ui = {
@@ -536,10 +536,19 @@ function renderDetail() {
   refs.summary = el('section', { class: 'summary-card', 'aria-label': 'Summary' });
   refs.email = el('section', { class: 'email-wrap', 'aria-label': 'Email text', 'aria-busy': 'true' });
   refs.draft = el('section', { class: 'draft', 'aria-label': 'Draft reply' });
+  refs.tools = el('div', { class: 'glass tools', role: 'toolbar', 'aria-label': 'Email actions' });
+  const when = item.date || item.at;
   d.replaceChildren(
     el('div', { class: 'detail-nav' },
       el('button', { type: 'button', class: 'quiet back', onclick: back, 'aria-label': 'Back to inbox', title: 'Back (Esc)' }, el('span', { 'aria-hidden': 'true' }, '←'), 'Inbox'),
-      el('a', { class: 'button small', href: threadLink(item.threadId, ui.settings.account), target: '_blank', rel: 'noopener' }, 'Open in Gmail')),
+      refs.tools,
+      el('span', { class: 'nav-gap' }),
+      el('div', { class: 'glass' },
+        el('a', { class: 'tb', href: threadLink(item.threadId, ui.settings.account), target: '_blank', rel: 'noopener', title: 'Open in Gmail', 'aria-label': 'Open in Gmail' }, tbIcon('gmail')))),
+    el('div', { class: 'detail-head' },
+      avatarEl(document, { name: item.from || item.fromEmail, email: item.fromEmail, size: 40 }),
+      el('div', { class: 'who' }, el('b', {}, item.from || item.fromEmail || 'Unknown sender'), el('span', {}, item.fromEmail || '')),
+      el('span', { class: 'when', title: when ? new Date(when).toLocaleString() : '' }, relTime(when))),
     el('h2', { class: 'detail-subject', tabindex: '-1' }, item.subject || '(no subject)'),
     refs.meta, refs.actions, refs.summary, refs.email, refs.draft);
   renderDetailMeta();
@@ -552,35 +561,70 @@ function chip(text, color, cls = '') {
   return el('span', { class: `chip-label ${cls}` }, color ? el('i', { class: 'dot', style: `background:${color}`, 'aria-hidden': 'true' }) : null, text);
 }
 
+// Toolbar icons, drawn like SF Symbols: thin strokes, round ends.
+const TB_ICONS = {
+  archive: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="5" rx="1.5"/><path d="M5 9v9a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V9M10 13h4"/></svg>',
+  done: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="m8 12.5 2.6 2.6L16 9.5"/></svg>',
+  snooze: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 1.5M5 4 2.5 6.5M19 4l2.5 2.5"/></svg>',
+  move: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>',
+  gmail: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4h6v6M20 4l-9 9"/><path d="M18 14v4a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4"/></svg>',
+};
+
+// The icons are fixed markup written here, parsed as SVG, never page or email content.
+const tbIcon = (name) => document.importNode(new DOMParser().parseFromString(TB_ICONS[name].replace('<svg ', '<svg xmlns="http://www.w3.org/2000/svg" '), 'image/svg+xml').documentElement, true);
+
 function renderDetailMeta() {
   const item = itemById(ui.view.id);
   if (!item) return;
   const status = statusOf(item);
-  const when = item.date || item.at;
   refs.meta.replaceChildren(...[
     chip(STATUS_NAMES[status] || 'Sorted', colorOf(status), 'status'),
     item.smartLabel ? chip(item.smartLabel, '', 'smart') : null,
     item.priority === 'urgent' ? chip('Urgent', '', 'urgent') : null,
-    el('span', { class: 'muted small when', title: when ? new Date(when).toLocaleString() : '' }, relTime(when)),
+    el('button', { type: 'button', class: 'link', id: 'person-rule', onclick: () => personSheet(item) }, 'Rule for this sender'),
   ].filter(Boolean));
-  const statusBtns = STATUS_CHOICES.map((s) =>
-    el('button', { type: 'button', class: `seg${status === s ? ' on' : ''}`, 'aria-pressed': String(status === s), onclick: () => setStatus(item.id, s) },
-      el('i', { class: 'dot', style: `background:${colorOf(s)}`, 'aria-hidden': 'true' }), STATUS_NAMES[s]));
+  const tb = (icon, label, attrs) => el('button', { type: 'button', class: 'tb', title: label, 'aria-label': label.replace(/ \(.\)$/, ''), ...attrs }, tbIcon(icon));
+  refs.tools.replaceChildren(...[
+    tb('archive', 'Archive (e)', { onclick: () => archive(item.id) }),
+    status === 'needs_reply' || status === 'todo' ? tb('done', 'Mark done (d)', { onclick: () => markDone(item.id) }) : null,
+    el('span', { class: 'pop-wrap' }, tb('snooze', item.snoozedUntil ? 'Change snooze (s)' : 'Snooze (s)', { id: 'snooze-btn', 'aria-haspopup': 'true', 'aria-expanded': 'false', onclick: (e) => { e.stopPropagation(); toggleSnooze(item.id); } })),
+    el('span', { class: 'pop-wrap' }, tb('move', 'Move to… (m)', { id: 'move-btn', 'aria-haspopup': 'true', 'aria-expanded': 'false', onclick: (e) => { e.stopPropagation(); toggleMove(item.id); } })),
+  ].filter(Boolean));
   refs.actions.replaceChildren(...[
     item.snoozedUntil
       ? el('div', { class: 'snooze-banner' },
         el('span', {}, `Snoozed until ${wakeWords(item.snoozedUntil).replace(/^Today, /, 'today at ')}. It comes back to your inbox, unread.`),
         el('button', { type: 'button', class: 'small', onclick: () => unsnoozeItem(item.id) }, 'Unsnooze'))
       : null,
-    el('div', { class: 'segs', role: 'group', 'aria-label': 'Status' }, statusBtns),
-    el('div', { class: 'row-btns' },
-      el('button', { type: 'button', class: 'small', onclick: () => archive(item.id), title: 'Archive (e)' }, 'Archive'),
-      el('span', { class: 'pop-wrap' },
-        el('button', { type: 'button', class: 'small', id: 'snooze-btn', 'aria-haspopup': 'true', 'aria-expanded': 'false', onclick: (e) => { e.stopPropagation(); toggleSnooze(item.id); }, title: 'Snooze (s)' }, item.snoozedUntil ? 'Change snooze' : 'Snooze')),
-      status === 'needs_reply' || status === 'todo' ? el('button', { type: 'button', class: 'small', onclick: () => markDone(item.id) }, 'Mark done') : null),
-    el('div', { class: 'detail-links' },
-      el('button', { type: 'button', class: 'link', id: 'person-rule', onclick: () => personSheet(item) }, 'Rule for this sender')),
   ].filter(Boolean));
+}
+
+// The Move menu: one status for the email, with a tick on the one it has now.
+function toggleMove(id) {
+  const btn = $('#move-btn');
+  if (!btn) return;
+  if (document.querySelector('.pop')) return closePop();
+  const item = itemById(id);
+  const status = statusOf(item);
+  const pop = el('div', { class: 'pop move-pop', role: 'menu', 'aria-label': 'Move to' },
+    el('p', { class: 'pop-title' }, 'Move to'),
+    ...STATUS_CHOICES.map((st) => el('button', { type: 'button', role: 'menuitemradio', class: `pop-item seg${status === st ? ' on' : ''}`, 'aria-pressed': String(status === st), 'aria-checked': String(status === st),
+      onclick: () => { closePop(); setStatus(id, st); } },
+      el('span', { class: 'pop-label' }, el('i', { class: 'dot', style: `background:${colorOf(st)}`, 'aria-hidden': 'true' }), STATUS_NAMES[st]),
+      status === st ? el('span', { class: 'tick', 'aria-hidden': 'true' }, '✓') : null)),
+    el('p', { class: 'pop-note' }, 'Morrow moves the Gmail label too.'));
+  pop.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') { e.stopPropagation(); closePop(); btn.focus(); }
+    if (['ArrowDown', 'ArrowUp'].includes(e.key) && e.target.matches('.pop-item')) {
+      e.preventDefault();
+      e.stopPropagation();
+      const all = [...pop.querySelectorAll('.pop-item')];
+      all[(all.indexOf(e.target) + (e.key === 'ArrowDown' ? 1 : all.length - 1)) % all.length].focus();
+    }
+  });
+  btn.after(pop);
+  btn.setAttribute('aria-expanded', 'true');
+  pop.querySelector('.pop-item.on, .pop-item')?.focus();
 }
 
 // ---------- Snooze menu ----------
@@ -588,6 +632,7 @@ function renderDetailMeta() {
 function closePop() {
   document.querySelectorAll('.pop').forEach((n) => n.remove());
   $('#snooze-btn')?.setAttribute('aria-expanded', 'false');
+  $('#move-btn')?.setAttribute('aria-expanded', 'false');
 }
 document.addEventListener('click', (e) => { if (!e.target.closest?.('.pop')) closePop(); });
 
@@ -1084,15 +1129,78 @@ async function saveDraft() {
 function renderChat() {
   const log = $('#chat-log');
   const all = ui.state.items || [];
-  log.replaceChildren(...ui.chat.map((t) => el('div', { class: 'turn' },
+  $('#ask-form').classList.toggle('thinking', ui.chat.some((t) => t.pending || t.action?.state === 'running'));
+  // Only a turn that is new slides in; redrawing the chat after an action doesn't replay it.
+  log.replaceChildren(...ui.chat.map((t) => el('div', { class: t.shown ? 'turn still' : 'turn' },
     el('p', { class: 'q' }, ...(t.tags || []).map((x) => el('span', { class: `tag-chip in-q k-${x.kind}` }, el('span', { class: 'tag-at', 'aria-hidden': 'true' }, '@'), el('span', { class: 'tag-text' }, x.label))), t.q),
     t.pending ? el('p', { class: 'muted thinking' }, el('span', { class: 'spin', 'aria-hidden': 'true' }), 'Looking through your inbox…')
       : t.error ? el('p', { class: 'chat-error' }, t.error)
-        : answerView(document, t.a, t.ids.map((id) => all.find((i) => i.id === id)).filter(Boolean), openEmail))));
+        : answerView(document, t.a, t.ids.map((id) => all.find((i) => i.id === id)).filter(Boolean), openEmail),
+    t.action ? actionCard(t, all) : null)));
+  for (const t of ui.chat) if (!t.pending) t.shown = true;
   if (ui.chat.length) log.append(el('button', { type: 'button', class: 'link clear', onclick: () => { ui.chat = []; renderChat(); } }, 'Clear'));
   log.hidden = !ui.chat.length;
   $('#chat-suggest').replaceChildren(...(ui.chat.length ? [] : SUGGEST.map((q) => el('button', { type: 'button', class: 'chip', onclick: () => askInbox(q) }, q))));
   log.scrollTop = log.scrollHeight;
+}
+
+// A command from Ask: Morrow shows what it will do and waits for Confirm. Nothing here sends mail.
+const ACTION_WORDS = {
+  remove_draft: (n) => [`Remove ${plural(n, 'draft')}`, `Removed ${plural(n, 'draft')}`],
+  archive: (n) => [`Archive ${plural(n, 'email')}`, `Archived ${plural(n, 'email')}`],
+  mark_done: (n) => [`Mark ${plural(n, 'email')} done`, `Marked ${plural(n, 'email')} done`],
+  move: (n, s) => [`Move ${plural(n, 'email')} to ${STATUS_NAMES[s] || s}`, `Moved ${plural(n, 'email')} to ${STATUS_NAMES[s] || s}`],
+};
+
+function actionCard(turn, all) {
+  const a = turn.action;
+  const items = a.ids.map((id) => all.find((i) => i.id === id)).filter(Boolean);
+  const [verb] = ACTION_WORDS[a.type](items.length, a.status);
+  const shown = items.slice(0, 6);
+  const list = el('ul', { class: 'act-list' },
+    ...shown.map((i) => el('li', {}, el('span', { class: 'ref-who' }, i.from || 'Unknown sender'), el('span', { class: 'ref-subject' }, i.subject || '(no subject)'))),
+    items.length > shown.length ? el('li', { class: 'muted' }, `and ${items.length - shown.length} more`) : null);
+  const st = a.state || 'ask';
+  let foot;
+  if (st === 'ask') {
+    foot = el('div', { class: 'act-buttons' },
+      el('button', { type: 'button', class: 'primary', onclick: () => runAskAction(turn, false) }, 'Confirm'),
+      el('button', { type: 'button', class: 'link', onclick: () => { a.state = 'cancelled'; renderChat(); } }, 'Cancel'));
+  } else if (st === 'running') {
+    foot = el('p', { class: 'muted thinking' }, el('span', { class: 'spin', 'aria-hidden': 'true' }), 'Working on it…');
+  } else if (st === 'done') {
+    foot = el('div', { class: 'act-buttons' }, el('p', { class: 'act-result' }, a.result),
+      a.type !== 'remove_draft' && a.done ? el('button', { type: 'button', class: 'link', onclick: () => runAskAction(turn, true) }, 'Undo') : null);
+  } else {
+    foot = el('p', { class: st === 'error' ? 'chat-error' : 'muted' }, a.result || 'Cancelled. Nothing changed.');
+  }
+  const note = a.type === 'remove_draft' && st === 'ask' ? el('p', { class: 'muted act-note' }, 'Drafts you edited stay. A removed draft can’t be brought back, but Morrow can write a new one.') : null;
+  const still = a.drawn;
+  a.drawn = true;
+  return el('div', { class: `act-card act-${st}${still ? ' still' : ''}` }, el('p', { class: 'act-title' }, verb), st === 'ask' || st === 'running' ? list : null, note, foot);
+}
+
+async function runAskAction(turn, undo) {
+  const a = turn.action;
+  if (a.state === 'running') return;
+  a.state = 'running';
+  renderChat();
+  const res = await send({ type: 'runAction', undo, action: { type: a.type, ids: a.ids, status: a.status, prev: a.prev } });
+  if (!res?.ok) {
+    a.state = 'error';
+    a.result = res?.error || 'Morrow couldn’t do that. Nothing changed.';
+  } else if (undo) {
+    a.state = 'undone';
+    a.result = 'Undone. Everything is back where it was.';
+  } else {
+    a.state = 'done';
+    a.done = res.done;
+    a.prev = res.prev;
+    const [, past] = ACTION_WORDS[a.type](res.done, a.status);
+    a.result = res.kept ? `${past}. Kept ${plural(res.kept, 'draft')} you edited.` : `${past}.`;
+  }
+  renderChat();
+  await load();
 }
 
 async function askInbox(question) {
@@ -1108,7 +1216,7 @@ async function askInbox(question) {
   renderChat();
   const res = await send({ type: 'ask', question: q, history, ...(tokens.length ? { tags: serializeTokens(tokens) } : {}) });
   turn.pending = false;
-  if (res?.ok) Object.assign(turn, { a: res.answer, ids: res.itemIds || [] });
+  if (res?.ok) Object.assign(turn, { a: res.answer, ids: res.itemIds || [], action: res.action ? { ...res.action, state: 'ask' } : null });
   else turn.error = res?.error || 'Morrow could not answer that';
   renderChat();
 }
@@ -1557,6 +1665,13 @@ function followHash() {
   const h = decodeURIComponent(location.hash.slice(1));
   if (h === 'welcome') openWelcome();
   else if (h.startsWith('settings')) openSettings(h.split('/')[1] || 'connect');
+  else if (h.startsWith('box=')) {
+    // The Windows tray's Start review opens one box, such as Needs Reply.
+    closeSettings();
+    history.replaceState(null, '', location.pathname + location.search);
+    const key = h.slice(4);
+    if (key) { ui.tab = ''; pick(key); }
+  }
   else if (h.startsWith('open=')) {
     const id = h.slice(5);
     closeSettings();

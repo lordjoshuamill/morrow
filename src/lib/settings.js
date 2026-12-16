@@ -3,6 +3,9 @@ import { normalizePerson } from './people.js';
 
 export const VERSION = 4;
 
+// True inside the Morrow for Windows app, which has no Chrome built-in AI.
+export const onDesktop = () => !!globalThis.chrome?.morrowDesktop;
+
 export const PROVIDERS = {
   ollama: { name: 'Ollama', note: 'Free and open source. Runs a model you choose on this computer.' },
   chrome: { name: "Chrome's built-in AI", note: "Free. Google's Gemini Nano, built into Chrome. Needs about 16 GB of memory and 22 GB of free disk." },

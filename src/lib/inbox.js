@@ -158,5 +158,22 @@ export async function ask({ decide, state, question, history = [], now = Date.no
   const d = await decide({}, { mode: 'ask', items: [...extra, ...items], question: q, history: turns, now, ...(tags ? { tags } : {}) });
   countUse(state, d);
   if (d.skipped || !d.answer) throw new Error('The AI did not answer. Try asking another way.');
-  return { state, answer: d.answer, itemIds: d.itemIds || [] };
+  return { state, answer: d.answer, itemIds: d.itemIds || [], action: d.action || null };
+}
+
+// Remove the reply draft Morrow wrote for an email. Drafts the user wrote or edited stay.
+export async function removeDraft({ gmail, state, id }) {
+  state = normalizeState(state);
+  const item = findItem(state, id);
+  const mine = item.draftId && state.drafted[item.threadId] === item.draftId;
+  if (!mine || item.userEdited) return { state, item, kept: !!item.draftId };
+  try {
+    await gmail.deleteDraft(item.draftId);
+  } catch (e) {
+    // Already sent or deleted in Gmail.
+    if (e?.status !== 404) throw e;
+  }
+  delete state.drafted[item.threadId];
+  Object.assign(item, { draftId: '', draftText: '' });
+  return { state, item };
 }

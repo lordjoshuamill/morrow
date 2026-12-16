@@ -20,6 +20,22 @@ main h3 { font-size: 15px; font-weight: 600; margin-top: 6px; }
 .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .narrow { max-width: 280px; }
 .check { display: flex; gap: 12px; align-items: center; font-weight: 500; line-height: 1.6; }
+.check:has(.box) { align-items: flex-start; gap: 10px; font-weight: 400; line-height: 1.45; }
+
+/* Grouped rows, like macOS System Settings: facts on the right, one hairline between rows. */
+.group { background: var(--fill); border-radius: 12px; overflow: hidden; }
+.grow { display: flex; align-items: center; gap: 12px; min-height: 44px; padding: 8px 14px; position: relative; }
+.grow + .grow::before { content: ""; position: absolute; top: 0; left: 14px; right: 0; height: 0.5px; background: var(--hair); }
+.gt { flex: 1; min-width: 0; display: grid; gap: 2px; }
+.gt small { font-size: 12px; color: var(--text-2); line-height: 1.4; }
+.gt b { font-size: 15px; font-weight: 600; }
+.gv { color: var(--text-2); font-size: 13px; display: inline-flex; align-items: center; gap: 6px; text-align: right; }
+.gv .dot { width: 7px; height: 7px; }
+.gf { font-size: 12px; color: var(--text-2); padding: 6px 4px 0; line-height: 1.45; }
+.account-hero { min-height: 72px; gap: 14px; }
+.g-ic { flex: none; width: 24px; height: 24px; border-radius: 6px; display: grid; place-items: center; }
+.g-ic svg { width: 15px; height: 15px; fill: none; stroke: #fff; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.warn-ic { background: var(--orange); }
 .tiny { width: 60px; display: inline-block; padding: 4px 8px; margin: 0 4px; text-align: center; font-variant-numeric: tabular-nums; }
 .warn { color: var(--warn); }
 .copy { display: flex; gap: 8px; align-items: center; }

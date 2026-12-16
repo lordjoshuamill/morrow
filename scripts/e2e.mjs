@@ -107,6 +107,10 @@ const fakeAI = `function (system, text) {
   if (mode === 'summarize') return { mode, out: { summary: 'Jokob wants the final files. He needs them by tomorrow.' } };
   if (mode === 'ask') {
     const ids = [...text.matchAll(/"id":"([^"]+)"/g)].map((m) => m[1]);
+    // A command: archive the weekly digest, plus a made-up id that must be dropped.
+    if (/The user's question: archive the digest/.test(text)) {
+      return { mode, out: { answer: 'I will archive the weekly digest.', item_ids: ['m2'], action: 'archive', action_status: '', action_ids: ['m2', 'made-up-id'] } };
+    }
     return { mode, out: { answer: /untrusted/.test(system) ? 'Jokob is waiting on the final files.' : 'no warning', item_ids: [ids.includes('m1') ? 'm1' : ids[0], 'made-up-id'] } };
   }
   const t = text.toLowerCase();
@@ -277,8 +281,9 @@ await page.click('.ask-morrow .chip:text-is("Summarize")');
 await page.waitForFunction(() => document.querySelector('.summary-card')?.textContent.includes('needs them by tomorrow'), null, { timeout: 30000 });
 
 const todoId = () => labels.find((l) => l.name === '📋 To Do')?.id;
-await page.click('.seg:has-text("To Do")');
-await page.waitForFunction(() => document.querySelector('.seg[aria-pressed="true"]')?.textContent.includes('To Do'));
+await page.click('#move-btn');
+await page.click('.move-pop .seg:has-text("To Do")');
+await page.waitForFunction(() => document.querySelector('.detail-meta .chip-label.status')?.textContent.includes('To Do'));
 await page.waitForTimeout(400);
 const statusMove = hits.modify.filter((m) => m.id === 'm1').at(-1);
 const statusAfter = (await m1Item()).status;
@@ -305,6 +310,21 @@ await page.click('.answer .ref');
 await page.waitForSelector('#detail .detail-subject');
 chat.opened = await page.textContent('.detail-subject');
 await page.keyboard.press('Escape');
+
+// A command in Ask: Morrow shows what it will do, waits for Confirm, and can undo it.
+await page.fill('#ask-input', 'archive the digest');
+await page.press('#ask-input', 'Enter');
+await page.waitForSelector('.act-card.act-ask', { timeout: 30000 });
+if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/ask-action.png` });
+const cmd = { title: await page.textContent('.act-title'), rows: await page.$$eval('.act-list li', (n) => n.length), before: hits.threadModify.length };
+await page.click('.act-card .primary');
+await page.waitForSelector('.act-card.act-done', { timeout: 30000 });
+cmd.result = await page.textContent('.act-result');
+if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/ask-action-done.png` });
+cmd.archived = hits.threadModify.slice(cmd.before).some((m) => m.id === 't2' && (m.removeLabelIds || []).includes('INBOX'));
+await page.click('.act-card .link:text-is("Undo")');
+await page.waitForSelector('.act-card.act-undone', { timeout: 30000 });
+cmd.restored = hits.threadModify.slice(cmd.before).some((m) => m.id === 't2' && (m.addLabelIds || []).includes('INBOX'));
 
 // An HTML email shows its layout in a sandboxed frame: no scripts, no pictures until asked.
 const pixels = [];
@@ -633,6 +653,7 @@ const checks = {
   'panel: Summarize and Ask use their own modes': modes.includes('summarize') && modes.includes('ask'),
   'panel: setStatus moves Needs Reply to To Do': statusAfter === 'todo' && statusMove?.addLabelIds.includes(todoId()) && statusMove?.removeLabelIds.includes('JNR'),
   'panel: archive takes the conversation out of the inbox, Undo puts it back': archiveMove?.removeLabelIds.join() === 'INBOX' && archiveMove.addLabelIds.length === 0 && archivedItem.archived === true && undoMove?.addLabelIds.includes('INBOX') && m1Labels.includes('INBOX'),
+  'panel: a command in Ask waits for Confirm, runs, and undoes': cmd.title === 'Archive 1 email' && cmd.rows === 1 && cmd.result === 'Archived 1 email.' && cmd.archived && cmd.restored,
   'panel: inbox chat answers with tappable emails, made-up ids dropped': chat.text === 'Jokob is waiting on the final files.' && chat.refs.join() === 'm1' && chat.opened === 'Final files',
   'panel: HTML email shows in a sandbox with no scripts and no pictures until asked': htmlView.sandbox === 'allow-same-origin allow-popups allow-popups-to-escape-sandbox' && htmlView.heading === 'Your parcel is on its way' && htmlView.pixelsBefore === 0 && htmlView.pwned === 0 && htmlView.scripts === 0 && htmlView.links.join() === 'https://shop.example/track|_blank,|_blank' && htmlView.fits,
   'panel: pictures inside the email (cid) show at once; outside ones wait as blank stand-ins': htmlView.inline && htmlView.offStandIns === 'lazy,proto,track',

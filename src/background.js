@@ -3,7 +3,7 @@ import { withDefaults, MODELS, aiReady, clientIdOf, checkMinutes } from './lib/s
 import { runCycle, freshState } from './lib/run.js';
 import { startImport, importStep } from './lib/importer.js';
 import { redraft, draftReply, saveDraft, learnStyle } from './lib/drafts.js';
-import { readEmail, markOpened, setStatus, archive, unarchive, markDone, summarize, ask } from './lib/inbox.js';
+import { readEmail, markOpened, setStatus, archive, unarchive, markDone, summarize, ask, removeDraft } from './lib/inbox.js';
 import { removeDrafts, clearLabels } from './lib/cleanup.js';
 import { snooze, unsnooze, wakeDue } from './lib/snooze.js';
 import { normalizePerson } from './lib/people.js';
@@ -487,6 +487,53 @@ async function archiveMany(ids, undo) {
   });
 }
 
+// A command from Ask, after the user pressed Confirm. Runs one email at a time and reports what it
+// did, with what Undo needs: the status each email had before. Nothing here sends mail.
+const ASK_RUN = {
+  remove_draft: (a) => removeDraft(a),
+  archive: (a) => archive(a),
+  mark_done: (a) => markDone(a),
+  move: (a) => setStatus(a),
+};
+async function runAction(action, undo) {
+  const type = String(action?.type || '');
+  const ids = (Array.isArray(action?.ids) ? action.ids : []).map(String).slice(0, 50);
+  if (!ASK_RUN[type] || (undo && type === 'remove_draft')) return { ok: false, error: 'Morrow can’t do that' };
+  return exclusive(async () => {
+    const settings = await getSettings();
+    let state = await getState();
+    let done = 0;
+    let kept = 0;
+    const prev = {};
+    for (const id of ids) {
+      try {
+        const item = state.items.find((i) => i.id === id);
+        if (!item) continue;
+        let out;
+        if (undo) {
+          const was = action.prev?.[id];
+          if (type === 'move' && !was) continue;
+          out = type !== 'move' ? await unarchive({ gmail: makeGmail(), settings, state, id })
+            : was === 'done' ? await markDone({ gmail: makeGmail(), settings, state, id })
+              : await setStatus({ gmail: makeGmail(), settings, state, id, status: was });
+        } else {
+          prev[id] = item.done ? 'done' : item.status;
+          out = await ASK_RUN[type]({ gmail: makeGmail(), settings, state, id, status: action.status });
+        }
+        state = out.state;
+        if (out.kept) kept += 1;
+        else done += 1;
+      } catch (e) {
+        logFailure(undo ? 'Undo' : 'Ask action', e);
+        if (e?.status === 429) break;
+      }
+    }
+    await setState(state);
+    log.info(`${undo ? 'Undid' : 'Ran'} an Ask action: ${type}`, { done, kept });
+    return { ok: done > 0 || kept > 0, done, kept, prev };
+  });
+}
+
 // Panel actions on one email that change Gmail labels and Morrow's list. They wait their turn
 // behind a running check so the saved state is never written twice at once.
 function panelAction(fn, args) {
@@ -594,6 +641,8 @@ chrome.runtime.onMessage.addListener((msg, _sender, reply) => {
         return panelAction(unsnooze, { id: msg.id });
       case 'wake':
         return wakeTick();
+      case 'runAction':
+        return runAction(msg.action, !!msg.undo);
       case 'archiveMany':
         return archiveMany((Array.isArray(msg.ids) ? msg.ids : []).map(String).slice(0, 500), !!msg.undo);
       case 'addPersonRule': {
@@ -640,7 +689,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, reply) => {
           }
           const out = await ask({ decide: makeDecider(settings), state: await getState(), question: msg.question, history: msg.history, tags });
           await setState(out.state);
-          return { ok: true, answer: out.answer, itemIds: out.itemIds };
+          return { ok: true, answer: out.answer, itemIds: out.itemIds, action: out.action };
         });
       case 'startOver': {
         // Started from the settings page, after the user confirms. Edited drafts are kept.

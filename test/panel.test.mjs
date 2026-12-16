@@ -3,8 +3,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { saveDraft, redraft } from '../src/lib/drafts.js';
 import { removeDrafts } from '../src/lib/cleanup.js';
-import { setStatus, archive, unarchive, markDone, summarize, ask, readEmail, markOpened } from '../src/lib/inbox.js';
-import { buildPrompt, buildSystemPrompt, parseDecision, normalizeAnswer } from '../src/lib/prompt.js';
+import { setStatus, archive, unarchive, markDone, summarize, ask, readEmail, markOpened, removeDraft } from '../src/lib/inbox.js';
+import { buildPrompt, buildSystemPrompt, parseDecision, normalizeAnswer, normalizeAction } from '../src/lib/prompt.js';
 import { buildRequest } from '../src/lib/classify.js';
 import { buildOllamaRequest, classifyOllama } from '../src/lib/providers/ollama.js';
 import { classifyChromeAI } from '../src/lib/providers/chromeai.js';
@@ -249,7 +249,7 @@ test('the ask prompt holds Morrow’s list, not email bodies, and keeps the inje
   assert.ok(!/SECRET/.test(p.user), 'no bodies or drafts');
   assert.match(p.user, /The user's question: anything from the bank\?/);
   assert.match(p.user, /User: hi\nMorrow: hello/);
-  assert.deepEqual(p.schema.required, ['answer', 'item_ids']);
+  assert.deepEqual(p.schema.required, ['answer', 'item_ids', 'action', 'action_status', 'action_ids']);
   // At most 80 items, newest first.
   const many = Array.from({ length: 120 }, (_, n) => ({ ...items[0], id: `x${n}`, date: NOW - n }));
   const big = buildPrompt({}, settings, { mode: 'ask', items: many, question: 'q' });
@@ -259,8 +259,8 @@ test('the ask prompt holds Morrow’s list, not email bodies, and keeps the inje
 
 test('the answer keeps only ids from the list it was given', () => {
   const d = parseDecision(JSON.stringify({ answer: 'The bank sent a statement.', item_ids: ['m1', 'made-up', 'm1', 'm2'] }), settings, 'ask', { items });
-  assert.deepEqual(d, { answer: 'The bank sent a statement.', itemIds: ['m1', 'm2'] });
-  assert.deepEqual(normalizeAnswer({ answer: 5, item_ids: 'm1' }, { items }), { answer: '', itemIds: [] });
+  assert.deepEqual(d, { answer: 'The bank sent a statement.', itemIds: ['m1', 'm2'], action: null });
+  assert.deepEqual(normalizeAnswer({ answer: 5, item_ids: 'm1' }, { items }), { answer: '', itemIds: [], action: null });
   assert.equal(parseDecision('{"item_ids": ["m1"', settings, 'ask', { items }).skipped, 'unreadable');
   assert.equal(parseDecision('The bank sent a statement.', settings, 'ask', { items }).answer, 'The bank sent a statement.');
 });
@@ -296,20 +296,64 @@ test('all three providers handle summarize and ask', async () => {
   const opts = { mode: 'ask', items, question: 'bank?' };
   // Claude
   const r = buildRequest({}, { ...settings, model: 'claude-haiku-5-5' }, opts);
-  assert.deepEqual(r.output_config.format.schema.required, ['answer', 'item_ids']);
+  assert.deepEqual(r.output_config.format.schema.required, ['answer', 'item_ids', 'action', 'action_status', 'action_ids']);
   assert.match(r.messages[0].content, /"id":"m1"/);
   // Ollama: a bigger context for the list
   const o = buildOllamaRequest({}, settings, opts);
   assert.equal(o.options.num_ctx, 8192);
   assert.match(o.messages[1].content, /"id":"m2"/);
   const stream = (obj) => async () => new Response(JSON.stringify({ message: { content: JSON.stringify(obj) } }) + '\n');
-  assert.deepEqual(await classifyOllama({}, settings, stream({ answer: 'A', item_ids: ['m1', 'zz'] }), opts), { answer: 'A', itemIds: ['m1'] });
+  assert.deepEqual(await classifyOllama({}, settings, stream({ answer: 'A', item_ids: ['m1', 'zz'] }), opts), { answer: 'A', itemIds: ['m1'], action: null });
   assert.deepEqual(await classifyOllama({ body: 'x' }, settings, stream({ summary: 'S.' }), { mode: 'summarize' }), { summary: 'S.' });
   // Chrome's built-in AI
   const LM = {
     availability: async () => 'available',
     create: async (o2) => ({ destroy() {}, prompt: async (text, c) => (c.responseConstraint.required.includes('answer') ? JSON.stringify({ answer: o2.initialPrompts[0].content.includes('untrusted') ? 'ok' : 'no', item_ids: ['m2', 'nope'] }) : JSON.stringify({ summary: text.includes('<email>') ? 'Sum.' : '' })) }),
   };
-  assert.deepEqual(await classifyChromeAI({}, settings, LM, opts), { answer: 'ok', itemIds: ['m2'] });
+  assert.deepEqual(await classifyChromeAI({}, settings, LM, opts), { answer: 'ok', itemIds: ['m2'], action: null });
   assert.deepEqual(await classifyChromeAI({ body: 'x' }, settings, LM, { mode: 'summarize' }), { summary: 'Sum.' });
+});
+
+
+// ---------- Commands in Ask ----------
+
+test('a command in Ask comes back as one safe action on emails the AI was shown', () => {
+  const items = [
+    item({ id: 'a1', from: 'Notion', status: 'fyi', draftId: 'd1' }),
+    item({ id: 'a2', from: 'Figma', status: 'fyi' }),
+    item({ id: 'a3', from: 'Ada', status: 'needs_reply', draftId: 'd3' }),
+    item({ id: 'a4', from: 'Old', status: 'fyi', archived: true }),
+  ];
+  const p = buildPrompt({}, settings, { mode: 'ask', items, question: 'remove drafts for the apps' });
+  assert.match(p.system, /remove_draft/);
+  assert.match(p.system, /cannot send, forward or delete email/i);
+  // Only emails with a draft can lose one, and made-up ids are dropped.
+  assert.deepEqual(normalizeAction({ action: 'remove_draft', action_ids: ['a1', 'a2', 'zz'] }, { items }), { type: 'remove_draft', ids: ['a1'] });
+  assert.deepEqual(normalizeAction({ action: 'archive', action_ids: ['a2', 'a4'] }, { items }), { type: 'archive', ids: ['a2'] });
+  assert.deepEqual(normalizeAction({ action: 'move', action_status: 'promotion', action_ids: ['a1', 'a2'] }, { items }), { type: 'move', ids: ['a1', 'a2'], status: 'promotion' });
+  // A move with no real status, an unknown action, a send, or no emails is no action at all.
+  assert.equal(normalizeAction({ action: 'move', action_status: 'spam', action_ids: ['a1'] }, { items }), null);
+  assert.equal(normalizeAction({ action: 'send', action_ids: ['a3'] }, { items }), null);
+  assert.equal(normalizeAction({ action: 'mark_done', action_ids: [] }, { items }), null);
+  assert.equal(normalizeAction({ action: 'none', action_ids: ['a1'] }, { items }), null);
+  const d = normalizeAnswer({ answer: 'I will remove 1 draft.', item_ids: ['a1'], action: 'remove_draft', action_status: '', action_ids: ['a1', 'a3'] }, { items });
+  assert.deepEqual(d.action, { type: 'remove_draft', ids: ['a1', 'a3'] });
+});
+
+test('removing a draft from Ask deletes only Morrow’s own, unedited draft', async () => {
+  const gmail = fakeGmail([mail('m1'), mail('m2'), mail('m3')]);
+  const state = { ...freshState(), items: [
+    item({ id: 'm1', threadId: 't-m1', draftId: 'd1', draftText: 'Hi' }),
+    item({ id: 'm2', threadId: 't-m2', draftId: 'd2', draftText: 'Mine', userEdited: true }),
+    item({ id: 'm3', threadId: 't-m3', draftId: 'd3', draftText: 'Theirs' }),
+  ], drafted: { 't-m1': 'd1', 't-m2': 'd2' } };
+  let out = await removeDraft({ gmail, state, id: 'm1' });
+  assert.deepEqual(gmail.calls.deleted, ['d1']);
+  assert.equal(out.item.draftId, '');
+  assert.equal(out.state.drafted['t-m1'], undefined);
+  out = await removeDraft({ gmail, state: out.state, id: 'm2' });
+  assert.equal(out.kept, true);
+  out = await removeDraft({ gmail, state: out.state, id: 'm3' });
+  assert.equal(out.kept, true);
+  assert.deepEqual(gmail.calls.deleted, ['d1']);
 });

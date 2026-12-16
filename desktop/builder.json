@@ -1,0 +1,43 @@
+{
+  "appId": "com.morrow.desktop",
+  "productName": "Morrow",
+  "directories": {
+    "app": "build",
+    "output": "release"
+  },
+  "files": [
+    "**/*"
+  ],
+  "asar": true,
+  "win": {
+    "target": [
+      {
+        "target": "nsis",
+        "arch": [
+          "x64"
+        ]
+      }
+    ],
+    "icon": "icons/icon.ico",
+    "executableName": "Morrow"
+  },
+  "nsis": {
+    "oneClick": true,
+    "perMachine": false,
+    "runAfterFinish": true,
+    "shortcutName": "Morrow",
+    "artifactName": "Morrow-Setup-${version}.exe",
+    "installerIcon": "icons/icon.ico",
+    "uninstallerIcon": "icons/icon.ico",
+    "uninstallDisplayName": "Morrow",
+    "deleteAppDataOnUninstall": false
+  },
+  "publish": [
+    {
+      "provider": "github",
+      "owner": "lordjoshuamill",
+      "repo": "morrow",
+      "releaseType": "release"
+    }
+  ]
+}

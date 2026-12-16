@@ -1,6 +1,6 @@
 // The welcome flow for new users: one short step at a time, in the order a new user needs them.
 // Welcome, Connect Gmail, Choose your AI, Your voice, Google apps, Sort your inbox, then a short tour.
-import { withDefaults, PROVIDERS, MODELS } from './lib/settings.js';
+import { withDefaults, PROVIDERS, MODELS, onDesktop } from './lib/settings.js';
 import { listOllamaModelInfo, pickModel } from './lib/providers/ollama.js';
 import { chromeAIStatus } from './lib/providers/chromeai.js';
 import { avatarEl, displayName } from './lib/avatar.js';
@@ -141,7 +141,9 @@ function connectStep() {
   return [
     tile('t-blue', IC.mail),
     title(done ? 'Gmail is connected' : 'Connect Gmail'),
-    lead(done ? 'Morrow can now read, label and draft in this account.' : 'Sign in with Google once. Morrow asks only for what it needs.'),
+    lead(done ? 'Morrow can now read, label and draft in this account.'
+      : onDesktop() ? 'Sign in with Google once, in your browser. The first time, Morrow asks for the sign-in file you downloaded from Google Cloud.'
+      : 'Sign in with Google once. Morrow asks only for what it needs.'),
     el('div', { class: 'body' },
       done
         ? el('div', { class: 'account', id: 'account' }, avatarEl(document, { name, email: settings.account, size: 40, photo: settings.profile?.photo }), el('div', {}, el('b', {}, name || settings.account), el('span', { class: 'muted' }, settings.account)))
@@ -183,7 +185,7 @@ function aiStep() {
     title('Choose your AI'),
     lead('This is what reads your mail and writes drafts. You can change it any time in Settings.'),
     el('div', { class: 'body' },
-      ['ollama', 'chrome', 'claude'].map(option),
+      ['ollama', 'chrome', 'claude'].filter((id) => id !== 'chrome' || !onDesktop()).map(option),
       settings.provider === 'claude'
         ? el('input', { class: 'key', type: 'password', id: 'anthropicKey', placeholder: 'Paste your Claude API key', autocomplete: 'off', value: settings.anthropicKey || '', onchange: async (e) => { await patch({ anthropicKey: e.target.value.trim() }); checkAI(); } })
         : null,
@@ -332,11 +334,16 @@ function tourStep() {
   return [
     tile('t-green', IC.check),
     title('You’re all set'),
-    lead('Morrow checks for new mail every few minutes while Chrome is open. Here’s how to get around.'),
+    lead(onDesktop()
+      ? 'Morrow keeps sorting in the background, even with Chrome closed. Here’s how to get around.'
+      : 'Morrow checks for new mail every few minutes while Chrome is open. Here’s how to get around.'),
     el('div', { class: 'body' },
       el('div', { class: 'tips' },
-        tip('t-blue', IC.pin, 'Pin Morrow', 'Click the puzzle icon in Chrome’s toolbar and pin Morrow. One click opens the side panel.'),
-        tip('t-violet', IC.expand, 'Full view', 'The arrows button opens Morrow in a tab, with mailboxes like Apple Mail.'),
+        ...(onDesktop()
+          ? [tip('t-blue', IC.inbox, 'In your tray', 'Click Morrow’s icon by the clock to see what needs you next. Right-click it to pause or quit.'),
+            tip('t-violet', IC.check, 'Always up to date', 'Morrow opens quietly when you sign in to Windows, and updates itself with one click.')]
+          : [tip('t-blue', IC.pin, 'Pin Morrow', 'Click the puzzle icon in Chrome’s toolbar and pin Morrow. One click opens the side panel.'),
+            tip('t-violet', IC.expand, 'Full view', 'The arrows button opens Morrow in a tab, with mailboxes like Apple Mail.')]),
         tip('t-pink', IC.at, 'Ask with @', 'Ask “what needs me today?”, and type @ to tag a person, email, label, file or free times.'),
         el('div', { class: 'tip' }, el('span', { class: 'ic t-orange', html: IC.keys }), el('b', {}, 'Keyboard'), keys))),
     el('div', { class: 'actions' },
@@ -344,7 +351,7 @@ function tourStep() {
         ? el('button', { type: 'button', class: 'primary', id: 'startUsing', onclick: () => tell({ morrow: 'close-welcome' }) }, 'Start using Morrow')
         : el('button', { type: 'button', class: 'primary', id: 'openPanel', onclick: openPanel }, 'Open the side panel'),
       el('div', { class: 'row' },
-        !EMBED || NARROW ? el('button', { type: 'button', id: 'openFull', onclick: () => (EMBED ? tell({ morrow: 'full' }) : chrome.tabs.create({ url: chrome.runtime.getURL('panel.html?view=full') })) }, 'Open full view') : null,
+        (!EMBED || NARROW) && !onDesktop() ? el('button', { type: 'button', id: 'openFull', onclick: () => (EMBED ? tell({ morrow: 'full' }) : chrome.tabs.create({ url: chrome.runtime.getURL('panel.html?view=full') })) }, 'Open full view') : null,
         el('button', { type: 'button', id: 'openSettings', onclick: () => (EMBED ? tell({ morrow: 'settings', section: 'connect' }) : chrome.runtime.openOptionsPage()) }, 'Settings')),
       el('div', { class: 'nav' }, el('button', { type: 'button', class: 'quiet', onclick: () => go(step - 1, { back: true }) }, 'Back'), el('span', { class: 'spacer' }))),
   ];

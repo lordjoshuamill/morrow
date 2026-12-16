@@ -1,0 +1,6 @@
+/* Morrow for Windows: the window draws its own title bar, so the top bar drags the window and leaves room for Windows' buttons. */
+html.desktop body.full .top { -webkit-app-region: drag; padding-right: 150px; }
+html.desktop body.full .top button, html.desktop body.full .top input, html.desktop body.full .top a,
+html.desktop body.full .top select, html.desktop body.full .top [role=button] { -webkit-app-region: no-drag; }
+/* Keep the welcome's close button clear of Windows' minimise, maximise and close buttons. */
+html.desktop .close-x { top: 54px; }

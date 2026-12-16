@@ -75,3 +75,19 @@ test('request uses structured output, low effort and fallbacks only where suppor
   assert.equal(haiku.betas, undefined);
   assert.deepEqual(haiku.output_config.format.schema.required, ['summary', 'draft']);
 });
+
+
+test('only a person gets a reply draft; a service asking for something becomes a to-do', async () => {
+  const { normalizeDecision, buildSystemPrompt } = await import('../src/lib/prompt.js');
+  const { withDefaults } = await import('../src/lib/settings.js');
+  assert.match(buildSystemPrompt(withDefaults({}), 'sort'), /from_person is true only when a real person wrote/);
+  const service = normalizeDecision({ status: 'needs_reply', from_person: false, priority: 'normal', summary: 'Confirm your email.', draft: 'Hi team, confirmed.' }, []);
+  assert.equal(service.status, 'todo');
+  assert.equal(service.needsReply, false);
+  assert.equal(service.draft, '');
+  const person = normalizeDecision({ status: 'needs_reply', from_person: true, priority: 'normal', summary: 'Ada asks for the files.', draft: 'Hi Ada, sending today.' }, []);
+  assert.equal(person.needsReply, true);
+  assert.equal(person.draft, 'Hi Ada, sending today.');
+  // A model that leaves the field out is not punished: the email is treated as from a person.
+  assert.equal(normalizeDecision({ status: 'needs_reply', draft: 'Hi.' }, []).needsReply, true);
+});

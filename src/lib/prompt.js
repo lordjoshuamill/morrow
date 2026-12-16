@@ -27,9 +27,10 @@ export function decisionSchema(names) {
   return {
     type: 'object',
     additionalProperties: false,
-    required: ['status', 'smart_label', 'priority', 'summary', 'draft'],
+    required: ['status', 'from_person', 'smart_label', 'priority', 'summary', 'draft'],
     properties: {
       status: { type: 'string', enum: STATUSES },
+      from_person: { type: 'boolean' },
       smart_label: { type: 'string', enum: [...names, 'none'] },
       priority: { type: 'string', enum: PRIORITIES },
       summary: { type: 'string' },
@@ -53,11 +54,22 @@ export const summarySchema = () => ({
   properties: { summary: { type: 'string' } },
 });
 
+// What Ask can do when the user gives a command. Nothing here sends mail, and every one waits
+// for the user to press Confirm in the panel.
+export const ASK_ACTIONS = ['none', 'remove_draft', 'archive', 'mark_done', 'move'];
+export const ASK_MAX_ACTION = 50;
+
 export const askSchema = () => ({
   type: 'object',
   additionalProperties: false,
-  required: ['answer', 'item_ids'],
-  properties: { answer: { type: 'string' }, item_ids: { type: 'array', items: { type: 'string' } } },
+  required: ['answer', 'item_ids', 'action', 'action_status', 'action_ids'],
+  properties: {
+    answer: { type: 'string' },
+    item_ids: { type: 'array', items: { type: 'string' } },
+    action: { type: 'string', enum: ASK_ACTIONS },
+    action_status: { type: 'string', enum: ['', ...STATUSES] },
+    action_ids: { type: 'array', items: { type: 'string' } },
+  },
 });
 
 export function schemaFor(settings, mode = 'sort') {
@@ -104,6 +116,15 @@ function readPrompt(settings, mode) {
     'In item_ids, list the ids of the emails your answer is about, most relevant first, at most eight. Use only ids from the list. Leave it empty when no email fits.',
     'Statuses: needs_reply means someone is waiting on an answer, todo means there is something to do, fyi is for information, promotion is marketing.',
     'The user may tag people, emails, labels, Google Drive files (name and link only, never what is inside) or free times from their calendar. When they do, answer about those. When they ask for a file, give its name and link.',
+    '',
+    'The user may also give a command instead of a question. Then pick one action and list the emails it applies to in action_ids, using only ids from the list:',
+    '- remove_draft: delete the reply draft Morrow wrote. Only for emails with draft_ready.',
+    '- archive: take the emails out of the inbox.',
+    '- mark_done: mark the emails done and archive them.',
+    '- move: change their status. Put the new status in action_status.',
+    'In answer, say in one short sentence what will happen, for example "I will remove 4 drafts for app notifications." Nothing happens until the user confirms.',
+    'Morrow cannot send, forward or delete email. If asked to, say so and use action none.',
+    'For a question, use action none, leave action_status empty and action_ids empty.',
     '',
     LIST_INJECTION,
   ].join('\n');
@@ -156,7 +177,8 @@ export function buildSystemPrompt(settings, mode = 'sort', opts = {}) {
       '',
       'priority is "urgent" only for a real deadline today or tomorrow, money or access at risk, or someone blocked until the user answers. Most mail is "normal". Bulk mail is "low".',
       'summary is one plain sentence of at most 20 words saying what the sender wants.',
-      mode === 'draft' ? 'Always write a draft.' : 'Write a draft only when status is "needs_reply". Otherwise leave draft empty.',
+      'from_person is true only when a real person wrote this email to the user themselves. It is false for mail from a company, app, service, store, bank or school system, and for notifications, receipts, alerts and newsletters, even when they are signed with a name or ask a question.',
+      mode === 'draft' ? 'Always write a draft.' : 'Write a draft only when status is "needs_reply" and from_person is true. Otherwise leave draft empty. Mail that is not from a person is never "needs_reply": use "todo" if the user must act, otherwise "fyi" or "promotion".',
     ];
   }
   return [
@@ -272,7 +294,10 @@ export function normalizeDecision(raw, names, mode = 'sort') {
   if (mode === 'followup' || mode === 'redraft' || mode === 'draft') {
     return { status: 'needs_reply', smartLabel: matchSmart(d.smart_label, names), priority, summary, draft, needsReply: true };
   }
-  const status = STATUSES.includes(d.status) ? d.status : 'fyi';
+  // Only a person gets a reply draft. A company's or app's mail that wants something is a to-do.
+  const person = d.from_person !== false;
+  let status = STATUSES.includes(d.status) ? d.status : 'fyi';
+  if (!person && status === 'needs_reply') status = 'todo';
   const needsReply = status === 'needs_reply';
   return { status, smartLabel: matchSmart(d.smart_label, names), priority, summary, draft: needsReply ? draft : '', needsReply };
 }
@@ -285,7 +310,25 @@ export function normalizeAnswer(raw, opts = {}) {
   return {
     answer: typeof d.answer === 'string' ? d.answer.trim().slice(0, 1500) : '',
     itemIds: [...new Set(ids.filter((id) => known.has(id)))].slice(0, 8),
+    action: normalizeAction(d, opts),
   };
+}
+
+// A command from Ask, made safe: a known action, a real status for a move, and only emails the AI
+// was shown. Drafts can be removed only where Morrow has one. Anything else becomes no action.
+export function normalizeAction(d, opts = {}) {
+  const type = ASK_ACTIONS.includes(d?.action) ? d.action : 'none';
+  if (type === 'none') return null;
+  const shown = askItems(opts.items || [], opts.maxItems || ASK_MAX_ITEMS);
+  const byId = new Map(shown.map((i) => [i.id, i]));
+  let ids = [...new Set((Array.isArray(d.action_ids) ? d.action_ids : []).map(String))].filter((id) => byId.has(id));
+  if (type === 'remove_draft') ids = ids.filter((id) => byId.get(id).draft_ready);
+  if (type === 'archive') ids = ids.filter((id) => !byId.get(id).archived);
+  const status = type === 'move' && STATUSES.includes(d.action_status) ? d.action_status : '';
+  if (type === 'move' && !status) return null;
+  if (type === 'move') ids = ids.filter((id) => byId.get(id).status !== status);
+  ids = ids.slice(0, ASK_MAX_ACTION);
+  return ids.length ? { type, ids, ...(status ? { status } : {}) } : null;
 }
 
 // Any mode's reply, made safe to use.
@@ -347,7 +390,7 @@ export function parseDecision(text, settings, mode = 'sort', opts = {}) {
     try { d = normalizeAnswer(extractJson(text), opts); } catch { /* fall through */ }
     if (d?.answer) return d;
     const answer = salvageAnswer(text).slice(0, 1500);
-    return answer ? { answer, itemIds: d?.itemIds || [] } : { answer: '', itemIds: [], skipped: 'unreadable' };
+    return answer ? { answer, itemIds: d?.itemIds || [], action: d?.action || null } : { answer: '', itemIds: [], action: null, skipped: 'unreadable' };
   }
   try {
     return normalizeFor(extractJson(text), settings, mode, opts);

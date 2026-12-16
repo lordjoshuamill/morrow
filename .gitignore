@@ -4,3 +4,7 @@ dist/
 .DS_Store
 store/build/
 store/morrow-*.zip
+desktop/node_modules/
+desktop/build/
+desktop/release/
+desktop/google-client.json

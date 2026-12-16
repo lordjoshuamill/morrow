@@ -170,12 +170,14 @@ button.link:hover:not(:disabled) { background: none; text-decoration: underline;
 .chat-suggest::-webkit-scrollbar { display: none; }
 .chat-suggest:empty { display: none; }
 .chat-suggest .chip { white-space: nowrap; flex: none; }
-.chat-form { position: relative; display: flex; padding: 1.5px; border-radius: 13px;
-  background: linear-gradient(120deg, #5e5ce6, #0a84ff, #30d158, #ff9f0a, #ff375f); background-size: 300% 300%; animation: ask-glow 8s ease infinite; }
-@keyframes ask-glow { 50% { background-position: 100% 50%; } }
-.chat-form input { height: 40px; border-radius: 11.5px; padding: 0 70px 0 14px; background: var(--bg-solid); }
-.chat-form input:focus { box-shadow: none; background: var(--bg-solid); }
-.chat-form button { position: absolute; right: 6px; top: 50%; transform: translateY(-50%); height: 30px; padding: 0 14px; border-radius: 9px; }
+/* The Ask box: a gray field like Apple's search bar, white while you type, and a soft Dawn-blue glow only while Morrow is thinking. */
+.chat-form { position: relative; display: flex; border-radius: 13px; background: var(--fill); transition: background-color .2s var(--ease), box-shadow .25s var(--ease); }
+.chat-form:focus-within { background: var(--card); box-shadow: 0 0 0 0.5px var(--line-strong), 0 2px 8px rgba(0,0,0,0.05); }
+.chat-form.thinking { background: var(--card); box-shadow: 0 0 0 1px rgba(58,123,255,0.55), 0 0 18px rgba(58,123,255,0.28); animation: ask-halo 2.4s ease-in-out infinite; }
+@keyframes ask-halo { 50% { box-shadow: 0 0 0 1px rgba(58,123,255,0.35), 0 0 8px rgba(58,123,255,0.12); } }
+.chat-form input { height: 40px; border-radius: 13px; padding: 0 70px 0 14px; background: transparent; }
+.chat-form input:focus { box-shadow: none; background: transparent; }
+.chat-form button { position: absolute; right: 6px; top: 50%; transform: translateY(-50%); height: 30px; padding: 0 14px; border-radius: 15px; }
 .chat-form button:active:not(:disabled) { transform: translateY(-50%) scale(0.95); }
 
 .toast { position: fixed; left: 50%; bottom: 20px; transform: translateX(-50%); z-index: 6; display: flex; align-items: center; gap: 14px;
@@ -185,7 +187,7 @@ button.link:hover:not(:disabled) { background: none; text-decoration: underline;
 .toast .toast-undo { color: #64d2ff; font-weight: 600; font-size: 13px; }
 
 .chips { display: flex; flex-wrap: wrap; gap: 6px; }
-.chip { height: 28px; padding: 0 11px; font-size: 12.5px; font-weight: 500; }
+.chip { height: 28px; padding: 0 12px; font-size: 12.5px; font-weight: 500; border-radius: 14px; }
 
 .empty { margin-top: 36px; text-align: center; display: grid; justify-items: center; gap: 6px; }
 .empty h2 { font-size: 18px; }
@@ -193,7 +195,7 @@ button.link:hover:not(:disabled) { background: none; text-decoration: underline;
 .setup .app-mark.hero { width: 64px; height: 64px; border-radius: 15px; margin-bottom: 6px; box-shadow: 0 8px 24px rgba(28, 76, 214, 0.25); }
 .setup h2 { font-size: 22px; font-weight: 700; letter-spacing: -0.025em; }
 .setup p { max-width: 280px; }
-.setup button { height: 40px; padding: 0 20px; font-size: 14px; margin-top: 6px; }
+.setup button { height: 38px; padding: 0 20px; font-size: 14px; margin-top: 6px; border-radius: 19px; }
 .more { margin-top: 4px; }
 
 /* Motion: short and only when something the person did changes the view. */
@@ -359,7 +361,7 @@ body.full { display: grid; grid-template-columns: 248px minmax(340px, 430px) min
 
 /* @ tags. The ask field holds tagged chips before the text, like tokens in Mail's To field. */
 .chat-form .tag-field { position: relative; flex: 1; min-width: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 4px; min-height: 40px;
-  padding: 4px 70px 4px 6px; border-radius: 11.5px; background: var(--bg-solid); }
+  padding: 4px 70px 4px 6px; border-radius: 13px; background: transparent; }
 .chat-form .tag-field input { flex: 1 1 120px; min-width: 120px; height: 32px; padding: 0 8px; border-radius: 8px; background: transparent; }
 .chat-form .tag-field input:focus { background: transparent; box-shadow: none; }
 .tag-chips { display: contents; }
@@ -472,3 +474,64 @@ body.full.in-settings #overview, body.full.in-settings .reader { display: none !
 #pause svg path { stroke-width: 2.2; }
 #pause.on { color: var(--accent); background: var(--accent-soft); }
 #pause.on svg path { fill: currentColor; stroke-linejoin: round; }
+
+/* A command from Ask: what Morrow will do, waiting for Confirm. */
+.act-card { justify-self: start; width: min(100%, 360px); display: grid; gap: 8px; background: var(--card); padding: 11px 13px; border-radius: 14px;
+  box-shadow: inset 0 0 0 0.5px var(--hair), 0 1px 3px rgba(0,0,0,0.06); animation: rise .3s var(--ease) both; }
+.act-title { font-weight: 600; font-size: 13px; }
+.act-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 3px; font-size: 12px; }
+.act-list li { display: grid; grid-template-columns: auto 1fr; gap: 8px; min-width: 0; }
+.act-note { font-size: 12px; }
+.act-buttons { display: flex; align-items: center; gap: 12px; }
+.act-buttons .primary { height: 30px; padding: 0 14px; border-radius: 8px; font-size: 13px; }
+.act-result { font-size: 13px; color: var(--green, #30d158); flex: 1; }
+.act-cancelled, .act-undone { opacity: .75; }
+.turn.still, .act-card.still { animation: none; }
+
+/* ---------- 0.18: the email view, laid out like Apple Mail ---------- */
+/* A toolbar of icon buttons on glass capsules: Archive, Done, Snooze and Move together, Gmail on its own. */
+.detail-nav { gap: 8px; justify-content: flex-start; }
+.nav-gap { flex: 1; }
+.glass { display: inline-flex; align-items: center; gap: 2px; padding: 3px; border-radius: 999px; background: color-mix(in srgb, var(--card) 72%, transparent);
+  -webkit-backdrop-filter: saturate(180%) blur(20px); backdrop-filter: saturate(180%) blur(20px); box-shadow: 0 0 0 0.5px var(--line-strong), 0 1px 3px rgba(0,0,0,0.05); }
+.tb { display: inline-flex; align-items: center; justify-content: center; width: 34px; height: 28px; padding: 0; border-radius: 14px; background: transparent; color: var(--text-2); text-decoration: none; }
+.tb:hover:not(:disabled) { background: var(--fill); color: var(--text); }
+.tb:active:not(:disabled) { background: var(--fill-2); transform: scale(0.95); }
+.tb[aria-expanded="true"] { background: var(--fill); color: var(--text); }
+.tb svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.tools .pop-wrap { display: inline-flex; }
+.detail-nav .glass { height: 34px; box-sizing: border-box; }
+.full .detail-nav .back { display: none; }
+
+/* Who it's from, then the subject. */
+.detail-head { display: flex; align-items: center; gap: 12px; margin-top: 14px; }
+.detail-head .who { flex: 1; min-width: 0; display: grid; gap: 1px; }
+.detail-head .who b { font-size: 14px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.detail-head .who span { font-size: 12.5px; color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.detail-head .when { font-size: 12.5px; color: var(--text-2); white-space: nowrap; }
+.detail-subject { margin-top: 12px; }
+.full .detail-subject { font-size: 24px; }
+.detail-meta #person-rule { margin-left: auto; font-size: 12.5px; }
+
+/* The summary: a quiet gray note with Morrow's sparkle, not a blue banner. */
+.summary-card { position: relative; padding: 12px 14px 12px 40px; border-radius: 12px; background: var(--fill); }
+.summary-card::before { content: ""; position: absolute; left: 14px; top: 14px; width: 16px; height: 16px; background: var(--accent);
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M12 2.5l2.1 5.4 5.4 2.1-5.4 2.1L12 17.5l-2.1-5.4L4.5 10l5.4-2.1z'/%3E%3Cpath d='M19 15l.9 2.1 2.1.9-2.1.9L19 21l-.9-2.1L16 18l2.1-.9z'/%3E%3C/svg%3E") center / contain no-repeat;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M12 2.5l2.1 5.4 5.4 2.1-5.4 2.1L12 17.5l-2.1-5.4L4.5 10l5.4-2.1z'/%3E%3Cpath d='M19 15l.9 2.1 2.1.9-2.1.9L19 21l-.9-2.1L16 18l2.1-.9z'/%3E%3C/svg%3E") center / contain no-repeat; }
+.summary-card .eyebrow { color: var(--text-2); }
+
+/* Menus: a white card with a hairline, the hovered row in blue, like macOS. */
+.pop { border-radius: 10px; padding: 5px; box-shadow: 0 0 0 0.5px var(--line-strong), 0 10px 28px rgba(0,0,0,0.14); }
+.pop-item { height: 30px; border-radius: 6px; font-size: 13px; }
+.pop-label { display: inline-flex; align-items: center; gap: 9px; }
+.move-pop { width: 220px; }
+.move-pop .seg { flex: none; }
+.move-pop .tick { font-size: 13px; }
+.pop-note { font-size: 11.5px; color: var(--text-2); padding: 6px 10px 4px; margin-top: 4px; border-top: 0.5px solid var(--hair); }
+
+/* The mail list in the full view: plain rows like Apple Mail, the open one in soft gray. */
+.full ul.mail { background: transparent; box-shadow: none; border-radius: 0; overflow: visible; }
+.full ul.mail li .open { border-radius: 10px; }
+.full ul.mail li + li::before { left: 26px; right: 10px; }
+.full li.sel .open, .full li.sel .open:hover:not(:disabled) { background: var(--fill); }
+.full li.sel + li::before, .full li:has(+ li.sel)::after { opacity: 0; }

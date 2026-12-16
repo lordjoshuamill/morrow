@@ -1,0 +1,42 @@
+# Builds Morrow-Setup.exe on Windows, since the installer has to be made on Windows itself.
+# The installer and its update files are published as a release here, and Morrow for Windows updates from it.
+name: Windows installer
+on:
+  push:
+    paths: ['desktop/**', 'src/**', 'static/**', '.github/workflows/windows.yml']
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci
+      - run: npm ci
+        working-directory: desktop
+      - run: node build.mjs
+        working-directory: desktop
+      - run: npx electron-builder --win --x64 --config builder.json --publish never
+        working-directory: desktop
+      # Publishes the installer as release v<version>, which installed copies update from.
+      # If the release exists but is missing files (an earlier run stopped halfway), they are added.
+      - name: Publish release
+        shell: bash
+        working-directory: desktop
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          v=$(node -p "require('./build/package.json').version")
+          files="release/Morrow-Setup-$v.exe release/Morrow-Setup-$v.exe.blockmap release/latest.yml"
+          if gh release view "v$v" >/dev/null 2>&1; then
+            have=$(gh release view "v$v" --json assets --jq '.assets[].name')
+            if echo "$have" | grep -qx "Morrow-Setup-$v.exe" && echo "$have" | grep -qx latest.yml; then echo "v$v is already released"; exit 0; fi
+            gh release upload "v$v" $files --clobber
+          else
+            gh release create "v$v" $files --target "$GITHUB_SHA" --title "Morrow $v" \
+              --notes "Morrow for Windows $v. Download Morrow-Setup-$v.exe to install; installed copies update themselves."
+          fi

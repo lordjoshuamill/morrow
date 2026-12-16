@@ -45,10 +45,27 @@
 
       <section id="connect">
         <h2>Gmail</h2>
-        <div class="field">
-          <div class="account-row"><span class="avatar-slot" id="accountAvatarBig"></span><span id="accountLine">Not connected</span></div>
-          <small>Morrow asks Google only to read, label and draft. Nothing leaves this browser except to Google and the AI you pick.</small>
-          <div class="row"><button class="primary" id="connectBtn" type="button">Connect Gmail</button></div>
+        <div class="group">
+          <div class="grow account-hero">
+            <span class="avatar-slot" id="accountAvatarBig"></span>
+            <div class="gt"><b id="accountLine">Not connected</b><small id="accountSub">Connect Gmail so Morrow can start sorting.</small></div>
+            <button class="primary" id="connectBtn" type="button">Connect Gmail</button>
+          </div>
+        </div>
+        <div class="group" id="signInAgain" hidden>
+          <div class="grow">
+            <span class="g-ic warn-ic" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 8v5"/><path d="M12 16.5v.01"/><path d="M10.3 3.9 2.6 17.2A2 2 0 0 0 4.3 20h15.4a2 2 0 0 0 1.7-2.8L13.7 3.9a2 2 0 0 0-3.4 0z"/></svg></span>
+            <div class="gt"><span>Sorting is paused</span><small>Google signed Morrow out. Your mail is safe.</small></div>
+            <button class="primary" id="signInBtn" type="button">Sign In…</button>
+          </div>
+        </div>
+        <div>
+          <div class="group" id="gmailFacts" hidden>
+            <div class="grow"><span class="gt">Status</span><span class="gv" id="gmailStatus"></span></div>
+            <div class="grow"><span class="gt">Morrow can</span><span class="gv">Read, label and draft</span></div>
+            <div class="grow"><span class="gt">Morrow sends email</span><span class="gv">Never</span></div>
+          </div>
+          <p class="gf">Nothing leaves this browser except to Google and the AI you pick.</p>
         </div>
         <details class="advanced">
           <summary>Advanced</summary>
@@ -196,8 +213,8 @@
       <section id="startover">
         <h2>Start over</h2>
         <p class="lead muted">Undo Morrow's sorting if it got things wrong, for example after switching to a better model. Drafts you've edited are always kept.</p>
-        <label class="check"><input type="checkbox" id="so_drafts" checked /> Delete the drafts Morrow wrote that you haven't changed</label>
-        <label class="check"><input type="checkbox" id="so_labels" checked /> Take Morrow's labels off sorted mail and sort it again</label>
+        <label class="check"><input type="checkbox" class="box" id="so_drafts" checked /> Delete the drafts Morrow wrote that you haven't changed</label>
+        <label class="check"><input type="checkbox" class="box" id="so_labels" checked /> Take Morrow's labels off sorted mail and sort it again</label>
         <div class="row"><button type="button" id="startOverBtn">Start over</button><span class="muted small" id="startOverStatus" role="status"></span></div>
       </section>
     </main>
