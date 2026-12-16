@@ -489,6 +489,7 @@ async function renderAccount() {
   $('#accountAvatarBig').replaceChildren(avatarEl(document, { name, email: settings.account, size: 44, photo: settings.profile?.photo }));
   $('#connectBtn').textContent = done ? 'Switch Account…' : 'Connect Gmail';
   $('#connectBtn').classList.toggle('primary', !done);
+  $('#signOutBtn').hidden = !done;
   if (state?.spentToday) $('#spent').textContent = `Spent today: about ${formatUSD(state.spentToday)} on ${plural(state.usedToday, 'email')}.`;
   $('#importLine').textContent = importText(state.import);
 }
@@ -511,6 +512,16 @@ async function init() {
   bindText('instructions', () => settings.instructions.join('\n'), (v) => { settings.instructions = v.split('\n').map((x) => x.trim()).filter(Boolean); });
 
   $('#connectBtn').onclick = (e) => connect(e.currentTarget);
+  $('#signOutBtn').onclick = async (e) => {
+    if (!confirm(`Sign out of ${settings.account}? Morrow stops sorting and forgets this inbox on this computer. Your mail, labels and drafts in Gmail stay as they are.`)) return;
+    e.currentTarget.disabled = true;
+    const res = await send({ type: 'signOut' });
+    e.currentTarget.disabled = false;
+    if (!res?.ok) return toast(res?.error || 'Morrow could not sign out');
+    settings = withDefaults((await chrome.storage.local.get('settings')).settings);
+    await renderAccount();
+    toast('Signed out');
+  };
   $('#signInBtn').onclick = (e) => connect(e.currentTarget);
   $('#learnBtn').onclick = (e) => learn(e.currentTarget);
   $('#importBtn').onclick = (e) => startImport($('#importDays').value, e.currentTarget);
