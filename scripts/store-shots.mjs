@@ -131,6 +131,9 @@ for (const scheme of ['light', 'dark']) {
   await page.locator('#main [data-id="2"]').click();
   await page.locator('.email-body').waitFor();
   await page.waitForTimeout(700);
+  // Let any fade that a late re-render restarted finish, so nothing is caught half drawn.
+  await page.addStyleTag({ content: '*,*::before,*::after{animation:none!important}' });
+  await page.waitForTimeout(200);
   await page.screenshot({ path: `docs/full-view-${scheme}.png` });
 }
 await page.emulateMedia({ colorScheme: 'light' });

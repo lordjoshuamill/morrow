@@ -6,7 +6,13 @@
 </p>
 
 <p align="center"><b>Your Gmail, sorted by morning.</b><br>
-A free Chrome extension that sorts your inbox by what needs you and leaves replies, written in your voice, waiting in your drafts. It never sends anything.</p>
+A free Chrome extension and Windows app that sorts your inbox by what needs you and leaves replies, written in your voice, waiting in your drafts. It never sends anything.</p>
+
+<p align="center">
+  <a href="https://chromewebstore.google.com/detail/morrow/emidhhjdgginefeklmlklcpamdihkaio"><b>Add to Chrome</b></a>
+  &nbsp;·&nbsp;
+  <a href="https://github.com/lordjoshuamill/morrow/releases/latest"><b>Download for Windows</b></a>
+</p>
 
 <p align="center">
   <img src="docs/full-view-light.png" alt="Morrow's full view: mailboxes on the left, the sorted inbox in the middle, an email and its draft reply on the right" width="880">
@@ -21,16 +27,17 @@ A free Chrome extension that sorts your inbox by what needs you and leaves repli
   <tr>
     <td align="center"><sub>The side panel, sorted as mail arrives</sub></td>
     <td align="center"><sub>Read, edit and redo the draft in place</sub></td>
-    <td align="center"><sub>Ask your inbox anything</sub></td>
+    <td align="center"><sub>Ask your inbox anything, or tell it what to do</sub></td>
   </tr>
 </table>
 
 ## Highlights
 
 - **A friendly welcome**: a short, step-by-step setup for Gmail, your AI, your writing style, Google apps and your inbox, then a quick tour.
-
 - **One status for every email**: Needs Reply, To Do, FYI or Promotion, plus Waiting when you wrote last. Smart labels you describe in plain words do the rest.
-- **Drafts in your voice**, saved in the thread for you to review. Tap Shorter, Warmer or Say no politely, or say what to change.
+- **Drafts in your voice**, saved in the thread for you to review. Only mail from people gets one: receipts, newsletters and notices from services don't. Tap Shorter, Warmer or Say no politely, or say what to change.
+- **Ask or tell**: ask what needs you today, or give a command like "archive all promotions" and Morrow does it.
+- **An email view like Apple Mail**: Archive, Done, Snooze and Move in one toolbar, the sender's photo, and a short summary above the email.
 - **A full mail view** with Apple Mail style mailboxes (Today, Drafts ready, Urgent, Snoozed, Newsletters, Done) next to the side panel.
 - **HTML emails** in a locked-down frame. Pictures stay off until you ask, or always load for senders you trust. Pictures attached inside an email show right away.
 - **Snooze, newsletters and quick actions**: snooze to later, clear newsletters in one go, and archive or mark done straight from the list.
@@ -39,12 +46,26 @@ A free Chrome extension that sorts your inbox by what needs you and leaves repli
 - **Pause anything**: pause sorting (new and older mail) and model downloads, then pick up where you left off.
 - **Your Google photo** on your avatar, light and dark looks, and a log you can copy instead of taking screenshots.
 - **Free AI on your own computer** with Ollama (Qwen or Gemma) or Chrome's built-in Gemini Nano. Claude is optional and paid.
+- **Morrow for Windows**: the same app in your tray, so sorting keeps going with Chrome closed. It updates itself.
 
 <p align="center">
   <img src="docs/full-view-dark.png" alt="The full view in dark mode" width="880">
 </p>
 
-## Install
+## Morrow for Windows
+
+<p align="center"><img src="docs/windows-tray.png" alt="Morrow's tray flyout on Windows, showing the next three emails that need you" width="360"></p>
+
+Morrow for Windows puts the same app in the system tray, so your mail keeps getting sorted with Chrome closed.
+
+- **Click the tray icon** for Up next: the emails that need you, urgent first, with Start review and Open Morrow.
+- **Right-click it** for Pause, Start with Windows, Settings and Quit.
+- **Updates install themselves.** When a new version is ready, the tray shows Restart to Update.
+- **One installer.** Download `Morrow-Setup.exe` from the [latest release](https://github.com/lordjoshuamill/morrow/releases/latest) and open it. The app isn't signed yet, so Windows may show "Windows protected your PC": click More info, then Run anyway.
+
+Run one Morrow per Gmail account. If you use both, pause sorting in the Chrome extension while the Windows app sorts. Build and test notes are in [`desktop/README.md`](desktop/README.md).
+
+## Install from source
 
 You need Node 20 or later and Chrome 116 or later.
 
@@ -57,7 +78,9 @@ Then in Chrome open `chrome://extensions`, turn on **Developer mode**, click **L
 
 ## Setup (one click, then a few minutes)
 
-Morrow opens its settings page the first time it runs and walks you through four steps:
+<p align="center"><img src="docs/welcome.png" alt="Morrow's welcome screen for new users" width="640"></p>
+
+Morrow opens a short welcome the first time it runs and walks you through these steps one at a time:
 
 1. **Connect Gmail.** One button. Sign in with Google and allow Morrow to read, label and draft. It can't send.
 2. **Check your AI.** Morrow checks the AI you picked and tells you exactly what to fix:
@@ -68,10 +91,6 @@ Morrow opens its settings page the first time it runs and walks you through four
 4. **Sort your inbox.** Pick how far back to go (7, 30 or 90 days) and Morrow sorts the mail already in your inbox, newest first, about 20 emails a minute. The side panel shows the progress.
 
 Morrow signs in with its own Google OAuth client, so there is no Google Cloud setup. If you'd rather use your own client, open **Advanced** under Gmail in settings: it shows the redirect URI to add to a Web application OAuth client (`https://fnjgbdkicgcibojcohcoolcnlgjmfkmb.chromiumapp.org/` for an unpacked install; the extension ID is fixed by the `key` in `static/manifest.json`). On a Google Workspace account, your admin may need to allow the app.
-
-<p align="center"><img src="docs/welcome.png" alt="Morrow's welcome screen for new users" width="640"></p>
-
-Morrow opens a short welcome the first time it runs. It walks you through these steps one at a time:
 
 <table>
   <tr>
@@ -90,7 +109,7 @@ With Chrome's built-in AI or Ollama, Morrow costs nothing: the Gmail API and the
 
 ## Privacy
 
-- Your settings and keys stay in `chrome.storage.local` in this browser. Morrow has no server.
+- Your settings and keys stay in `chrome.storage.local` in this browser (or, on Windows, in your user folder, with the Google sign-in encrypted by Windows). Morrow has no server.
 - With the free AIs, email text never leaves your computer. With Claude, it goes only to Anthropic's API.
 - Morrow asks Google for `gmail.modify` (read, label, archive when you ask, and save its own drafts) and your basic profile (name and photo for the avatar). Calendar, Contacts and Drive are off until you turn them on, and each is read-only. There is no send code.
 - HTML emails show in a sandboxed frame with no scripts, and nothing loads from outside until you ask for pictures.
@@ -107,7 +126,8 @@ The full policy is in [`store/PRIVACY.md`](store/PRIVACY.md).
 ```bash
 npm test                       # build, then unit tests
 CHROME=/path/to/chrome npm run smoke   # loads dist/ unpacked in Chromium and renders both pages
+cd desktop && npm test        # Windows app: unit tests, then the built app under a virtual screen
 CHROME=/path/to/chrome PROVIDER=chrome npm run e2e   # sort, hand-marked draft, follow-up, import, redraft and the panel (open, edit and save, Ask Morrow, status, archive, inbox chat) in Chromium with Gmail and the AI faked (chrome, ollama or claude)
 ```
 
-Code layout: `src/lib` holds the logic (MIME parsing, prompts for every mode, filters, labels, reply drafts, the sort pass in `run.js`, Waiting and follow-ups in `threads.js`, importing in `importer.js`, panel drafts, saving edits and style learning in `drafts.js`, the panel's email actions, summaries and inbox questions in `inbox.js`, and the panel's testable views in `view.js`), `src/background.js` wires it to Chrome, `src/panel.js` and `src/options.js` are the two pages, and `static/` holds the HTML, CSS, manifest and icons.
+Code layout: `src/lib` holds the logic (MIME parsing, prompts for every mode, filters, labels, reply drafts, the sort pass in `run.js`, Waiting and follow-ups in `threads.js`, importing in `importer.js`, panel drafts, saving edits and style learning in `drafts.js`, the panel's email actions, summaries and inbox questions in `inbox.js`, and the panel's testable views in `view.js`), `src/background.js` wires it to Chrome, `src/panel.js` and `src/options.js` are the two pages, and `static/` holds the HTML, CSS, manifest and icons. `desktop/` wraps the same worker and pages in an Electron tray app for Windows.
