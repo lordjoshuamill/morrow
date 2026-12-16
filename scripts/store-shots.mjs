@@ -75,6 +75,7 @@ await sw.evaluate(({ now }) => {
 }, { now });
 
 const page = await ctx.newPage();
+page.on('pageerror', (e) => console.log('page error:', e.message));
 // The screenshots show the sorted list, so the morning brief counts as already seen today.
 await ctx.addInitScript(() => { const d = new Date(); localStorage.setItem('morrow.briefDay', `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`); });
 const frameAt = async (h, p) => {
@@ -138,11 +139,34 @@ for (const scheme of ['light', 'dark']) {
   await page.waitForTimeout(200);
   await page.screenshot({ path: `docs/full-view-${scheme}.png` });
 }
+// Review: the pop-up that goes through what needs you one email at a time.
+for (const scheme of ['light', 'dark']) {
+  await page.emulateMedia({ colorScheme: scheme });
+  await page.goto(`chrome-extension://${id}/panel.html?view=full#review`);
+  await page.locator('#review .rv-card').waitFor();
+  await page.waitForTimeout(700);
+  await page.addStyleTag({ content: '*,*::before,*::after{animation:none!important}' });
+  await page.waitForTimeout(200);
+  await page.screenshot({ path: `docs/review-${scheme}.png` });
+  if (scheme === 'light') await page.keyboard.press('Escape');
+}
+await page.keyboard.press('?');
+await page.waitForTimeout(300);
+await page.screenshot({ path: '/tmp/review-help.png' });
 await page.emulateMedia({ colorScheme: 'light' });
 await page.setViewportSize({ width: 400, height: 820 });
 await page.goto(`chrome-extension://${id}/panel.html`);
 await page.waitForTimeout(900);
 await page.screenshot({ path: 'docs/side-panel.png' });
+await page.click('#review-btn');
+await page.locator('#review .rv-card').waitFor();
+await page.waitForTimeout(700);
+await page.screenshot({ path: 'docs/review-panel.png' });
+await page.keyboard.press('s');
+await page.waitForTimeout(300);
+await page.screenshot({ path: '/tmp/review-panel-snooze.png' });
+await page.keyboard.press('Escape');
+await page.keyboard.press('Escape');
 await page.locator('#main [data-id="3"]').hover();
 await page.waitForTimeout(300);
 await page.screenshot({ path: '/tmp/side-hover.png' });

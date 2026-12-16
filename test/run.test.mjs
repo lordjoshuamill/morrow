@@ -167,3 +167,46 @@ test('Pause stops a check between emails and skips the drafting extras', async (
   assert.equal(out.paused, true);
   assert.equal(out.results.length, 2);
 });
+
+test('one draft per thread: a second copy of Morrow, a newer email and a hand-written draft add no more', async () => {
+  // Two copies of Morrow on the same Gmail (the extension and the Windows app) sort the same email.
+  const gmail = fakeGmail([mail('1', { subject: 'Can we meet?', threadId: 'T' })]);
+  const a = await run(gmail, async () => reply('Hi Ada, Thursday works.'));
+  const b = await run(gmail, async () => reply('Hi Ada, how about Thursday?'));
+  assert.equal(gmail.calls.drafts.length, 1, 'the second copy found the first draft');
+  const first = { ...a.state.items[0] };
+  const second = b.state.items[0];
+  assert.equal(second.draftId, first.draftId, 'it shows the draft that is already there');
+  assert.equal(second.draftText, 'Hi Ada, Thursday works.');
+  assert.equal(b.state.drafted.T, first.draftId);
+
+  // A newer email in the thread: Morrow rewrites its own draft in place rather than adding one.
+  gmail.store.push(mail('2', { subject: 'Re: Can we meet?', threadId: 'T', date: NOW - 60e3, body: 'Or Friday?' }));
+  const c = await run(gmail, async () => reply('Friday is fine too.'), { state: a.state });
+  assert.equal(gmail.calls.drafts.length, 1);
+  assert.equal(gmail.calls.updated.at(-1).id, first.draftId);
+  assert.match(b64urlToString(gmail.calls.updated.at(-1).raw), /In-Reply-To: <2@x>/);
+  const newer = c.state.items.find((i) => i.id === '2');
+  const older = c.state.items.find((i) => i.id === '1');
+  assert.equal(newer.draftId, first.draftId);
+  assert.equal(older.draftId, '', 'the older email lets go of the draft');
+  assert.equal(gmail.draftText[first.draftId], 'Friday is fine too.');
+
+  // The user edited that draft: a newer email leaves their words alone and writes no second draft.
+  newer.userEdited = true;
+  gmail.store.push(mail('3', { subject: 'Re: Can we meet?', threadId: 'T', date: NOW - 30e3, body: 'Or Monday?' }));
+  const updates = gmail.calls.updated.length;
+  const d = await run(gmail, async () => reply('Monday works.'), { state: c.state });
+  assert.equal(gmail.calls.drafts.length, 1);
+  assert.equal(gmail.calls.updated.length, updates);
+  assert.equal(d.state.items.find((i) => i.id === '3').draftId, first.draftId);
+  assert.equal(gmail.draftText[first.draftId], 'Friday is fine too.');
+});
+
+test('a thread with a draft Morrow cannot find writes no second one', async () => {
+  const gmail = fakeGmail([mail('1', { subject: 'Hi', threadId: 'T' }), { ...mail('hand', { threadId: 'T' }), labelIds: ['DRAFT'] }]);
+  gmail.listDrafts = async () => [];
+  const { state } = await run(gmail, async () => reply());
+  assert.equal(gmail.calls.drafts.length, 0);
+  assert.equal(state.items.find((i) => i.id === '1').draftId, '');
+});

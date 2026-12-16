@@ -7,6 +7,7 @@ import { avatarEl, displayName, senderDomain, isCompanySender } from './lib/avat
 import { makeLogger, catchUncaught } from './lib/log.js';
 import { makeEl, relTime, statusOf, groupItems, boxItems, EXTRA_BOXES, emailView, answerView, STATUS_NAMES, DAY } from './lib/view.js';
 import { snoozeChoices } from './lib/snooze.js';
+import { reviewQueue, reviewPosition, nextIndex, stillOpen, REVIEW_KEYS } from './lib/review.js';
 import { newsletterSenders, unsubscribeCompose } from './lib/newsletters.js';
 import { briefData, briefDue, greeting } from './lib/brief.js';
 import { appOn } from './lib/auth.js';
@@ -789,6 +790,7 @@ function briefCard(groups, now, dismissable) {
       dismissable ? el('button', { type: 'button', class: 'icon-btn close', 'aria-label': 'Hide for today', title: 'Hide for today', onclick: dismissBrief }, '×') : null),
     line ? el('p', { class: 'brief-line' }, line) : null,
     el('div', { class: 'stats' }, stat(b.needsYou, 'need you', 'needs_reply'), stat(b.drafts, b.drafts === 1 ? 'draft ready' : 'drafts ready', 'drafts'), stat(b.urgent, 'urgent', 'urgent')),
+    rvCount() ? el('button', { type: 'button', class: 'primary brief-review', id: 'brief-review', onclick: startReview }, 'Start review', el('kbd', {}, 'V')) : null,
     // On top of the inbox the list below already shows the mail, so the card stays short there.
     dismissable ? null : tops.length ? el('ul', { class: 'mail brief-top' }, tops.map(row)) : el('p', { class: 'muted small' }, 'Nothing needs you right now.'),
     extras.length ? el('p', { class: 'muted small brief-more' }, extras.join(' ')) : null,
@@ -840,6 +842,7 @@ function tourStops() {
     { sel: '#main', title: 'Your inbox, sorted', text: 'Mail that needs you comes first, then To do, Waiting and FYI. Press j and k to move through it, and e to archive.' },
     FULL && { sel: '#sidebar', title: 'Mailboxes', text: 'Jump to Needs reply, Drafts ready, Snoozed, Newsletters and your own labels.' },
     firstRow && { node: firstRow, title: 'Open an email', text: 'You’ll see a short summary and the draft reply. Tap Shorter or Warmer, or say what to change. Morrow never sends anything.' },
+    { sel: '#review-btn', title: 'Review one by one', text: 'Go through what needs you one email at a time: keep the draft, mark it done, archive or snooze, each with one key. Press v to start, and ? inside for every key.' },
     { sel: '#ask-form', title: 'Ask or tell Morrow', text: 'Ask what needs you today, or say “archive all promotions”. Type @ to tag people, emails and files.' },
     { sel: '#pause', title: 'Pause and Settings', text: `Pause stops sorting until you resume. Your photo opens Settings, where you can change your AI or replay this tour.${globalThis.chrome?.morrowDesktop ? ' Morrow also waits in your tray by the clock.' : ''}` },
   ].filter(Boolean);
@@ -911,6 +914,328 @@ function endTour(done) {
   removeEventListener('resize', placeTour);
   removeEventListener('keydown', tourKeys, true);
   if (done && !ui.settings.tourDone) patchSettings({ tourDone: true });
+}
+
+// ---------- Review: one email at a time ----------
+
+// A pop-up that walks through what needs you, one email at a time, with a key for each step.
+// It opens from the Review button, from the day card, with v, or from the Windows tray.
+const rv = { open: false, node: null, queue: [], i: 0, handled: new Map(), undo: [], email: null, showEmail: false, loading: false, busy: '', menu: '', help: false, dirty: false };
+const rvItem = () => itemById(rv.queue[rv.i]);
+const rvCount = () => reviewQueue({ ...ui.state, items: items() }).length;
+
+function startReview() {
+  if (!ready()) return;
+  if (rv.open) return rv.node?.querySelector('#review')?.focus({ preventScroll: true });
+  endTour(false);
+  closeSheet();
+  closePop();
+  if (ui.view) { stashEdit(); back(); }
+  Object.assign(rv, { open: true, queue: reviewQueue({ ...ui.state, items: items() }), i: 0, handled: new Map(), undo: [], help: false, menu: '' });
+  rv.node = el('div', { class: 'review-back', onclick: (e) => { if (e.target === rv.node) endReview(); } },
+    el('div', { class: 'review', id: 'review', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'review-title', tabindex: '-1' }));
+  document.body.append(rv.node);
+  document.body.classList.add('in-review');
+  addEventListener('keydown', reviewKeys, true);
+  rvGo(nextIndex(rv.queue, 0, 1, itemById, rv.handled));
+}
+
+function endReview() {
+  if (!rv.open) return;
+  rvStash();
+  rv.open = false;
+  rv.node?.remove();
+  rv.node = null;
+  document.body.classList.remove('in-review');
+  removeEventListener('keydown', reviewKeys, true);
+  rerender();
+  $('#review-btn')?.focus();
+}
+
+// Keep what you typed in the draft, so moving on doesn't lose it.
+function rvStash() {
+  const t = $('#rv-draft');
+  const id = rv.queue[rv.i];
+  if (t && id && rv.dirty) ui.edits.set(id, t.value);
+}
+
+async function rvGo(i) {
+  rvStash();
+  rv.i = Math.max(0, Math.min(i, rv.queue.length));
+  Object.assign(rv, { email: null, showEmail: false, loading: false, busy: '', menu: '', dirty: false });
+  const id = rv.queue[rv.i];
+  if (id) {
+    rv.dirty = ui.edits.has(id);
+    ui.opened.add(id);
+  }
+  renderReview();
+  rv.node?.querySelector('#review')?.focus({ preventScroll: true });
+}
+const rvNext = () => rvGo(nextIndex(rv.queue, rv.i + 1, 1, itemById, rv.handled));
+function rvBack() {
+  const i = nextIndex(rv.queue, rv.i - 1, -1, itemById, rv.handled);
+  if (i >= 0) rvGo(i);
+}
+
+function renderReview() {
+  if (!rv.open || !rv.node) return;
+  const box = rv.node.querySelector('#review');
+  const pos = reviewPosition(rv.queue, rv.i, itemById, new Set(rv.handled.keys()));
+  const item = rvItem();
+  const head = el('header', { class: 'rv-head' },
+    el('div', { class: 'rv-title' },
+      el('h2', { id: 'review-title' }, 'Review'),
+      el('span', { class: 'rv-pos muted', id: 'rv-pos' }, item ? `${pos.at} of ${pos.of} · ${plural(pos.left, 'left', 'left')}` : '')),
+    el('button', { type: 'button', class: 'icon-btn', id: 'rv-help', title: 'All shortcuts (?)', 'aria-label': 'All shortcuts', 'aria-pressed': String(rv.help), onclick: () => { rv.help = !rv.help; renderReview(); } }, '?'),
+    el('button', { type: 'button', class: 'icon-btn', id: 'rv-close', title: 'Leave (Esc)', 'aria-label': 'Leave review', onclick: endReview }, '×'));
+  const bar = el('div', { class: 'rv-bar', 'aria-hidden': 'true' }, el('i', { style: `width:${rv.queue.length ? Math.round((Math.min(rv.i, rv.queue.length) / rv.queue.length) * 100) : 100}%` }));
+  if (rv.help) {
+    box.replaceChildren(head, bar, el('div', { class: 'rv-help' },
+      el('p', { class: 'muted small' }, 'Keys work anywhere in Review, except while you type in the draft. There, Ctrl and Enter keeps the draft and moves on, and Esc stops typing.'),
+      el('dl', {}, REVIEW_KEYS.map(([k, words]) => [el('dt', {}, el('kbd', {}, k)), el('dd', {}, words)]))));
+    return;
+  }
+  if (!item) {
+    const handled = [...rv.handled.values()];
+    const n = (what) => handled.filter((h) => h === what).length;
+    const parts = [n('done') && `${n('done')} done`, n('archived') && `${n('archived')} archived`, n('snoozed') && `${n('snoozed')} snoozed`, n('moved') && `${n('moved')} moved`].filter(Boolean);
+    box.replaceChildren(head, bar, el('div', { class: 'rv-end' },
+      el('img', { class: 'app-mark', src: 'icons/icon128.png', width: '56', height: '56', alt: '' }),
+      el('h3', {}, rv.queue.length ? 'You’re all caught up' : 'Nothing needs you'),
+      el('p', { class: 'muted' }, rv.queue.length ? (parts.length ? `${parts.join(', ')}. Nice work.` : 'You went through everything.') : 'No replies or to-dos are waiting. New ones show up here after the next check.'),
+      el('div', { class: 'rv-end-actions' },
+        rv.undo.length ? el('button', { type: 'button', id: 'rv-end-undo', onclick: rvUndo }, 'Undo last') : null,
+        rv.queue.length ? el('button', { type: 'button', id: 'rv-again', onclick: () => rvGo(nextIndex(rv.queue, 0, 1, itemById, rv.handled)) }, 'Go through again') : null,
+        el('button', { type: 'button', class: 'primary', id: 'rv-finish', onclick: endReview }, 'Close'))));
+    box.querySelector('#rv-finish').focus({ preventScroll: true });
+    return;
+  }
+  const handled = rv.handled.get(item.id);
+  const when = item.date || item.at;
+  const status = statusOf(item);
+  const card = el('article', { class: 'rv-card', 'aria-label': item.subject || 'Email' },
+    el('div', { class: 'rv-from' },
+      avatarEl(document, { name: item.from || item.fromEmail, email: item.fromEmail, size: 40, logo: logoFor(item) }),
+      el('div', { class: 'who' }, el('b', {}, item.from || item.fromEmail || 'Unknown sender'), el('span', { class: 'muted small' }, item.fromEmail || '')),
+      el('span', { class: 'rv-tags' },
+        item.priority === 'urgent' ? chip('Urgent', 'var(--red, #ff453a)') : null,
+        chip(STATUS_NAMES[status] || status, colorOf(status)),
+        el('span', { class: 'muted small', title: when ? new Date(when).toLocaleString() : '' }, relTime(when)))),
+    el('h3', { class: 'rv-subject' }, item.subject || '(no subject)'),
+    handled ? el('p', { class: 'rv-handled' }, `${{ done: 'Marked done', archived: 'Archived', snoozed: 'Snoozed', moved: 'Moved' }[handled]}. Press Z to undo.`) : null,
+    item.summary ? el('p', { class: 'rv-summary' }, item.summary) : null,
+    rvEmailPart(item),
+    rvDraftPart(item));
+  const upNext = rv.queue.slice(rv.i + 1).map(itemById).filter((i) => i && (rv.handled.has(i.id) ? false : stillOpen(i))).slice(0, 3);
+  box.replaceChildren(head, bar,
+    el('div', { class: 'rv-scroll' }, card,
+      upNext.length ? el('section', { class: 'rv-next', 'aria-label': 'Up next' },
+        el('p', { class: 'eyebrow' }, 'Up next'),
+        el('ul', {}, upNext.map((n) => el('li', {}, el('b', {}, n.from || n.fromEmail || 'Unknown'), el('span', { class: 'muted' }, n.subject || '(no subject)'))))) : null),
+    rvFoot(item));
+}
+
+// The email itself, as text. It loads only when asked for, so moving on stays quick.
+function rvEmailPart(item) {
+  const toggle = el('button', { type: 'button', class: 'link', id: 'rv-show', 'aria-expanded': String(rv.showEmail), onclick: rvToggleEmail }, rv.showEmail ? 'Hide the email' : 'Show the whole email', el('kbd', {}, 'V'));
+  if (!rv.showEmail) return el('div', { class: 'rv-email' }, toggle);
+  const body = rv.loading ? el('p', { class: 'muted small' }, 'Loading the email…')
+    : rv.email?.error ? el('p', { class: 'muted small' }, rv.email.error)
+      : rv.email ? emailView(document, rv.email) : null;
+  return el('div', { class: 'rv-email open' }, toggle, body);
+}
+async function rvToggleEmail() {
+  rv.showEmail = !rv.showEmail;
+  const id = rv.queue[rv.i];
+  if (rv.showEmail && !rv.email) {
+    rv.loading = true;
+    renderReview();
+    const res = await send({ type: 'openEmail', id });
+    if (!rv.open || rv.queue[rv.i] !== id) return;
+    rv.loading = false;
+    rv.email = res?.ok ? res.email : { error: res?.error || 'Morrow could not load this email' };
+  }
+  renderReview();
+}
+
+function rvDraftPart(item) {
+  const busy = !!rv.busy;
+  const hasDraft = !!(item.draftId || item.draftText);
+  const ask = el('input', { id: 'rv-ask', placeholder: hasDraft ? 'Tell Morrow how to change it' : 'Tell Morrow what to say', 'aria-label': 'Tell Morrow how to write the reply', maxlength: '300', autocomplete: 'off', disabled: busy || undefined });
+  const form = el('form', { class: 'rv-ask' }, ask, el('button', { type: 'submit', class: 'primary small', disabled: busy || undefined }, hasDraft ? 'Rewrite' : 'Write'));
+  form.onsubmit = (e) => {
+    e.preventDefault();
+    const words = ask.value.trim();
+    if (hasDraft) { if (words) rvRewrite(words); } else rvWrite(words);
+  };
+  const chips = el('div', { class: 'chips' }, hasDraft
+    ? QUICK.map(([label, instruction]) => el('button', { type: 'button', class: 'chip', disabled: busy || undefined, onclick: () => rvRewrite(instruction) }, label))
+    : el('button', { type: 'button', class: 'chip', disabled: busy || undefined, onclick: () => rvWrite('') }, busy ? 'Writing…' : 'Write a reply'));
+  const parts = [el('div', { class: 'rv-draft-head' }, el('p', { class: 'eyebrow' }, 'Draft reply'),
+    el('span', { class: 'muted small', id: 'rv-save' }, busy ? 'Writing…' : rv.busy === '' && rv.dirty ? 'Not saved yet' : hasDraft ? 'In Gmail. Morrow never sends.' : ''))];
+  if (hasDraft) {
+    const text = el('textarea', { id: 'rv-draft', rows: '6', 'aria-label': 'Draft reply text', spellcheck: 'true', disabled: busy || undefined });
+    text.value = ui.edits.get(item.id) ?? item.draftText ?? '';
+    text.addEventListener('input', () => {
+      rv.dirty = true;
+      ui.edits.set(item.id, text.value);
+      const s = $('#rv-save');
+      if (s) s.textContent = 'Not saved yet';
+    });
+    parts.push(text);
+  } else if (!busy) parts.push(el('p', { class: 'muted small' }, 'No draft yet. Write one, or tell Morrow what to say.'));
+  parts.push(chips, form);
+  return el('section', { class: `rv-draft${busy ? ' busy' : ''}`, 'aria-label': 'Draft reply' }, parts);
+}
+
+async function rvCall(msg, okText) {
+  const id = rv.queue[rv.i];
+  rv.busy = msg.type;
+  renderReview();
+  const res = await send(msg);
+  if (!rv.open) return;
+  rv.busy = '';
+  if (res?.ok) {
+    ui.edits.delete(id);
+    rv.dirty = false;
+    toast(okText);
+    await load();
+  } else toast(res?.error || 'Morrow could not do that');
+  if (rv.queue[rv.i] === id) renderReview();
+}
+const rvRewrite = (instruction) => rvCall({ type: 'redraft', id: rv.queue[rv.i], instruction, previous: $('#rv-draft')?.value }, 'New draft saved to Gmail');
+const rvWrite = (words) => rvCall(words ? { type: 'redraft', id: rv.queue[rv.i], instruction: words } : { type: 'draftReply', id: rv.queue[rv.i] }, 'Draft saved to Gmail');
+
+// Save what was typed in the draft before moving on. Says so if Gmail said no.
+async function rvSaveTyped() {
+  const t = $('#rv-draft');
+  const id = rv.queue[rv.i];
+  if (!t || !rv.dirty || !id) return true;
+  const res = await send({ type: 'saveDraft', id, text: t.value });
+  if (!res?.ok) { toast(res?.error || 'Morrow could not save the draft'); return false; }
+  ui.edits.delete(id);
+  rv.dirty = false;
+  return true;
+}
+
+// Each step changes Gmail the same way the buttons elsewhere do, then moves on. Z puts it back.
+async function rvAct(kind, run, undo, words) {
+  const item = rvItem();
+  if (!item || rv.busy) return;
+  const i = rv.i;
+  rv.handled.set(item.id, kind);
+  rv.undo.push({ id: item.id, i, undo });
+  rvNext();
+  const res = await act(run.type, item.id, run.patch, { toastText: words, undo: rvUndo, extra: run.extra });
+  if (!res?.ok) rv.handled.delete(item.id);
+  if (rv.open) renderReview();
+}
+const rvDone = () => rvAct('done', { type: 'markDone', patch: { done: true, archived: true } }, (id) => act('unarchive', id, { done: false, archived: false }), 'Marked done');
+const rvArchive = () => rvAct('archived', { type: 'archive', patch: { archived: true } }, (id) => act('unarchive', id, { archived: false }), 'Archived');
+function rvSnooze(choice) {
+  rvAct('snoozed', { type: 'snooze', patch: { snoozedUntil: choice.at }, extra: { until: choice.at } }, (id) => act('unsnooze', id, { snoozedUntil: 0 }), `Snoozed until ${wakeWords(choice.at).replace(/^Today, /, '')}`);
+}
+function rvMove(status) {
+  const item = rvItem();
+  if (!item) return;
+  const prev = statusOf(item);
+  if (prev === status) { rv.menu = ''; return renderReview(); }
+  rvAct('moved', { type: 'setStatus', patch: { status, done: false } }, (id) => act('setStatus', id, { status: prev }), `Moved to ${STATUS_NAMES[status]}`);
+}
+async function rvKeep() {
+  if (rv.busy) return;
+  if (await rvSaveTyped()) rvNext();
+}
+async function rvUndo() {
+  const last = rv.undo.pop();
+  if (!last) return toast('Nothing to undo');
+  hideToast();
+  rv.handled.delete(last.id);
+  rvGo(last.i);
+  await last.undo(last.id);
+  if (rv.open) renderReview();
+}
+
+function rvFoot(item) {
+  const key = (k, words, onclick, id, cls = '') => el('button', { type: 'button', class: `rv-key ${cls}`, id, onclick, disabled: rv.busy ? true : undefined }, el('kbd', {}, k), words);
+  if (rv.menu === 'snooze') {
+    return el('footer', { class: 'rv-foot rv-menu', role: 'group', 'aria-label': 'Snooze until' },
+      el('span', { class: 'muted small' }, 'Snooze until'),
+      snoozeChoices().map((c, n) => key(String(n + 1), c.label, () => rvSnooze(c), `rv-snooze-${c.key}`)),
+      key('Esc', 'Cancel', () => { rv.menu = ''; renderReview(); }, 'rv-menu-cancel', 'quiet'));
+  }
+  if (rv.menu === 'move') {
+    const now = statusOf(item);
+    return el('footer', { class: 'rv-foot rv-menu', role: 'group', 'aria-label': 'Move to' },
+      el('span', { class: 'muted small' }, 'Move to'),
+      STATUS_CHOICES.map((st, n) => key(String(n + 1), STATUS_NAMES[st], () => rvMove(st), `rv-move-${st}`, now === st ? 'on' : '')),
+      key('Esc', 'Cancel', () => { rv.menu = ''; renderReview(); }, 'rv-menu-cancel', 'quiet'));
+  }
+  return el('footer', { class: 'rv-foot', role: 'toolbar', 'aria-label': 'Review actions' },
+    key('K', 'Back', rvBack, 'rv-back', 'quiet'),
+    key('J', 'Skip', rvNext, 'rv-skip', 'quiet'),
+    el('span', { class: 'rv-gap' }),
+    el('a', { class: 'rv-key quiet', id: 'rv-gmail', href: threadLink(item.threadId, ui.settings.account), target: '_blank', rel: 'noopener' }, el('kbd', {}, 'O'), 'Gmail'),
+    key('M', 'Move', () => { rv.menu = 'move'; renderReview(); }, 'rv-move'),
+    key('S', 'Snooze', () => { rv.menu = 'snooze'; renderReview(); }, 'rv-snooze'),
+    key('E', 'Archive', rvArchive, 'rv-archive'),
+    key('D', 'Done', rvDone, 'rv-done'),
+    key('⏎', item.draftId || item.draftText ? 'Keep draft' : 'Next', rvKeep, 'rv-keep', 'primary'));
+}
+
+function reviewKeys(e) {
+  if (!rv.open) return;
+  // Settings and the welcome sit above Review: leave their keys alone.
+  if (ui.place === 'settings' || document.body.classList.contains('in-welcome') || document.querySelector('.sheet-back')) return;
+  const t = e.target;
+  const typing = t instanceof HTMLElement && (t.matches('input, textarea, select') || t.isContentEditable);
+  e.stopPropagation();
+  if (typing) {
+    if (e.key === 'Escape') { e.preventDefault(); t.blur(); rv.node.querySelector('#review').focus({ preventScroll: true }); }
+    else if (e.key === 'Enter' && (e.metaKey || e.ctrlKey) && t.id === 'rv-draft') { e.preventDefault(); rvKeep(); }
+    return;
+  }
+  if (e.metaKey || e.ctrlKey || e.altKey) return;
+  const k = e.key.length === 1 ? e.key.toLowerCase() : e.key;
+  if (k === 'Escape') {
+    e.preventDefault();
+    if (rv.menu) { rv.menu = ''; return renderReview(); }
+    if (rv.help) { rv.help = false; return renderReview(); }
+    return endReview();
+  }
+  if (k === '?') { e.preventDefault(); rv.help = !rv.help; return renderReview(); }
+  if (rv.help || !rvItem()) {
+    if (k === 'z') { e.preventDefault(); rvUndo(); }
+    return;
+  }
+  if (rv.menu && /^[1-9]$/.test(k)) {
+    e.preventDefault();
+    const n = Number(k) - 1;
+    if (rv.menu === 'snooze') { const c = snoozeChoices()[n]; if (c) rvSnooze(c); }
+    else if (STATUS_CHOICES[n]) rvMove(STATUS_CHOICES[n]);
+    return;
+  }
+  // Enter on a focused button presses that button, as usual.
+  if (k === 'Enter' && t instanceof HTMLElement && t.matches('button, a')) return;
+  const run = {
+    Enter: rvKeep, d: rvDone, e: rvArchive, j: rvNext, ArrowRight: rvNext, k: rvBack, ArrowLeft: rvBack, z: rvUndo, v: rvToggleEmail,
+    s: () => { rv.menu = rv.menu === 'snooze' ? '' : 'snooze'; renderReview(); },
+    m: () => { rv.menu = rv.menu === 'move' ? '' : 'move'; renderReview(); },
+    o: () => $('#rv-gmail')?.click(),
+    r: () => $('#rv-ask')?.focus(),
+  }[k];
+  if (run) { e.preventDefault(); run(); }
+}
+
+// The Review button shows how many emails wait, and is quiet when none do.
+function renderReviewButton() {
+  const b = $('#review-btn');
+  if (!b) return;
+  const n = ready() ? rvCount() : 0;
+  b.hidden = !ready();
+  b.querySelector('.count').textContent = n ? String(n) : '';
+  b.classList.toggle('empty', !n);
+  b.title = n ? `Review ${plural(n, 'email')} one by one (v)` : 'Review: nothing needs you (v)';
 }
 
 // ---------- Newsletters ----------
@@ -1395,6 +1720,16 @@ async function load() {
 
 function rerender() {
   renderSortButton();
+  renderReviewButton();
+  if (rv.open) {
+    // Leave Review alone while someone types in it.
+    const a = document.activeElement;
+    if (!rv.dirty && !(a && rv.node?.contains(a) && a.matches('input, textarea'))) {
+      const had = rv.node?.contains(a);
+      renderReview();
+      if (had && !rv.node.contains(document.activeElement)) rv.node.querySelector('#review')?.focus({ preventScroll: true });
+    }
+  }
   if (ui.view) {
     if (!itemById(ui.view.id)) return back();
     // Keep an open snooze menu where it is.
@@ -1536,6 +1871,9 @@ document.addEventListener('keydown', (e) => {
   } else if (e.key === 'r') {
     e.preventDefault();
     $('#ask-input').focus();
+  } else if (e.key === 'v') {
+    e.preventDefault();
+    startReview();
   }
 });
 
@@ -1557,6 +1895,7 @@ $('#search').addEventListener('input', (e) => {
 });
 
 $('#settings').onclick = () => (ui.place === 'settings' ? closeSettings() : openSettings());
+$('#review-btn').onclick = startReview;
 $('#pause').onclick = () => setPaused(!ui.settings.paused);
 $('#today').onclick = () => {
   if (ui.view) back();
@@ -1823,6 +2162,13 @@ const openFull = (hash = '') => openApp(hash);
 function followHash() {
   const h = decodeURIComponent(location.hash.slice(1));
   if (h === 'welcome') openWelcome();
+  else if (h === 'review') {
+    // The Windows tray's Start review opens the one-by-one review.
+    closeSettings();
+    history.replaceState(null, '', location.pathname + location.search);
+    if (ready()) startReview();
+    else pick('needs_reply');
+  }
   else if (h === 'tour') { history.replaceState(null, '', location.pathname + location.search); setTimeout(startTour, 400); }
   else if (h.startsWith('settings')) openSettings(h.split('/')[1] || 'connect');
   else if (h.startsWith('box=')) {
@@ -1855,7 +2201,9 @@ function layoutFull() {
   const rail = el('aside', { class: 'rail', 'aria-label': 'Mailboxes' });
   const sidebar = el('nav', { id: 'sidebar', class: 'sidebar', 'aria-label': 'Mailboxes' });
   sidebar.addEventListener('keydown', sidebarKeys, true);
-  rail.append($('.top'), $('.day'), sidebar);
+  // Review gets a wide button of its own under the day card, where it's easy to find.
+  $('#review-btn').querySelector('.label').textContent = 'Start review';
+  rail.append($('.top'), $('.day'), $('#review-btn'), sidebar);
   $('#tools').before(el('header', { id: 'list-head', class: 'list-head' }));
   $('#overview').append($('#chat'));
   const reader = el('section', { class: 'reader', 'aria-label': 'Reading pane' },

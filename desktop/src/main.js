@@ -194,7 +194,7 @@ async function trayMenu() {
     { label: status, enabled: false },
     ...(up ? [{ label: `Restart to Update to ${up.version}`, click: restartToUpdate }] : []),
     { type: 'separator' },
-    { label: 'Start Review', click: () => openApp('#box=needs_reply') },
+    { label: 'Start Review', click: () => openApp('#review') },
     { label: 'Open Morrow', click: () => showMain() },
     { label: 'Sort New Mail Now', enabled: !!s.account && !s.paused, click: () => deliver(chrome.runtime.onMessage, { type: 'sort' }) },
     { type: 'separator' },

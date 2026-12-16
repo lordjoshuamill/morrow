@@ -82,6 +82,9 @@ await ctx.route('https://gmail.googleapis.com/**', async (route) => {
     labels.push(l);
     return json(l);
   }
+  if (p === '/drafts' && req.method() === 'GET') {
+    return json({ drafts: store.filter((m) => m.labelIds.includes('DRAFT')).reverse().map((m) => ({ id: m.id.replace(/^dm-/, ''), message: { id: m.id, threadId: m.threadId } })) });
+  }
   if (p === '/drafts') {
     const b = body();
     const id = `d${hits.drafts.length + 1}`;
@@ -89,7 +92,12 @@ await ctx.route('https://gmail.googleapis.com/**', async (route) => {
     store.push({ id: `dm-${id}`, threadId: b.message.threadId, labelIds: ['DRAFT'], internalDate: String(now), payload: { headers: [] } });
     return json({ id });
   }
-  if (kind === 'drafts' && req.method() === 'DELETE') { hits.deleted.push(id); return route.fulfill({ status: 204, body: '' }); }
+  if (kind === 'drafts' && req.method() === 'DELETE') {
+    hits.deleted.push(id);
+    const i = store.findIndex((m) => m.id === `dm-${id}`);
+    if (i >= 0) store.splice(i, 1);
+    return route.fulfill({ status: 204, body: '' });
+  }
   if (kind === 'drafts' && req.method() === 'PUT') {
     const b = body();
     hits.updated.push({ id, bodyId: b.id, threadId: b.message.threadId, raw: Buffer.from(b.message.raw, 'base64url').toString() });
@@ -300,6 +308,40 @@ await page.waitForFunction(() => !!document.querySelector('#main [data-id="m1"]'
 await page.waitForTimeout(300);
 const undoMove = hits.threadModify.filter((m) => m.id === 't1').at(-1);
 const m1Labels = store.find((m) => m.id === 'm1').labelIds;
+
+// Review: the pop-up goes through what needs you one email at a time, with a key for each step.
+await page.click('#review-btn');
+await page.waitForSelector('#review .rv-card');
+const rv = { count: await page.textContent('#review-btn .count'), pos: await page.textContent('#rv-pos'), first: await page.textContent('.rv-subject') };
+await page.keyboard.press('?');
+rv.help = await page.$$eval('.rv-help dt', (n) => n.length);
+await page.keyboard.press('Escape');
+await page.waitForSelector('#review .rv-card');
+await page.keyboard.press('v');
+await page.waitForSelector('.rv-email .email-body');
+rv.email = (await page.textContent('.rv-email .email-body')).length > 0;
+await page.keyboard.press('j');
+await page.waitForFunction((f) => document.querySelector('.rv-subject')?.textContent !== f, rv.first);
+rv.second = await page.textContent('.rv-subject');
+await page.keyboard.press('k');
+await page.waitForFunction((f) => document.querySelector('.rv-subject')?.textContent === f, rv.first);
+rv.backOk = true;
+const rvItemNow = async () => (await stateNow()).items.find((i) => i.subject === rv.first);
+await page.keyboard.press('d');
+await page.waitForFunction((f) => document.querySelector('.rv-subject')?.textContent !== f, rv.first);
+await page.waitForTimeout(500);
+rv.done = await rvItemNow();
+rv.doneThread = hits.threadModify.filter((m) => m.id === rv.done.threadId).at(-1);
+await page.keyboard.press('z');
+await page.waitForFunction((f) => document.querySelector('.rv-subject')?.textContent === f && !document.querySelector('.rv-handled'), rv.first, { timeout: 15000 });
+await page.waitForTimeout(500);
+rv.undone = await rvItemNow();
+await page.keyboard.press('s');
+rv.snoozeMenu = await page.$$eval('.rv-menu .rv-key', (n) => n.length);
+await page.keyboard.press('Escape');
+await page.keyboard.press('Escape');
+await page.waitForSelector('.review-back', { state: 'detached' });
+rv.closed = true;
 
 // Ask about the inbox, then open the email the answer points to.
 await page.fill('#ask-input', 'what needs me today?');
@@ -655,6 +697,10 @@ const checks = {
   'panel: Summarize and Ask use their own modes': modes.includes('summarize') && modes.includes('ask'),
   'panel: setStatus moves Needs Reply to To Do': statusAfter === 'todo' && statusMove?.addLabelIds.includes(todoId()) && statusMove?.removeLabelIds.includes('JNR'),
   'panel: archive takes the conversation out of the inbox, Undo puts it back': archiveMove?.removeLabelIds.join() === 'INBOX' && archiveMove.addLabelIds.length === 0 && archivedItem.archived === true && undoMove?.addLabelIds.includes('INBOX') && m1Labels.includes('INBOX'),
+  'review: the button counts what needs you and opens the pop-up at 1 of N': Number(rv.count) > 1 && new RegExp(`^1 of ${rv.count} · ${rv.count} left$`).test(rv.pos),
+  'review: ? lists every key, V shows the email, J and K move': rv.help === 13 && rv.email && rv.second !== rv.first && rv.backOk,
+  'review: D marks done in Gmail and moves on; Z puts it back': rv.done?.done === true && (rv.doneThread?.removeLabelIds || []).includes('INBOX') && rv.undone?.done === false && rv.undone?.archived === false,
+  'review: S offers the snooze times, Esc steps back and leaves': rv.snoozeMenu >= 4 && rv.closed,
   'panel: a command in Ask waits for Confirm, runs, and undoes': cmd.title === 'Archive 1 email' && cmd.rows === 1 && cmd.result === 'Archived 1 email.' && cmd.archived && cmd.restored,
   'panel: inbox chat answers with tappable emails, made-up ids dropped': chat.text === 'Tomas is waiting on the final files.' && chat.refs.join() === 'm1' && chat.opened === 'Final files',
   'panel: HTML email shows in a sandbox with no scripts and no pictures until asked': htmlView.sandbox === 'allow-same-origin allow-popups allow-popups-to-escape-sandbox' && htmlView.heading === 'Your parcel is on its way' && htmlView.pixelsBefore === 0 && htmlView.pwned === 0 && htmlView.scripts === 0 && htmlView.links.join() === 'https://shop.example/track|_blank,|_blank' && htmlView.fits,
