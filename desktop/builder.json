@@ -1,0 +1,17 @@
+{
+  "appId": "com.morrow.desktop",
+  "productName": "Morrow",
+  "directories": {
+    "app": "build",
+    "output": "release"
+  },
+  "files": [
+    "**/*"
+  ],
+  "asar": true,
+  "win": {
+    "target": "dir",
+    "icon": "icons/icon256.png",
+    "signAndEditExecutable": false
+  }
+}

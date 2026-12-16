@@ -1,6 +1,6 @@
 // The welcome flow for new users: one short step at a time, in the order a new user needs them.
 // Welcome, Connect Gmail, Choose your AI, Your voice, Google apps, Sort your inbox, then a short tour.
-import { withDefaults, PROVIDERS, MODELS } from './lib/settings.js';
+import { withDefaults, PROVIDERS, MODELS, onDesktop } from './lib/settings.js';
 import { listOllamaModelInfo, pickModel } from './lib/providers/ollama.js';
 import { chromeAIStatus } from './lib/providers/chromeai.js';
 import { avatarEl, displayName } from './lib/avatar.js';
@@ -183,7 +183,7 @@ function aiStep() {
     title('Choose your AI'),
     lead('This is what reads your mail and writes drafts. You can change it any time in Settings.'),
     el('div', { class: 'body' },
-      ['ollama', 'chrome', 'claude'].map(option),
+      ['ollama', 'chrome', 'claude'].filter((id) => id !== 'chrome' || !onDesktop()).map(option),
       settings.provider === 'claude'
         ? el('input', { class: 'key', type: 'password', id: 'anthropicKey', placeholder: 'Paste your Claude API key', autocomplete: 'off', value: settings.anthropicKey || '', onchange: async (e) => { await patch({ anthropicKey: e.target.value.trim() }); checkAI(); } })
         : null,

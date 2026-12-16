@@ -1,0 +1,33 @@
+/* The tray flyout, option B from the designs: the next emails that need you, on frosted glass. */
+html, body { background: transparent; height: 100%; overflow: hidden; user-select: none; }
+body { display: flex; align-items: flex-end; padding: 8px; }
+.fly { width: 100%; display: grid; gap: 12px; padding: 14px; border-radius: 12px;
+  background: rgba(249, 249, 251, 0.94); box-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.16), 0 8px 24px rgba(0, 0, 0, 0.16);
+  animation: up .22s var(--ease) both; }
+@media (prefers-color-scheme: dark) { .fly { background: rgba(36, 36, 38, 0.96); box-shadow: 0 0 0 0.5px rgba(255, 255, 255, 0.12), 0 8px 24px rgba(0, 0, 0, 0.5); } }
+@keyframes up { from { opacity: 0; transform: translateY(8px); } }
+header { display: flex; align-items: center; gap: 10px; }
+header img { border-radius: 7px; }
+.t { flex: 1; min-width: 0; display: grid; gap: 1px; }
+.t b { font-size: 14px; font-weight: 600; }
+.t small { font-size: 12px; color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.more { width: 28px; height: 28px; padding: 0; background: transparent; }
+.more svg { width: 16px; height: 16px; fill: var(--text-2); }
+.label { font-size: 11px; font-weight: 600; color: var(--text-2); margin: 0 0 -6px 4px; }
+.group { background: var(--card); border-radius: 10px; box-shadow: 0 0 0 0.5px var(--hair); overflow: hidden; }
+.group:empty { display: none; }
+.row { width: 100%; height: auto; display: flex; align-items: center; gap: 10px; padding: 9px 12px; border-radius: 0; background: transparent; text-align: left; font-weight: 400; position: relative; }
+.row + .row::before { content: ""; position: absolute; top: 0; left: 52px; right: 0; height: 0.5px; background: var(--hair); }
+.row:hover:not(:disabled) { background: var(--card-hover); }
+.row:active:not(:disabled) { transform: none; background: var(--fill); }
+.av { flex: none; width: 30px; height: 30px; border-radius: 50%; color: #fff; font-size: 11px; font-weight: 600; display: grid; place-items: center; }
+.who { flex: 1; min-width: 0; display: grid; gap: 1px; font-size: 13px; }
+.who b { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.who small { font-size: 12px; color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.st { font-size: 11px; font-weight: 600; white-space: nowrap; }
+.st.urgent { color: var(--red); }
+.st.draft { color: var(--accent); }
+.st.todo { color: var(--orange); }
+.empty { text-align: center; color: var(--text-2); font-size: 13px; padding: 18px 0 8px; }
+footer { display: flex; gap: 8px; }
+footer button { flex: 1; }

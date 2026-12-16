@@ -1,0 +1,110 @@
+// Google sign-in for Morrow for Windows. Chrome's quiet sign-in doesn't exist outside Chrome, so the
+// desktop app uses Google's flow for installed apps: the browser opens once, Google sends a code
+// back to a one-time address on this computer, and Morrow keeps a refresh token so sorting never
+// needs another click. The token is encrypted with Windows' own protection before it is saved.
+import http from 'node:http';
+import crypto from 'node:crypto';
+
+export const TOKEN_URL = 'https://oauth2.googleapis.com/token';
+export const AUTH_URL = 'https://accounts.google.com/o/oauth2/v2/auth';
+
+const b64url = (buf) => Buffer.from(buf).toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+export function pkce() {
+  const verifier = b64url(crypto.randomBytes(48));
+  const challenge = b64url(crypto.createHash('sha256').update(verifier).digest());
+  return { verifier, challenge };
+}
+
+// What the extension's sign-in asked for, read from the address it built.
+export function readRequest(url) {
+  const u = new URL(url);
+  return {
+    scopes: (u.searchParams.get('scope') || '').split(/\s+/).filter(Boolean),
+    loginHint: u.searchParams.get('login_hint') || '',
+  };
+}
+
+// The extension reads tokens from a redirect address. Answer in the same shape.
+export const asRedirect = ({ access_token, expires_in, scope }) =>
+  `http://127.0.0.1/#${new URLSearchParams({ access_token, expires_in: String(expires_in || 3600), scope: scope || '', token_type: 'Bearer' })}`;
+
+export function codeUrl({ clientId, redirectUri, scopes, loginHint, challenge, state }) {
+  const p = new URLSearchParams({
+    client_id: clientId, redirect_uri: redirectUri, response_type: 'code', scope: scopes.join(' '),
+    code_challenge: challenge, code_challenge_method: 'S256', access_type: 'offline',
+    include_granted_scopes: 'true', prompt: 'select_account consent', state,
+  });
+  if (loginHint) p.set('login_hint', loginHint);
+  return `${AUTH_URL}?${p}`;
+}
+
+const page = (title, text) => `<!doctype html><meta charset="utf-8"><title>${title}</title>
+<body style="margin:0;height:100vh;display:grid;place-items:center;background:#f5f5f7;font:15px -apple-system,'Segoe UI Variable Text','Segoe UI',sans-serif;color:#1d1d1f">
+<div style="text-align:center;max-width:420px;padding:24px"><h1 style="font-size:24px;letter-spacing:-.02em;margin:0 0 8px">${title}</h1><p style="margin:0;color:#6e6e73;line-height:1.5">${text}</p></div>`;
+
+// Wait for Google to send the browser back to this computer with a code. Only this one address,
+// with the state Morrow made, is accepted, and the server closes as soon as it has an answer.
+export function waitForCode({ state, timeoutMs = 5 * 60 * 1000 }) {
+  let server;
+  const ready = new Promise((resolve, reject) => {
+    server = http.createServer();
+    server.on('error', reject);
+    server.listen(0, '127.0.0.1', () => resolve(`http://127.0.0.1:${server.address().port}/oauth`));
+  });
+  const code = new Promise((resolve, reject) => {
+    const timer = setTimeout(() => { server.close(); reject(new Error('Sign-in timed out. Try again from Morrow.')); }, timeoutMs);
+    server.on('request', (req, res) => {
+      const u = new URL(req.url, 'http://127.0.0.1');
+      if (u.pathname !== '/oauth') { res.writeHead(404).end(); return; }
+      const err = u.searchParams.get('error');
+      const ok = !err && u.searchParams.get('state') === state && u.searchParams.get('code');
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
+      res.end(ok ? page('You’re signed in', 'You can close this tab and go back to Morrow.') : page('Sign-in didn’t finish', 'Close this tab and try again from Morrow.'));
+      clearTimeout(timer);
+      server.close();
+      if (ok) resolve(u.searchParams.get('code'));
+      else reject(new Error(err === 'access_denied' ? 'access_denied' : err || 'Sign-in was not completed'));
+    });
+  });
+  return { ready, code, close: () => server?.close() };
+}
+
+async function tokenCall(fetchImpl, body) {
+  const res = await fetchImpl(TOKEN_URL, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams(body) });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw Object.assign(new Error(data.error === 'invalid_grant' ? 'Google signed Morrow out' : data.error_description || data.error || `Google answered ${res.status}`), { status: res.status, code: data.error });
+  return data;
+}
+
+// The whole thing, with every outside piece passed in so it can be tested.
+export function makeAuth({ client, store, openExternal, fetchImpl = fetch, now = () => Date.now() }) {
+  const hasAll = (granted, wanted) => wanted.every((s) => granted.includes(s));
+  return {
+    // chrome.identity.launchWebAuthFlow, for the desktop.
+    async launchWebAuthFlow({ url, interactive }) {
+      if (!client?.clientId) throw new Error('This build of Morrow has no Google sign-in set up');
+      const { scopes, loginHint } = readRequest(url);
+      const saved = await store.get();
+      if (!interactive) {
+        if (!saved?.refreshToken || !hasAll(saved.scopes || [], scopes)) throw new Error('interaction_required');
+        const t = await tokenCall(fetchImpl, { client_id: client.clientId, client_secret: client.clientSecret, grant_type: 'refresh_token', refresh_token: saved.refreshToken });
+        return asRedirect({ ...t, scope: t.scope || saved.scopes.join(' ') });
+      }
+      const { verifier, challenge } = pkce();
+      const state = crypto.randomBytes(16).toString('hex');
+      const wait = waitForCode({ state });
+      const redirectUri = await wait.ready;
+      await openExternal(codeUrl({ clientId: client.clientId, redirectUri, scopes, loginHint, challenge, state }));
+      const code = await wait.code;
+      const t = await tokenCall(fetchImpl, { client_id: client.clientId, client_secret: client.clientSecret, grant_type: 'authorization_code', code, code_verifier: verifier, redirect_uri: redirectUri });
+      const granted = (t.scope || scopes.join(' ')).split(/\s+/).filter(Boolean);
+      await store.set({ refreshToken: t.refresh_token || saved?.refreshToken || '', scopes: granted, at: now() });
+      return asRedirect({ ...t, scope: granted.join(' ') });
+    },
+    async signOut() {
+      const saved = await store.get();
+      await store.set(null);
+      if (saved?.refreshToken) await fetchImpl(`https://oauth2.googleapis.com/revoke?token=${encodeURIComponent(saved.refreshToken)}`, { method: 'POST' }).catch(() => {});
+    },
+  };
+}

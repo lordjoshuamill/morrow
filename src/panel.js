@@ -1620,6 +1620,13 @@ function followHash() {
   const h = decodeURIComponent(location.hash.slice(1));
   if (h === 'welcome') openWelcome();
   else if (h.startsWith('settings')) openSettings(h.split('/')[1] || 'connect');
+  else if (h.startsWith('box=')) {
+    // The Windows tray's Start review opens one box, such as Needs Reply.
+    closeSettings();
+    history.replaceState(null, '', location.pathname + location.search);
+    const key = h.slice(4);
+    if (key) { ui.tab = ''; pick(key); }
+  }
   else if (h.startsWith('open=')) {
     const id = h.slice(5);
     closeSettings();

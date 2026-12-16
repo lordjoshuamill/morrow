@@ -1,4 +1,4 @@
-import { withDefaults, MODELS, SWATCHES, PROVIDERS, STATUS_KEYS, VOICE_PRESETS, CHECK_OPTIONS, checkMinutes } from './lib/settings.js';
+import { withDefaults, MODELS, SWATCHES, PROVIDERS, STATUS_KEYS, VOICE_PRESETS, CHECK_OPTIONS, checkMinutes, onDesktop } from './lib/settings.js';
 import { listOllamaModelInfo, pickModel, isSmallModel, SUGGESTED_MODELS, pullOllamaModel } from './lib/providers/ollama.js';
 import { chromeAIStatus, chromeAIOptions } from './lib/providers/chromeai.js';
 import { monthlyEstimate, formatUSD } from './lib/cost.js';
@@ -207,7 +207,7 @@ async function setProvider(id) {
 
 function renderProviders() {
   $('#providerList').replaceChildren(
-    ...Object.entries(PROVIDERS).map(([id, p]) =>
+    ...Object.entries(PROVIDERS).filter(([id]) => id !== 'chrome' || !onDesktop()).map(([id, p]) =>
       el('label', { class: 'model' },
         el('input', { type: 'radio', name: 'provider', value: id, checked: settings.provider === id, onchange: () => setProvider(id) }),
         el('span', {}, el('b', {}, p.name), el('br'), el('span', { class: 'muted' }, p.note)),

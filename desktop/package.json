@@ -1,0 +1,15 @@
+{
+  "name": "morrow-desktop-tools",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node build.mjs",
+    "dist": "node build.mjs && node package-win.mjs",
+    "test": "node --test test/*.test.mjs && node build.mjs --dev && xvfb-run -a node test/smoke.mjs"
+  },
+  "devDependencies": {
+    "electron": "^38.8.6",
+    "electron-builder": "^26.18.0",
+    "resedit": "^2.0.3"
+  }
+}
