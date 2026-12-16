@@ -540,6 +540,13 @@ for (const k of ['calendar', 'contacts', 'drive']) {
   await opts.waitForFunction((k) => /Working/.test(document.querySelector(`#app-state-${k}`)?.textContent || ''), k, { timeout: 15000 });
 }
 apps.auth = await sw.evaluate(() => self.__auth);
+// Clean up drafts: finding is read-only, and the Windows-only sections stay out of the extension.
+const cleanBefore = hits.deleted.length;
+await opts.goto(`chrome-extension://${extId}/options.html?standalone=1#cleanup`);
+await opts.click('#findDrafts');
+await opts.waitForFunction(() => { const t = document.querySelector('#cleanStatus')?.textContent || ''; return t && !/Looking/.test(t); }, null, { timeout: 15000 });
+const clean = { status: await opts.textContent('#cleanStatus'), deleted: hits.deleted.length - cleanBefore, winOnly: await opts.evaluate(() => !!document.querySelector('#updates, #chrome, a[href="#updates"], a[href="#chrome"]')) };
+
 apps.settings = await sw.evaluate(() => chrome.storage.local.get('settings').then((s) => s.settings));
 if (process.env.SHOTS) {
   await opts.setViewportSize({ width: 1100, height: 760 });
@@ -673,6 +680,8 @@ const checks = {
   'google apps: turning one off asks Google nothing and keeps the grant': apps.off.auth === 0 && apps.off.settings.googleApps.calendar === false && apps.off.settings.googleScopes.includes(G.cal),
   'free times: a meeting email gets a draft offering a slot from freeBusy': meeting.ok && meeting.times.length === 3 && meeting.draft === `Hi Lina, ${meeting.times[0]} works for me.` && meeting.freeBusy?.items?.[0]?.id === 'primary' && !!meeting.freeBusy.timeZone,
   'free times: no calendar writes, no Drive contents': gws.writes.length === 0,
+  'clean up drafts: finding reads Gmail and deletes nothing': /^(Found|Nothing to clean up)/.test(clean.status) && clean.deleted === 0,
+  'updates and the Chrome extension section are Windows-only': clean.winOnly === false,
   '@ menu in chat: Contacts person picked with the keyboard, shown as a chip': menu.allHeads.join() === 'People,Emails,Labels,Files,Times' && menu.heads.includes('People') && menu.expanded === 'true' && menu.chip === 'Zed Mwale' && menu.input === '' && menu.closed,
   '@ menu in chat: the ask carries the tagged person, the bubble shows it': /- Person: Zed Mwale <zed@contacts\.example>/.test(menu.sent) && /Calendar event: .*Team standup/.test(menu.sent) === false && menu.qChip.includes('Zed Mwale') && menu.chipsLeft === 0 && menu.escClosed,
   'photos: a sender in Google Contacts shows their own photo in the email view': /lh3\.googleusercontent\.com\/tomas-photo=s80-c$/.test(senderPhoto),

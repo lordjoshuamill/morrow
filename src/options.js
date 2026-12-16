@@ -7,6 +7,8 @@ import { makeLogger, catchUncaught } from './lib/log.js';
 import { GOOGLE_APPS, APP_KEYS, appsGranted } from './lib/auth.js';
 import { APP_ICONS } from './lib/appicons.js';
 import { moveIntoApp } from './lib/app.js';
+import { updateText, runUpdateAction } from './lib/updatetext.js';
+import { EXTENSION_URL } from './lib/links.js';
 
 const log = makeLogger('settings');
 catchUncaught(window, log);
@@ -734,7 +736,89 @@ function bindPull() {
   if (!$('#pullList').children.length) drawPullList([]);
 }
 
-const afterInit = () => { bindStartOver(); bindPull(); bindLogs(); bindEmbed(); };
+// Updates live only in Morrow for Windows: Chrome updates the extension by itself.
+if (!onDesktop()) document.querySelectorAll('[data-desktop]').forEach((n) => n.remove());
+
+function showUpdates(u) {
+  const t = updateText(u || {});
+  $('#updTitle').textContent = t.title;
+  $('#updDetail').textContent = t.detail;
+  $('#updBar').hidden = t.progress == null;
+  $('#updBar').style.setProperty('--p', `${t.progress || 0}%`);
+  $('#updAction').hidden = !t.action && !t.busy;
+  $('#updAction').disabled = !!t.busy;
+  $('#updAction').textContent = t.busy ? (u?.status === 'checking' ? 'Checking…' : 'Downloading…') : t.label || '';
+  $('#updAction').onclick = () => runUpdateAction(t.action);
+  $('#updAlt').hidden = !t.alt;
+  $('#updAlt').textContent = t.altLabel || '';
+  $('#updAlt').onclick = () => runUpdateAction(t.alt);
+}
+
+function bindUpdates() {
+  const get = $('#getExtension');
+  if (get) get.onclick = () => chrome.tabs.create({ url: EXTENSION_URL });
+  const d = globalThis.morrowDesktop;
+  if (!d || !$('#updates')) return;
+  d.onUpdate(showUpdates);
+  d.updateInfo().then(showUpdates);
+  // Opening Updates from the tray's Check for Updates starts a check straight away.
+  addEventListener('hashchange', () => { if (location.hash === '#updates') d.updateInfo().then(showUpdates); });
+}
+
+// Clean up drafts: find first (read-only), then delete only the ones you leave ticked.
+const WHY = { answered: 'You replied', done: 'Marked done', archived: 'Archived', quiet: 'No reply in 2 weeks', gone: 'Email deleted' };
+let cleanFound = [];
+
+function renderClean() {
+  const list = $('#cleanList');
+  list.hidden = !cleanFound.length;
+  $('#cleanActions').hidden = !cleanFound.length;
+  list.replaceChildren(...cleanFound.map((d) => el('label', { class: 'clean-row' },
+    el('input', { type: 'checkbox', class: 'box', checked: d.pick !== false, onchange: (e) => { d.pick = e.target.checked; countClean(); } }),
+    el('span', { class: 'who' }, el('b', {}, d.from || 'Unknown sender'), el('small', {}, d.subject || '(no subject)')),
+    el('span', { class: `why ${d.reason}` }, WHY[d.reason] || 'Not needed'))));
+  countClean();
+}
+
+function countClean() {
+  const n = cleanFound.filter((d) => d.pick !== false).length;
+  $('#deleteDrafts').textContent = n ? `Delete ${plural(n, 'draft')}` : 'Delete drafts';
+  $('#deleteDrafts').disabled = !n;
+  $('#cleanAll').textContent = n === cleanFound.length ? 'Select none' : 'Select all';
+}
+
+function bindCleanup() {
+  $('#findDrafts').onclick = async () => {
+    $('#findDrafts').disabled = true;
+    $('#cleanStatus').textContent = 'Looking through your drafts…';
+    const res = await send({ type: 'findStaleDrafts' }).catch((e) => ({ ok: false, error: String(e?.message || e) }));
+    $('#findDrafts').disabled = false;
+    if (!res?.ok) { $('#cleanStatus').textContent = res?.error || 'Morrow could not read your drafts.'; return; }
+    cleanFound = res.drafts.map((d) => ({ ...d, pick: true }));
+    const edited = res.kept ? ` ${plural(res.kept, 'draft')} you edited ${res.kept === 1 ? 'stays' : 'stay'} as ${res.kept === 1 ? 'it is' : 'they are'}.` : '';
+    $('#cleanStatus').textContent = (cleanFound.length ? `Found ${plural(cleanFound.length, 'draft')} you probably don't need.` : 'Nothing to clean up. Every draft Morrow left is still useful.') + edited;
+    renderClean();
+  };
+  $('#cleanAll').onclick = () => {
+    const all = cleanFound.every((d) => d.pick !== false);
+    cleanFound.forEach((d) => { d.pick = !all; });
+    renderClean();
+  };
+  $('#deleteDrafts').onclick = async () => {
+    const ids = cleanFound.filter((d) => d.pick !== false).map((d) => d.id);
+    if (!ids.length || !confirm(`Delete ${plural(ids.length, 'draft')} from Gmail? This can't be undone.`)) return;
+    $('#deleteDrafts').disabled = true;
+    $('#cleanStatus').textContent = 'Deleting…';
+    const res = await send({ type: 'deleteStaleDrafts', ids }).catch((e) => ({ ok: false, error: String(e?.message || e) }));
+    if (!res?.ok) { $('#cleanStatus').textContent = res?.error || 'Morrow could not delete the drafts.'; countClean(); return; }
+    cleanFound = cleanFound.filter((d) => !ids.includes(d.id));
+    renderClean();
+    $('#cleanStatus').textContent = `Deleted ${plural(res.deleted, 'draft')}.${res.kept ? ` Kept ${plural(res.kept, 'draft')} you edited in the meantime.` : ''}`;
+    toast(`Deleted ${plural(res.deleted, 'draft')}`);
+  };
+}
+
+const afterInit = () => { bindStartOver(); bindPull(); bindLogs(); bindCleanup(); bindUpdates(); bindEmbed(); };
 
 // ---------- Inside the app ----------
 // Settings runs inside Morrow: wide in the full view (the app's left column lists the sections) and

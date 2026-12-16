@@ -75,6 +75,9 @@ function install() {
     onUpdate: update.addListener,
     updateInfo: () => b.invoke('morrow:desktop', { op: 'updateInfo' }),
     restartToUpdate: () => b.invoke('morrow:desktop', { op: 'update' }),
+    checkUpdates: () => b.invoke('morrow:desktop', { op: 'checkUpdates' }),
+    downloadUpdate: () => b.invoke('morrow:desktop', { op: 'downloadUpdate' }),
+    openReleases: () => b.invoke('morrow:desktop', { op: 'releases' }),
   };
 }
 if (contextBridge.executeInMainWorld) contextBridge.executeInMainWorld({ func: install });

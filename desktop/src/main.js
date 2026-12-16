@@ -8,6 +8,7 @@ import { makeChrome, deliver } from './chrome-main.js';
 import { makeAuth, readClientFile } from './oauth.js';
 import { offscreen } from './offscreen.js';
 import electronUpdater from 'electron-updater';
+import { makeUpdates, trayItems, RELEASES_URL, fakeUpdater } from './updates.js';
 const { autoUpdater } = electronUpdater;
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -80,23 +81,21 @@ async function getClient(interactive) {
 }
 const auth = makeAuth({ client: getClient, store: tokenStore, openExternal: (u) => shell.openExternal(u) });
 
-// Updates: the installer's own updater checks this public repo's releases, downloads a newer
-// installer in the background and checks it, then the tray offers Restart to Update.
-let ready = null;
-autoUpdater.autoDownload = true;
-autoUpdater.autoInstallOnAppQuit = true;
-autoUpdater.logger = { info: () => {}, warn: (m) => console.warn(String(m)), error: (m) => console.warn(String(m)), debug: () => {} };
-autoUpdater.on('update-downloaded', (info) => {
-  const notes = typeof info.releaseNotes === 'string' ? info.releaseNotes.replace(/<[^>]+>/g, '').trim().slice(0, 600) : '';
-  ready = { version: info.version, notes };
-  toFrames('morrow:update', ready);
+// Updates: see updates.js. The tray, the tray flyout and the app all show the same state.
+const FAKE_UPDATE = !app.isPackaged && process.env.MORROW_FAKE_UPDATE;
+const updates = makeUpdates({
+  updater: FAKE_UPDATE ? await fakeUpdater(FAKE_UPDATE) : autoUpdater,
+  packaged: app.isPackaged || !!FAKE_UPDATE,
+  current: app.getVersion(),
+  notify: (n) => desktop.notify('morrow-update', n, () => openApp('#settings/updates')),
+  broadcast: (s) => toFrames('morrow:update', s),
 });
-const updater = { ready: () => ready, check: () => autoUpdater.checkForUpdates().catch((e) => console.warn(`Update check failed: ${e.message}`)) };
+autoUpdater.logger = { info: () => {}, warn: (m) => console.warn(String(m)), error: (m) => console.warn(String(m)), debug: () => {} };
 
 function restartToUpdate() {
-  if (!ready) return;
+  if (updates.get().status !== 'ready') return;
   quitting = true;
-  autoUpdater.quitAndInstall(true, true);
+  updates.install();
 }
 
 // Send to every page and every frame in it, so Settings in its frame hears storage changes too.
@@ -197,10 +196,13 @@ async function trayMenu() {
   const state = (await chrome.storage.local.get('state')).state || {};
   const need = (state.items || []).filter((i) => !i.archived && !i.done && ['needs_reply', 'todo'].includes(i.status)).length;
   const status = !s.account ? 'Not connected to Gmail' : s.paused ? 'Sorting is paused' : `Morrow is sorting · ${need} need you`;
-  const up = updater.ready();
+  const doUpdate = { check: () => { openApp('#settings/updates'); updates.check(); }, download: () => updates.download(), install: restartToUpdate };
+  const upItems = trayItems(updates.get()).map(({ label, op, enabled }) => ({ label, enabled: enabled !== false, click: op ? doUpdate[op] : undefined }));
+  // A found update sits at the top; otherwise Check for Updates sits by Settings.
+  const found = ['available', 'downloading', 'ready'].includes(updates.get().status);
   return Menu.buildFromTemplate([
     { label: status, enabled: false },
-    ...(up ? [{ label: `Restart to Update to ${up.version}`, click: restartToUpdate }] : []),
+    ...(found ? upItems : []),
     { type: 'separator' },
     { label: 'Start Review', click: () => openApp('#review') },
     { label: 'Open Morrow', click: () => showMain() },
@@ -210,6 +212,7 @@ async function trayMenu() {
     { label: 'Start with Windows', type: 'checkbox', checked: app.getLoginItemSettings().openAtLogin, click: (i) => app.setLoginItemSettings({ openAtLogin: i.checked, args: ['--hidden'] }) },
     { type: 'separator' },
     { label: 'Settings…', click: () => openApp('#settings') },
+    ...(found ? [] : upItems),
     { label: 'Quit Morrow', click: () => { quitting = true; app.quit(); } },
   ]);
 }
@@ -235,7 +238,10 @@ function ipc() {
     if (op === 'open') { flyout?.hide(); openApp(hash || ''); }
     else if (op === 'hideFlyout') flyout?.hide();
     else if (op === 'update') restartToUpdate();
-    else if (op === 'updateInfo') { const u = updater.ready(); return u ? { version: u.version, notes: u.notes } : null; }
+    else if (op === 'updateInfo') return updates.get();
+    else if (op === 'checkUpdates') return updates.check();
+    else if (op === 'downloadUpdate') return updates.download();
+    else if (op === 'releases') shell.openExternal(RELEASES_URL);
     else if (op === 'menu') tray.popUpContextMenu(await trayMenu());
     else if (op === 'loginItem') return app.getLoginItemSettings().openAtLogin;
     else if (op === 'external' && /^https:\/\//.test(String(url || ''))) shell.openExternal(url);
@@ -266,7 +272,7 @@ app.whenReady().then(async () => {
   else chrome.runtime.onStartup.dispatch();
   if (!hidden && !first) showMain();
   if (app.isPackaged) {
-    setTimeout(() => updater.check(), 60 * 1000);
-    setInterval(() => updater.check(), 6 * 3600 * 1000);
+    setTimeout(() => updates.check(), 30 * 1000);
+    setInterval(() => updates.check(), 4 * 3600 * 1000);
   }
 });

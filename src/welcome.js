@@ -1,6 +1,7 @@
 // The welcome flow for new users: one short step at a time, in the order a new user needs them.
 // Welcome and Gmail, your AI, your voice, how sorting works, Google apps, then a tour of the real app.
 import { withDefaults, PROVIDERS, MODELS, onDesktop } from './lib/settings.js';
+import { EXTENSION_URL } from './lib/links.js';
 import { listOllamaModelInfo, pickModel } from './lib/providers/ollama.js';
 import { chromeAIStatus } from './lib/providers/chromeai.js';
 import { avatarEl, displayName } from './lib/avatar.js';
@@ -43,6 +44,7 @@ const IC = {
   pin: icon('<path d="M9 4h6l-1 6 3 3H7l3-3z"/><path d="M12 13v7"/>'),
   expand: icon('<path d="M14 4h6v6M10 20H4v-6M20 4l-7 7M4 20l7-7"/>'),
   at: icon('<circle cx="12" cy="12" r="4"/><path d="M16 8v5a3 3 0 0 0 6 0v-1a10 10 0 1 0-4 8"/>'),
+  chrome: icon('<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3.5"/><path d="M12 8.5h8.5M8.97 13.75 4.7 6.4M15.03 13.75 10.8 21"/>'),
   keys: icon('<rect x="3" y="6" width="18" height="12" rx="2"/><path d="M7 10h.01M11 10h.01M15 10h.01M8 14h8"/>'),
 };
 
@@ -83,6 +85,8 @@ const STEPS = [
   { id: 'voice', draw: voiceStep, enter: autoLearn },
   { id: 'sort', draw: sortStep },
   { id: 'apps', draw: appsStep },
+  // Morrow for Windows offers the Chrome extension too, for Morrow beside Gmail in Chrome.
+  ...(onDesktop() ? [{ id: 'chrome', draw: chromeStep }] : []),
   { id: 'ready', draw: readyStep, enter: () => patch({ onboarded: true }) },
 ];
 // Old addresses from earlier versions still land on the right step.
@@ -356,6 +360,24 @@ async function toggleApp(key, on) {
   redraw();
 }
 
+// Morrow for Windows only: the same Morrow in Chrome's side panel, right beside Gmail.
+function chromeStep() {
+  const got = !!settings.extensionOffered;
+  const getIt = () => { patch({ extensionOffered: true }); chrome.tabs.create({ url: EXTENSION_URL }); redraw(); };
+  return [
+    tile('t-blue', IC.chrome),
+    title('Add Morrow to Chrome'),
+    lead('Optional. The Chrome extension opens Morrow in Chrome’s side panel, right beside Gmail. It’s free, and you sign in there once with the same Google account.'),
+    el('div', { class: 'body' },
+      el('div', { class: 'chrome-get' },
+        el('button', { type: 'button', class: got ? '' : 'primary', id: 'getExtension', onclick: getIt }, got ? 'Open the Chrome Web Store again' : 'Get it from the Chrome Web Store'),
+        el('p', { class: 'muted small' }, got ? 'Click Add to Chrome there, then come back here.' : 'It opens in your browser. You can also find it later in Settings, under Chrome extension.'))),
+    got ? nav({}) : el('div', { class: 'actions' }, el('div', { class: 'nav' },
+      el('button', { type: 'button', class: 'quiet', id: 'back', onclick: () => go(step - 1, { back: true }) }, 'Back'),
+      el('button', { type: 'button', class: 'quiet', id: 'skip', onclick: () => go(step + 1) }, 'Not now'))),
+  ];
+}
+
 // Ready: the two things you'll use every day, then a short tour of the real app.
 function readyStep() {
   const feat = (cls, svg, head, text, demo) => el('div', { class: 'feat' }, el('span', { class: `ic ${cls}`, html: svg }), el('b', {}, head), el('span', {}, text), demo);
@@ -428,6 +450,7 @@ function stepDone(id) {
   if (id === 'voice') return !!settings.voice?.sample || !!settings.styleSkipped;
   if (id === 'apps') return APP_KEYS.some((k) => settings.googleApps?.[k]);
   if (id === 'sort') return !!state.import;
+  if (id === 'chrome') return !!settings.extensionOffered;
   return false;
 }
 function nextUndone(from) {

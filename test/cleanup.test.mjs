@@ -36,3 +36,58 @@ test('start over takes Morrow labels off and forgets the mail so it is sorted ag
   assert.equal(out.state.processed.length, 0);
   assert.equal(out.state.items.length, 0);
 });
+
+// ---------- Clean up drafts ----------
+import { findStaleDrafts, deleteStaleDrafts } from '../src/lib/cleanup.js';
+import { DAY } from './fake-gmail.mjs';
+
+function withReplyIn(gmail, threadId) {
+  const get = gmail.getThread;
+  const seen = [];
+  gmail.getThread = async (id, f) => {
+    seen.push(id);
+    const t = await get(id, f);
+    if (id === threadId) t.messages.push({ id: 'sent1', threadId, labelIds: ['SENT'], internalDate: String(NOW) });
+    return t;
+  };
+  return seen;
+}
+
+test('clean up finds drafts on threads you answered and leaves live ones alone', async () => {
+  const { gmail, state } = await sorted();
+  withReplyIn(gmail, 't-1');
+  const out = await findStaleDrafts({ gmail, state, now: NOW });
+  assert.deepEqual(out.drafts.map((d) => [d.id, d.reason]), [['1', 'answered']]);
+  assert.equal(gmail.calls.deleted.length, 0, 'finding deletes nothing');
+});
+
+test('clean up never offers a draft you edited', async () => {
+  const { gmail, state } = await sorted();
+  withReplyIn(gmail, 't-1');
+  const item = state.items.find((i) => i.id === '1');
+  gmail.draftText[item.draftId] = 'My own words.';
+  const out = await findStaleDrafts({ gmail, state, now: NOW });
+  assert.equal(out.drafts.length, 0);
+  assert.equal(out.kept, 1);
+});
+
+test('clean up finds quiet mail and mail marked done, and skips Gmail for what it already knows', async () => {
+  const { gmail, state } = await sorted();
+  const seen = withReplyIn(gmail, 'none');
+  state.items.find((i) => i.id === '2').done = true;
+  const out = await findStaleDrafts({ gmail, state, now: NOW + 20 * DAY });
+  assert.deepEqual(out.drafts.map((d) => d.reason).sort(), ['done', 'quiet']);
+  assert.deepEqual(seen, ['t-1'], 'only the thread that decides the answer is read');
+});
+
+test('clean up deletes only the drafts you picked, and keeps one you edited since', async () => {
+  const { gmail, state } = await sorted();
+  const [a, b] = state.items;
+  gmail.draftText[b.draftId] = 'Changed after the list was shown.';
+  const out = await deleteStaleDrafts({ gmail, state, ids: [a.id, b.id] });
+  assert.equal(out.deleted, 1);
+  assert.equal(out.kept, 1);
+  assert.equal(gmail.calls.deleted.length, 1);
+  assert.equal(out.state.items.find((i) => i.id === a.id).draftId, '');
+  assert.ok(out.state.items.find((i) => i.id === b.id).draftId);
+});

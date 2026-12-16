@@ -27,6 +27,8 @@ const common = { bundle: true, format: 'esm', platform: 'node', target: 'node22'
 await build({ ...common, entryPoints: [path.join(here, 'src', 'main.js')], outfile: path.join(out, 'main.js'), external: ['electron', 'electron-updater', './worker.js'] });
 // electron-updater reads its own files at run time, so it ships as a package rather than bundled in.
 await build({ ...common, entryPoints: [path.join(here, 'src', 'worker.js')], outfile: path.join(out, 'worker.js') });
+// The tray flyout shares the app's words for updates, so it is bundled too.
+await build({ ...common, platform: 'browser', target: 'chrome140', entryPoints: [path.join(here, 'static', 'tray.js')], outfile: path.join(out, 'app', 'tray.js') });
 
 const updaterVersion = JSON.parse(await readFile(path.join(here, 'node_modules', 'electron-updater', 'package.json'), 'utf8')).version;
 await writeFile(path.join(out, 'package.json'), JSON.stringify({ name: 'morrow', productName: 'Morrow', version, description: 'Morrow sorts your Gmail and writes drafts for you to review.', author: 'Joshua Mill', main: 'main.js', type: 'module', dependencies: { 'electron-updater': updaterVersion } }, null, 2));

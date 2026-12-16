@@ -213,7 +213,7 @@ li.sel .open, li.sel .open:hover:not(:disabled) { background: var(--accent-soft)
 
 /* Full view in its own tab: filters on the left, the list in the middle, the open email on the right. */
 body.full { display: grid; grid-template-columns: 248px minmax(340px, 430px) minmax(0, 1fr); height: 100vh; overflow: hidden; padding: 0; background: var(--bg); }
-.full .rail { grid-column: 1; overflow-y: auto; display: flex; flex-direction: column; padding: 0 16px; border-right: 0.5px solid var(--hair); background: var(--bg); }
+.full .rail { grid-column: 1; overflow-y: auto; scrollbar-width: none; display: flex; flex-direction: column; padding: 0 16px; border-right: 0.5px solid var(--hair); background: var(--bg); }
 .full .rail .top { position: static; flex: none; width: 100%; margin: 0; padding: 16px 2px 4px; background: none; backdrop-filter: none; -webkit-backdrop-filter: none; }
 .full .rail .brand { font-size: 15px; gap: 9px; }
 .full .rail .brand .app-mark { width: 22px; height: 22px; border-radius: 5px; }
@@ -634,6 +634,7 @@ body.full.in-settings #overview, body.full.in-settings .reader { display: none !
 @media (prefers-reduced-motion: reduce) { .full .compose { animation: none; transition: none; } }
 
 /* Review: one email at a time, as a pop-up with a key for each step. */
+.review-btn, .review-btn.empty { display: inline-flex; align-items: center; } /* .empty elsewhere is a grid. */
 .review-btn { gap: 6px; padding: 0 10px 0 9px; color: var(--accent); background: var(--accent-soft); font-weight: 600; }
 .review-btn:hover:not(:disabled) { background: var(--accent-soft); filter: brightness(1.05); }
 .review-btn svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
@@ -729,6 +730,7 @@ body.in-review .toast { bottom: 84px; }
   .rv-from { flex-wrap: wrap; }
   .rv-tags { flex-basis: 100%; justify-content: flex-start; padding-left: 52px; margin-top: -6px; }
 }
+.full .review-btn, .full .review-btn.empty { display: flex; }
 .full .review-btn { width: 100%; height: 38px; margin: 12px 0 4px; padding: 0 12px; justify-content: flex-start; gap: 8px; border-radius: 10px; font-size: 14px; }
 .full .review-btn .count { margin-left: auto; }
 
@@ -778,3 +780,21 @@ body.in-review .toast { bottom: 84px; }
 .cat.on { flex-grow: 3.2; background: var(--accent); color: #fff; font-weight: 600; font-size: 13px; }
 .cat.on:hover:not(:disabled) { background: var(--accent-hover); color: #fff; }
 .cat-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* Morrow for Windows: a found update sits above Settings in the left column. */
+.update-card { display: grid; grid-template-columns: auto 1fr; gap: 4px 10px; margin: 0 0 8px; padding: 10px 12px; border-radius: 12px; background: var(--accent-soft); font-size: 12.5px; }
+.update-card[hidden] { display: none; }
+.uc-ic { width: 26px; height: 26px; border-radius: 8px; display: grid; place-items: center; background: var(--accent); color: #fff; }
+.uc-ic svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.uc-text { display: grid; gap: 2px; min-width: 0; }
+.uc-text b { font-size: 13px; line-height: 1.25; }
+.uc-text small { color: var(--text-2); line-height: 1.3; }
+.uc-bar { display: block; height: 4px; margin-top: 4px; border-radius: 2px; background: var(--fill-2); overflow: hidden; }
+.uc-bar i { display: block; height: 100%; width: var(--p, 0%); background: var(--accent); transition: width .3s; }
+.uc-actions { grid-column: 1 / -1; display: flex; gap: 6px; flex-wrap: wrap; }
+.uc-actions:empty { display: none; }
+.uc-actions button { flex: 1; min-width: 0; padding: 6px 10px; font-size: 12.5px; }
+@media (max-width: 640px) {
+  .full .update-card { grid-template-columns: 1fr; justify-items: center; padding: 8px 0; cursor: pointer; }
+  .full .update-card .uc-text, .full .update-card .uc-actions { display: none; }
+}

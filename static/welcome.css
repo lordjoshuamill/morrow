@@ -170,3 +170,7 @@ html.embed-wide .close-x { background: rgba(255, 255, 255, .7); color: #1d1d1f; 
 .connect-steps .spin { width: 12px; height: 12px; border-radius: 50%; border: 2px solid currentColor; border-right-color: transparent; display: inline-block; animation: turn .8s linear infinite; }
 .connect-slow { margin-top: 16px; display: grid; justify-items: start; gap: 6px; text-align: left; }
 .connect-slow p { margin: 0; }
+
+/* Morrow for Windows: get the Chrome extension. */
+.chrome-get { display: grid; justify-items: center; gap: 10px; text-align: center; }
+.chrome-get button { height: 40px; padding: 0 20px; border-radius: 20px; font-size: 14px; }
