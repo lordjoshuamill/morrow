@@ -7,6 +7,9 @@ import { makeLogger, catchUncaught } from './lib/log.js';
 import { GOOGLE_APPS, APP_KEYS, appsGranted } from './lib/auth.js';
 import { APP_ICONS } from './lib/appicons.js';
 import { moveIntoApp } from './lib/app.js';
+import { updateText, runUpdateAction } from './lib/updatetext.js';
+import { EXTENSION_URL } from './lib/links.js';
+import { waitForOllama, getOllama } from './lib/localai.js';
 
 const log = makeLogger('settings');
 catchUncaught(window, log);
@@ -245,7 +248,7 @@ async function aiReport() {
         fix: [['chrome-extension://*', 'Copy value'], ['setx OLLAMA_ORIGINS "chrome-extension://*"', 'Copy Windows command'], ['launchctl setenv OLLAMA_ORIGINS "chrome-extension://*"', 'Copy Mac command']],
       };
     }
-    if (e.code === 'not_running') return { ok: false, text: "Ollama isn't running on this computer. Install it from ollama.com, open it, and check again. Or pick another AI above." };
+    if (e.code === 'not_running') return { ok: false, code: 'not_running', text: "Ollama isn't running on this computer. Press Set up Ollama for me, or pick another AI above." };
     return { ok: false, text: e.message };
   }
 }
@@ -267,6 +270,7 @@ async function checkAI() {
     const r = await aiReport();
     aiOk = r.ok;
     if (settings.provider === 'ollama') drawReport($('#ollamaCheck'), r);
+    $('#getOllama').hidden = !(settings.provider === 'ollama' && r.code === 'not_running');
     if (settings.provider === 'chrome') {
       $('#chromeStatus').textContent = r.text;
       $('#chromeDownload').hidden = (await chromeAIStatus()) !== 'downloadable';
@@ -561,6 +565,23 @@ async function init() {
   ou.oninput = () => { settings.ollamaUrl = ou.value.trim().replace(/\/+$/, ''); save(); };
   $('#ollamaModel').onchange = (e) => { settings.ollamaModel = e.target.value; save(); checkAI(); };
   $('#ollamaRefresh').onclick = async () => { await checkAI(); toast('Checked Ollama'); };
+  // Gets Ollama (Windows installs it, Chrome opens its download page) and waits for it to run.
+  $('#getOllama').onclick = async () => {
+    const say = (t) => { $('#getOllamaStatus').textContent = t; };
+    $('#getOllama').disabled = true;
+    say(onDesktop() ? 'Getting Ollama…' : 'Install Ollama from the page that opened, then open it.');
+    const r = await getOllama();
+    if (!r?.ok) { say(r?.error || 'Morrow couldn’t get Ollama.'); $('#getOllama').disabled = false; return; }
+    if (r.installing) say('Finish Ollama’s installer. Morrow carries on by itself once Ollama is running.');
+    const models = await waitForOllama(settings.ollamaUrl).catch(() => null);
+    say(models ? (models.length ? 'Ollama is running.' : 'Ollama is running. Download a model under Get a model.') : 'Ollama hasn’t started yet. Open it, then press Check Ollama.');
+    $('#getOllama').disabled = false;
+    await checkAI();
+  };
+  chrome.runtime.onMessage.addListener((m) => {
+    if (m?.type === 'ollamaSetup' && m.status === 'downloading') $('#getOllamaStatus').textContent = `Downloading Ollama: ${m.percent || 0}%`;
+    else if (m?.type === 'ollamaSetup' && m.status === 'checking') $('#getOllamaStatus').textContent = 'Checking that Ollama signed the installer…';
+  });
 
   renderApps();
   for (const k of APP_KEYS) if (settings.googleApps?.[k] && appsGranted(settings.googleScopes)[k]) checkApp(k);
@@ -734,7 +755,89 @@ function bindPull() {
   if (!$('#pullList').children.length) drawPullList([]);
 }
 
-const afterInit = () => { bindStartOver(); bindPull(); bindLogs(); bindEmbed(); };
+// Updates live only in Morrow for Windows: Chrome updates the extension by itself.
+if (!onDesktop()) document.querySelectorAll('[data-desktop]').forEach((n) => n.remove());
+
+function showUpdates(u) {
+  const t = updateText(u || {});
+  $('#updTitle').textContent = t.title;
+  $('#updDetail').textContent = t.detail;
+  $('#updBar').hidden = t.progress == null;
+  $('#updBar').style.setProperty('--p', `${t.progress || 0}%`);
+  $('#updAction').hidden = !t.action && !t.busy;
+  $('#updAction').disabled = !!t.busy;
+  $('#updAction').textContent = t.busy ? (u?.status === 'checking' ? 'Checking…' : 'Downloading…') : t.label || '';
+  $('#updAction').onclick = () => runUpdateAction(t.action);
+  $('#updAlt').hidden = !t.alt;
+  $('#updAlt').textContent = t.altLabel || '';
+  $('#updAlt').onclick = () => runUpdateAction(t.alt);
+}
+
+function bindUpdates() {
+  const get = $('#getExtension');
+  if (get) get.onclick = () => chrome.tabs.create({ url: EXTENSION_URL });
+  const d = globalThis.morrowDesktop;
+  if (!d || !$('#updates')) return;
+  d.onUpdate(showUpdates);
+  d.updateInfo().then(showUpdates);
+  // Opening Updates from the tray's Check for Updates starts a check straight away.
+  addEventListener('hashchange', () => { if (location.hash === '#updates') d.updateInfo().then(showUpdates); });
+}
+
+// Clean up drafts: find first (read-only), then delete only the ones you leave ticked.
+const WHY = { answered: 'You replied', done: 'Marked done', archived: 'Archived', quiet: 'No reply in 2 weeks', gone: 'Email deleted' };
+let cleanFound = [];
+
+function renderClean() {
+  const list = $('#cleanList');
+  list.hidden = !cleanFound.length;
+  $('#cleanActions').hidden = !cleanFound.length;
+  list.replaceChildren(...cleanFound.map((d) => el('label', { class: 'clean-row' },
+    el('input', { type: 'checkbox', class: 'box', checked: d.pick !== false, onchange: (e) => { d.pick = e.target.checked; countClean(); } }),
+    el('span', { class: 'who' }, el('b', {}, d.from || 'Unknown sender'), el('small', {}, d.subject || '(no subject)')),
+    el('span', { class: `why ${d.reason}` }, WHY[d.reason] || 'Not needed'))));
+  countClean();
+}
+
+function countClean() {
+  const n = cleanFound.filter((d) => d.pick !== false).length;
+  $('#deleteDrafts').textContent = n ? `Delete ${plural(n, 'draft')}` : 'Delete drafts';
+  $('#deleteDrafts').disabled = !n;
+  $('#cleanAll').textContent = n === cleanFound.length ? 'Select none' : 'Select all';
+}
+
+function bindCleanup() {
+  $('#findDrafts').onclick = async () => {
+    $('#findDrafts').disabled = true;
+    $('#cleanStatus').textContent = 'Looking through your drafts…';
+    const res = await send({ type: 'findStaleDrafts' }).catch((e) => ({ ok: false, error: String(e?.message || e) }));
+    $('#findDrafts').disabled = false;
+    if (!res?.ok) { $('#cleanStatus').textContent = res?.error || 'Morrow could not read your drafts.'; return; }
+    cleanFound = res.drafts.map((d) => ({ ...d, pick: true }));
+    const edited = res.kept ? ` ${plural(res.kept, 'draft')} you edited ${res.kept === 1 ? 'stays' : 'stay'} as ${res.kept === 1 ? 'it is' : 'they are'}.` : '';
+    $('#cleanStatus').textContent = (cleanFound.length ? `Found ${plural(cleanFound.length, 'draft')} you probably don't need.` : 'Nothing to clean up. Every draft Morrow left is still useful.') + edited;
+    renderClean();
+  };
+  $('#cleanAll').onclick = () => {
+    const all = cleanFound.every((d) => d.pick !== false);
+    cleanFound.forEach((d) => { d.pick = !all; });
+    renderClean();
+  };
+  $('#deleteDrafts').onclick = async () => {
+    const ids = cleanFound.filter((d) => d.pick !== false).map((d) => d.id);
+    if (!ids.length || !confirm(`Delete ${plural(ids.length, 'draft')} from Gmail? This can't be undone.`)) return;
+    $('#deleteDrafts').disabled = true;
+    $('#cleanStatus').textContent = 'Deleting…';
+    const res = await send({ type: 'deleteStaleDrafts', ids }).catch((e) => ({ ok: false, error: String(e?.message || e) }));
+    if (!res?.ok) { $('#cleanStatus').textContent = res?.error || 'Morrow could not delete the drafts.'; countClean(); return; }
+    cleanFound = cleanFound.filter((d) => !ids.includes(d.id));
+    renderClean();
+    $('#cleanStatus').textContent = `Deleted ${plural(res.deleted, 'draft')}.${res.kept ? ` Kept ${plural(res.kept, 'draft')} you edited in the meantime.` : ''}`;
+    toast(`Deleted ${plural(res.deleted, 'draft')}`);
+  };
+}
+
+const afterInit = () => { bindStartOver(); bindPull(); bindLogs(); bindCleanup(); bindUpdates(); bindEmbed(); };
 
 // ---------- Inside the app ----------
 // Settings runs inside Morrow: wide in the full view (the app's left column lists the sections) and

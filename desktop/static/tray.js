@@ -1,4 +1,6 @@
 // The tray flyout: what needs you next, and a way into Morrow. It reads the same storage as the app.
+import { updateText, runUpdateAction } from '../../src/lib/updatetext.js';
+
 const $ = (s) => document.querySelector(s);
 const COLORS = ['#ff9f0a', '#34c759', '#5e5ce6', '#0a84ff', '#ff375f', '#bf5af2', '#64d2ff', '#8e8e93'];
 const initials = (name = '') => (name.trim().split(/\s+/).slice(0, 2).map((w) => w[0]).join('') || '?').toUpperCase();
@@ -41,12 +43,20 @@ async function render() {
   $('#review').disabled = !next.length;
 }
 
+// Shows a found update: Download, its progress, then Restart to Update.
 async function showUpdate(u) {
   u ||= await morrowDesktop.updateInfo();
-  $('#update').hidden = !u;
-  if (u) $('#updateTitle').textContent = `Morrow ${u.version} is ready`;
+  const t = updateText(u || {});
+  $('#update').hidden = !t.found;
+  if (!t.found) return;
+  $('#updateTitle').textContent = t.title;
+  $('#updateDetail').textContent = t.detail;
+  $('#updateBar').hidden = t.progress == null;
+  $('#updateBar').style.setProperty('--p', `${t.progress || 0}%`);
+  $('#updateBtn').hidden = !t.action;
+  $('#updateBtn').textContent = t.label || '';
+  $('#updateBtn').onclick = () => runUpdateAction(t.action);
 }
-$('#updateBtn').onclick = () => morrowDesktop.restartToUpdate();
 morrowDesktop.onUpdate(showUpdate);
 morrowDesktop.onShown(() => showUpdate());
 showUpdate();

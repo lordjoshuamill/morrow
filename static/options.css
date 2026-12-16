@@ -69,12 +69,23 @@ ol.steps > li.done::before { content: "✓"; background: var(--green); color: #f
 
 /* Label and filter lists sit in a gray inset group with hairlines. */
 .labels, .rules { display: grid; gap: 0; background: var(--fill); border-radius: 14px; overflow: hidden; }
-.label-row { display: grid; grid-template-columns: 22px 170px 1fr 32px; gap: 12px; align-items: start; padding: 12px 14px; position: relative; }
+/* A label reads like a row in Apple's Reminders: a colour dot, the name, and what belongs in it
+   underneath in gray. The words are edited in place; a field only shows itself on hover or focus. */
+.label-row { display: grid; grid-template-columns: 24px 1fr 32px; grid-template-rows: auto auto; gap: 0 12px; align-items: start; padding: 10px 12px 10px 16px; position: relative; }
 .label-row + .label-row::before, .rule-row + .rule-row::before, .empty-row + .label-row::before { content: ""; position: absolute; top: 0; left: 14px; right: 0; height: 0.5px; background: var(--hair); }
+.label-row + .label-row::before { left: 52px; }
 .label-row input, .label-row textarea, .rule-row input, .rule-row select { background-color: var(--card); }
-.swatch { width: 20px; height: 20px; border-radius: 50%; border: 0; padding: 0; margin-top: 9px; cursor: pointer; box-shadow: inset 0 0 0 0.5px rgba(0,0,0,.15); }
+.swatch { width: 14px; height: 14px; border-radius: 50%; border: 0; padding: 0; margin: 8px 0 0 4px; cursor: pointer; box-shadow: inset 0 0 0 0.5px rgba(0,0,0,.15); transition: transform .15s var(--spring); }
+.swatch:hover:not(:disabled) { transform: scale(1.2); }
+.label-row input, .label-row textarea { grid-column: 2; width: 100%; margin-left: -8px; padding: 5px 8px; border: 0; border-radius: 8px; background: transparent !important; box-shadow: none; transition: background .12s; }
+.label-row input { grid-row: 1; font-weight: 600; font-size: 14px; }
+.label-row textarea { grid-row: 2; margin-top: -2px; min-height: 0; resize: none; field-sizing: content; font-size: 13px; line-height: 1.45; color: var(--text-2); }
+.label-row input:hover, .label-row textarea:hover { background: var(--fill-2) !important; }
+.label-row input:focus, .label-row textarea:focus { background: var(--card) !important; color: var(--text); box-shadow: 0 0 0 3px var(--accent-soft); }
+.label-row .remove { grid-column: 3; grid-row: 1 / span 2; align-self: center; margin: 0; opacity: 0; }
+.label-row:hover .remove, .label-row .remove:focus-visible { opacity: 1; }
+@media (hover: none) { .label-row .remove { opacity: 1; } }
 .swatch:hover:not(:disabled) { filter: brightness(1.08); }
-.label-row textarea { min-height: 58px; }
 .remove { width: 30px; height: 30px; padding: 0; color: var(--text-3); background: transparent; font-size: 18px; font-weight: 400; margin-top: 4px; }
 .remove:hover:not(:disabled) { color: var(--red); background: var(--red-soft); }
 .rule-row { display: grid; grid-template-columns: 140px 1fr 150px 32px; gap: 10px; align-items: center; padding: 10px 14px; position: relative; }
@@ -91,7 +102,7 @@ ol.steps > li.done::before { content: "✓"; background: var(--green); color: #f
 .person-row textarea { min-height: 52px; }
 .rules:empty::after { content: "No filters yet."; color: var(--text-3); padding: 4px 0; }
 .empty-row { padding: 12px 14px; }
-.label-row.fixed { grid-template-columns: 22px 170px 1fr 32px; }
+.label-row.fixed { grid-template-columns: 24px 1fr; }
 
 /* Pick-one lists: a grouped card with a blue check on the chosen row. */
 .models { display: grid; gap: 0; background: var(--fill); border-radius: 14px; overflow: hidden; }
@@ -158,8 +169,6 @@ ol.steps > li.done::before { content: "✓"; background: var(--green); color: #f
   .side { position: static; }
   nav { display: none; }
   .grid2, .rule-row, .person-mid { grid-template-columns: 1fr; }
-  .label-row { grid-template-columns: 22px 1fr 32px; }
-  .label-row textarea { grid-column: 2 / 3; }
 }
 #startOverBtn { color: var(--red); background: var(--red-soft); }
 #startOverBtn:hover:not(:disabled) { background: var(--red-soft); filter: brightness(0.97); }
@@ -245,3 +254,27 @@ html.embed-narrow:not(.at-home) .home-list { display: none; }
 .home-list .promise { margin: 0; }
 html.embed-narrow .grid2, html.embed-narrow .rule-row, html.embed-narrow .person-mid { grid-template-columns: 1fr; }
 .pull-progress .pause-btn { height: 26px; padding: 0 10px; font-size: 12px; }
+
+/* Updates (Morrow for Windows only) */
+.update-box { display: grid; gap: 12px; padding: 14px 16px; border-radius: 12px; background: var(--fill); }
+.update-text { display: grid; gap: 3px; }
+.update-text b { font-size: 15px; }
+.upd-bar { display: block; height: 5px; margin-top: 6px; border-radius: 3px; background: var(--fill-2); overflow: hidden; max-width: 360px; }
+.upd-bar[hidden] { display: none; }
+.upd-bar i { display: block; height: 100%; width: var(--p, 0%); background: var(--accent); transition: width .3s; }
+
+#labels h3 { margin-top: 28px; }
+#addSmart { margin-top: 12px; }
+
+/* Clean up drafts: a checklist of Morrow's unneeded drafts. */
+.clean-list { display: grid; gap: 0; background: var(--fill); border-radius: 14px; overflow: hidden; margin: 14px 0 12px; }
+.clean-list[hidden], #cleanActions[hidden] { display: none; }
+.clean-row { display: grid; grid-template-columns: 20px 1fr auto; gap: 12px; align-items: center; padding: 11px 16px; position: relative; cursor: pointer; }
+.clean-row + .clean-row::before { content: ""; position: absolute; top: 0; left: 48px; right: 0; height: 0.5px; background: var(--hair); }
+.clean-row .who { display: grid; gap: 1px; min-width: 0; }
+.clean-row .who b { font-weight: 600; font-size: 13.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.clean-row .who small { color: var(--text-2); font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.clean-row .why { font-size: 11.5px; font-weight: 600; color: var(--text-2); background: var(--fill-2); padding: 3px 8px; border-radius: 999px; white-space: nowrap; }
+.clean-row .why.answered { color: var(--green, #248a3d); }
+button.danger-fill { color: #fff; background: var(--red); font-weight: 600; }
+button.danger-fill:hover:not(:disabled) { background: var(--red); filter: brightness(1.06); }

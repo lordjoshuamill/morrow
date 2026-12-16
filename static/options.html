@@ -28,6 +28,9 @@
         <a href="#rhythm"><span class="nav-ic" style="--c:#30d158" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg></span>Rhythm</a>
         <a href="#ai"><span class="nav-ic" style="--c:#bf5af2" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 3l1.8 4.7L18.5 9.5l-4.7 1.8L12 16l-1.8-4.7L5.5 9.5l4.7-1.8z"/><path d="M19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8z"/></svg></span>AI</a>
         <a href="#logs"><span class="nav-ic" style="--c:#8e8e93" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M8 6h12M8 12h12M8 18h12"/><circle cx="4" cy="6" r="1"/><circle cx="4" cy="12" r="1"/><circle cx="4" cy="18" r="1"/></svg></span>Logs</a>
+        <a href="#cleanup"><span class="nav-ic" style="--c:#ff9500" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 7h16"/><path d="M10 11v6M14 11v6"/><path d="M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12"/><path d="M9 7V4h6v3"/></svg></span>Clean up drafts</a>
+        <a href="#updates" data-desktop><span class="nav-ic" style="--c:#0a84ff" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 4v11"/><path d="m7 10 5 5 5-5"/><path d="M5 20h14"/></svg></span>Updates</a>
+        <a href="#chrome" data-desktop><span class="nav-ic" style="--c:#34c759" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3.5"/><path d="M12 8.5h8.5M8.97 13.75 4.7 6.4M15.03 13.75 10.8 21"/></svg></span>Chrome extension</a>
         <a href="#startover"><span class="nav-ic" style="--c:#ff3b30" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7"/><path d="M3 4v5h5"/></svg></span>Start over</a>
       </nav>
       <p class="promise muted">Morrow labels mail and writes drafts. It never sends anything.</p>
@@ -185,7 +188,7 @@
             </div>
           </div>
           <div class="ai-check" id="ollamaCheck"></div>
-          <div class="row"><button type="button" id="ollamaRefresh">Check Ollama</button></div>
+          <div class="row"><button type="button" id="ollamaRefresh">Check Ollama</button><button type="button" class="primary" id="getOllama" hidden>Set up Ollama for me</button><span class="muted small" id="getOllamaStatus" role="status"></span></div>
         </div>
 
         <div class="provider-panel" data-for="chrome">
@@ -217,6 +220,32 @@
           <button class="quiet" type="button" id="clearLogs">Clear</button>
           <span class="muted small" id="logCount"></span>
         </div>
+      </section>
+      <section id="cleanup">
+        <h2>Clean up drafts</h2>
+        <p class="lead muted">Find the drafts Morrow wrote that nobody needs any more: on threads you already answered, on mail you marked done or archived, and on mail with no reply for two weeks. You pick which to delete. Drafts you edited or wrote yourself are never touched.</p>
+        <div class="row"><button class="primary" type="button" id="findDrafts">Find drafts to clean up</button><span class="muted small" id="cleanStatus" role="status"></span></div>
+        <div class="clean-list" id="cleanList" hidden></div>
+        <div class="row" id="cleanActions" hidden>
+          <button type="button" id="deleteDrafts" class="danger-fill">Delete drafts</button>
+          <button type="button" class="quiet" id="cleanAll">Select all</button>
+        </div>
+      </section>
+      <section id="updates" data-desktop>
+        <h2>Updates</h2>
+        <p class="lead muted">Morrow for Windows looks for a new version every few hours and tells you when one is out. You choose when to download it and when to restart.</p>
+        <div class="update-box" id="updateBox">
+          <div class="update-text"><b id="updTitle">Morrow</b><span class="muted small" id="updDetail"></span><span class="upd-bar" id="updBar" hidden><i></i></span></div>
+          <div class="row">
+            <button class="primary" type="button" id="updAction" hidden></button>
+            <button type="button" id="updAlt" hidden></button>
+          </div>
+        </div>
+      </section>
+      <section id="chrome" data-desktop>
+        <h2>Chrome extension</h2>
+        <p class="lead muted">Use Morrow in Chrome’s side panel too, right beside Gmail. It’s free. Sign in there once with the same Google account.</p>
+        <div class="row"><button class="primary" type="button" id="getExtension">Get it from the Chrome Web Store</button></div>
       </section>
       <section id="startover">
         <h2>Start over</h2>

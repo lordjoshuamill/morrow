@@ -1,7 +1,9 @@
 // The welcome flow for new users: one short step at a time, in the order a new user needs them.
 // Welcome and Gmail, your AI, your voice, how sorting works, Google apps, then a tour of the real app.
 import { withDefaults, PROVIDERS, MODELS, onDesktop } from './lib/settings.js';
-import { listOllamaModelInfo, pickModel } from './lib/providers/ollama.js';
+import { EXTENSION_URL } from './lib/links.js';
+import { listOllamaModelInfo, pickModel, pullOllamaModel } from './lib/providers/ollama.js';
+import { starterModel, waitForOllama, getOllama } from './lib/localai.js';
 import { chromeAIStatus } from './lib/providers/chromeai.js';
 import { avatarEl, displayName } from './lib/avatar.js';
 import { GOOGLE_APPS, APP_KEYS } from './lib/auth.js';
@@ -43,6 +45,7 @@ const IC = {
   pin: icon('<path d="M9 4h6l-1 6 3 3H7l3-3z"/><path d="M12 13v7"/>'),
   expand: icon('<path d="M14 4h6v6M10 20H4v-6M20 4l-7 7M4 20l7-7"/>'),
   at: icon('<circle cx="12" cy="12" r="4"/><path d="M16 8v5a3 3 0 0 0 6 0v-1a10 10 0 1 0-4 8"/>'),
+  chrome: icon('<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3.5"/><path d="M12 8.5h8.5M8.97 13.75 4.7 6.4M15.03 13.75 10.8 21"/>'),
   keys: icon('<rect x="3" y="6" width="18" height="12" rx="2"/><path d="M7 10h.01M11 10h.01M15 10h.01M8 14h8"/>'),
 };
 
@@ -83,6 +86,8 @@ const STEPS = [
   { id: 'voice', draw: voiceStep, enter: autoLearn },
   { id: 'sort', draw: sortStep },
   { id: 'apps', draw: appsStep },
+  // Morrow for Windows offers the Chrome extension too, for Morrow beside Gmail in Chrome.
+  ...(onDesktop() ? [{ id: 'chrome', draw: chromeStep }] : []),
   { id: 'ready', draw: readyStep, enter: () => patch({ onboarded: true }) },
 ];
 // Old addresses from earlier versions still land on the right step.
@@ -205,9 +210,76 @@ function aiStep() {
       settings.provider === 'claude'
         ? el('input', { class: 'key', type: 'password', id: 'anthropicKey', placeholder: 'Paste your Claude API key', autocomplete: 'off', value: settings.anthropicKey || '', onchange: async (e) => { await patch({ anthropicKey: e.target.value.trim() }); checkAI(); } })
         : null,
-      el('p', { class: `status ${ai.busy ? '' : ai.ok ? 'ok' : 'bad'}`, id: 'aiStatus' }, ai.busy ? 'Checking…' : ai.text)),
+      el('p', { class: `status ${ai.busy ? '' : ai.ok ? 'ok' : 'bad'}`, id: 'aiStatus' }, ai.busy ? 'Checking…' : ai.text),
+      localSetupCard()),
     nav({ disabled: ai.busy, primaryLabel: ai.ok ? 'Continue' : 'Continue anyway', extra: !ai.ok && !ai.busy ? el('button', { type: 'button', class: 'quiet', id: 'checkAgain', onclick: checkAI }, 'Check again') : null }),
   ];
+}
+
+// ---------- Free AI on this computer ----------
+// For people without Ollama or a model: one button gets Ollama (Windows installs it, Chrome opens
+// its download page), waits for it to run, then downloads a model that fits, with progress.
+const setup = { phase: '', text: '', percent: null, ctl: null };
+function localSetupCard() {
+  const need = settings.provider === 'ollama' && !ai.ok && !ai.busy && ['not_running', 'no_models'].includes(ai.code);
+  if (!need && !setup.phase) return null;
+  const m = starterModel();
+  const getting = ai.code === 'not_running';
+  const intro = getting
+    ? `${onDesktop() ? 'Morrow downloads and opens Ollama’s installer' : 'Morrow opens Ollama’s download page'}, then downloads ${m.name} (${m.size}) once Ollama is running. It’s free, and your mail stays on this computer.`
+    : `Morrow downloads ${m.name} (${m.size}) for Ollama. It’s free, and your mail stays on this computer.`;
+  const idle = !setup.phase || setup.phase === 'error';
+  return el('div', { class: 'local-setup', id: 'localSetup' },
+    el('b', {}, getting ? 'Set up free AI on this computer' : 'Download a model'),
+    el('p', { class: `small ${setup.phase === 'error' ? 'bad' : 'muted'}`, id: 'setupText' }, setup.text || intro),
+    setup.percent != null ? el('div', { class: 'meter', id: 'setupMeter' }, el('i', { style: `width:${setup.percent}%` })) : null,
+    idle ? el('button', { type: 'button', class: 'primary', id: 'setupAI', onclick: setUpLocalAI }, getting ? 'Set up free AI' : `Download ${m.name}`) : null);
+}
+
+function showSetup(patchIt) {
+  Object.assign(setup, patchIt);
+  const text = $('#setupText');
+  const meter = $('#setupMeter i');
+  // Small updates go straight into the card; anything else redraws the step.
+  if (text && (meter || setup.percent == null) && !('phase' in patchIt)) {
+    text.textContent = setup.text;
+    if (meter) meter.style.width = `${setup.percent}%`;
+  } else if (STEPS[step].id === 'ai') redraw();
+}
+
+const SETUP_STEPS = {
+  downloading: (p) => `Downloading Ollama: ${p.percent || 0}%`,
+  checking: () => 'Checking that Ollama signed the installer…',
+  installing: () => 'Finish Ollama’s installer. Morrow carries on by itself once Ollama is running.',
+  starting: () => 'Starting Ollama…',
+};
+chrome.runtime.onMessage.addListener((m) => {
+  if (m?.type !== 'ollamaSetup' || !setup.phase) return;
+  showSetup({ text: SETUP_STEPS[m.status]?.(m) || setup.text, percent: m.status === 'downloading' ? m.percent || 0 : null });
+});
+
+async function setUpLocalAI() {
+  const m = starterModel();
+  setup.ctl?.abort();
+  setup.ctl = new AbortController();
+  try {
+    if (ai.code === 'not_running') {
+      showSetup({ phase: 'getting', percent: null, text: onDesktop() ? 'Getting Ollama…' : 'Install Ollama from the page that opened, then open it. Morrow carries on by itself once Ollama is running.' });
+      const r = await getOllama();
+      if (!r?.ok) return showSetup({ phase: 'error', percent: null, text: r?.error || 'Morrow couldn’t get Ollama.' });
+      showSetup({ phase: 'waiting', percent: null, text: r.installing ? SETUP_STEPS.installing() : r.started ? SETUP_STEPS.starting() : setup.text });
+      const models = await waitForOllama(settings.ollamaUrl, { signal: setup.ctl.signal });
+      if (!models) return showSetup({ phase: 'error', percent: null, text: 'Ollama hasn’t started yet. Open it, then press Set up free AI again.' });
+      if (models.length) { showSetup({ phase: '', text: '', percent: null }); return checkAI(); }
+    }
+    showSetup({ phase: 'pulling', percent: 0, text: `Downloading ${m.name}…` });
+    await pullOllamaModel(settings.ollamaUrl, m.name, (p) => showSetup({ percent: p.percent ?? setup.percent, text: p.total ? `Downloading ${m.name}: ${p.percent ?? setup.percent}%` : `${m.name}: ${p.status}` }), fetch, setup.ctl.signal);
+    await patch({ ollamaModel: m.name });
+    showSetup({ phase: '', text: '', percent: null });
+    checkAI();
+  } catch (e) {
+    showSetup({ phase: 'error', percent: null, text: e?.code === 'paused' ? 'Download paused. Press the button to carry on from there.' : e?.message || 'Something went wrong.' });
+  }
 }
 
 async function setProvider(id) {
@@ -236,20 +308,20 @@ async function checkAI() {
   } else {
     try {
       const models = await listOllamaModelInfo(settings.ollamaUrl);
-      if (!models.length) r = { ok: false, text: 'Ollama is running but has no models yet. Get one in Settings, under AI, then check again.' };
+      if (!models.length) r = { ok: false, code: 'no_models', text: 'Ollama is running but has no model yet.' };
       else {
         if (!models.some((m) => m.name === settings.ollamaModel)) await patch({ ollamaModel: pickModel(models) });
         r = { ok: true, text: `Ollama is running on this computer. Morrow will use ${settings.ollamaModel}, and your mail stays here.` };
       }
     } catch (e) {
       r = e.code === 'not_running'
-        ? { ok: false, text: "Ollama isn't running. Install it from ollama.com, open it, then check again." }
+        ? { ok: false, code: 'not_running', text: "Ollama isn't running on this computer yet." }
         : e.code === 'blocked'
           ? { ok: false, text: 'Ollama is blocking Morrow. Settings, under AI, shows the one-line fix.' }
           : { ok: false, text: e.message };
     }
   }
-  Object.assign(ai, r, { busy: false });
+  Object.assign(ai, { code: '' }, r, { busy: false });
   if (STEPS[step].id === 'ai') redraw();
 }
 
@@ -356,6 +428,24 @@ async function toggleApp(key, on) {
   redraw();
 }
 
+// Morrow for Windows only: the same Morrow in Chrome's side panel, right beside Gmail.
+function chromeStep() {
+  const got = !!settings.extensionOffered;
+  const getIt = () => { patch({ extensionOffered: true }); chrome.tabs.create({ url: EXTENSION_URL }); redraw(); };
+  return [
+    tile('t-blue', IC.chrome),
+    title('Add Morrow to Chrome'),
+    lead('Optional. The Chrome extension opens Morrow in Chrome’s side panel, right beside Gmail. It’s free, and you sign in there once with the same Google account.'),
+    el('div', { class: 'body' },
+      el('div', { class: 'chrome-get' },
+        el('button', { type: 'button', class: got ? '' : 'primary', id: 'getExtension', onclick: getIt }, got ? 'Open the Chrome Web Store again' : 'Get it from the Chrome Web Store'),
+        el('p', { class: 'muted small' }, got ? 'Click Add to Chrome there, then come back here.' : 'It opens in your browser. You can also find it later in Settings, under Chrome extension.'))),
+    got ? nav({}) : el('div', { class: 'actions' }, el('div', { class: 'nav' },
+      el('button', { type: 'button', class: 'quiet', id: 'back', onclick: () => go(step - 1, { back: true }) }, 'Back'),
+      el('button', { type: 'button', class: 'quiet', id: 'skip', onclick: () => go(step + 1) }, 'Not now'))),
+  ];
+}
+
 // Ready: the two things you'll use every day, then a short tour of the real app.
 function readyStep() {
   const feat = (cls, svg, head, text, demo) => el('div', { class: 'feat' }, el('span', { class: `ic ${cls}`, html: svg }), el('b', {}, head), el('span', {}, text), demo);
@@ -428,6 +518,7 @@ function stepDone(id) {
   if (id === 'voice') return !!settings.voice?.sample || !!settings.styleSkipped;
   if (id === 'apps') return APP_KEYS.some((k) => settings.googleApps?.[k]);
   if (id === 'sort') return !!state.import;
+  if (id === 'chrome') return !!settings.extensionOffered;
   return false;
 }
 function nextUndone(from) {

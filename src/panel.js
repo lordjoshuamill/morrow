@@ -1,5 +1,6 @@
 import { openApp } from './lib/app.js';
-import { withDefaults, aiReady } from './lib/settings.js';
+import { withDefaults, aiReady, onDesktop } from './lib/settings.js';
+import { updateText, runUpdateAction } from './lib/updatetext.js';
 import { isSmallModel } from './lib/providers/ollama.js';
 import { cleanText } from './lib/mime.js';
 import { hasRemoteImages, emailDocument } from './lib/emailhtml.js';
@@ -2162,8 +2163,11 @@ const SETTINGS_SECTIONS = [
   ['rhythm', 'Rhythm', '#30d158', '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>'],
   ['ai', 'AI', '#bf5af2', '<path d="M12 3l1.8 4.7L18.5 9.5l-4.7 1.8L12 16l-1.8-4.7L5.5 9.5l4.7-1.8z"/>'],
   ['logs', 'Logs', '#8e8e93', '<path d="M8 6h12M8 12h12M8 18h12"/><circle cx="4" cy="6" r="1"/><circle cx="4" cy="12" r="1"/><circle cx="4" cy="18" r="1"/>'],
+  ['cleanup', 'Clean up drafts', '#ff9500', '<path d="M4 7h16"/><path d="M10 11v6M14 11v6"/><path d="M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12"/><path d="M9 7V4h6v3"/>'],
+  ['updates', 'Updates', '#0a84ff', '<path d="M12 4v11"/><path d="m7 10 5 5 5-5"/><path d="M5 20h14"/>', 'desktop'],
+  ['chrome', 'Chrome extension', '#34c759', '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3.5"/><path d="M12 8.5h8.5M8.97 13.75 4.7 6.4M15.03 13.75 10.8 21"/>', 'desktop'],
   ['startover', 'Start over', '#ff3b30', '<path d="M3 12a9 9 0 1 0 3-6.7"/><path d="M3 4v5h5"/>'],
-];
+].filter(([, , , , only]) => only !== 'desktop' || onDesktop());
 const sectionIcon = (color, paths) => {
   const i = el('span', { class: 'set-ic', style: `--c:${color}`, 'aria-hidden': 'true' });
   i.innerHTML = `<svg viewBox="0 0 24 24">${paths}</svg>`; // Morrow's own fixed icons.
@@ -2302,6 +2306,38 @@ function followHash() {
 }
 if (FULL) addEventListener('hashchange', followHash);
 
+// ---------- Updates (Morrow for Windows) ----------
+// A found update shows as a small card above Settings: Download, its progress, then Restart.
+function renderUpdateCard(u) {
+  const card = $('#update-card');
+  if (!card) return;
+  const t = updateText(u || {});
+  let later = '';
+  try { later = localStorage.getItem('morrow.updateLater') || ''; } catch { /* Storage off. */ }
+  const show = t.found && !(u.status === 'available' && later === u.version);
+  card.hidden = !show;
+  if (!show) return;
+  card.replaceChildren(
+    el('span', { class: 'uc-ic', 'aria-hidden': 'true' }),
+    el('span', { class: 'uc-text' }, el('b', {}, t.title), el('small', {}, t.detail),
+      t.progress != null ? el('span', { class: 'uc-bar', style: `--p:${t.progress}%` }, el('i')) : null),
+    el('span', { class: 'uc-actions' },
+      t.action ? el('button', { type: 'button', class: 'primary', onclick: () => runUpdateAction(t.action) }, t.label) : null,
+      u.status === 'available' ? el('button', { type: 'button', class: 'quiet', onclick: () => { try { localStorage.setItem('morrow.updateLater', u.version); } catch { /* Storage off. */ } renderUpdateCard(u); } }, 'Later') : null,
+      t.alt ? el('button', { type: 'button', class: 'quiet', onclick: () => runUpdateAction(t.alt) }, t.altLabel) : null));
+  card.querySelector('.uc-ic').innerHTML = '<svg viewBox="0 0 24 24"><path d="M12 4v11"/><path d="m7 10 5 5 5-5"/><path d="M5 20h14"/></svg>'; // Morrow's own icon.
+  card.title = `${t.title}. ${t.detail}`;
+  // In a narrow window only the icon shows: it opens Settings, Updates.
+  card.onclick = (e) => { if (!e.target.closest('button')) openSettings('updates'); };
+}
+
+function bindUpdateCard() {
+  const d = globalThis.morrowDesktop;
+  if (!d?.onUpdate) return;
+  d.onUpdate(renderUpdateCard);
+  d.updateInfo?.().then(renderUpdateCard).catch(() => {});
+}
+
 // Full view: a column of filters, the list, and the open email side by side.
 function layoutFull() {
   document.body.classList.add('full');
@@ -2322,7 +2358,8 @@ function layoutFull() {
   const railSettings = el('button', { type: 'button', class: 'mb rail-settings', id: 'rail-settings', title: 'Settings (,)', onclick: () => (ui.place === 'settings' ? closeSettings() : openSettings()) },
     el('span', { class: 'mb-ic' }), el('span', { class: 'mb-name' }, 'Settings'), el('kbd', { 'aria-hidden': 'true' }, ','));
   railSettings.querySelector('.mb-ic').innerHTML = GEAR;
-  rail.append($('.top'), $('.day'), $('#review-btn'), sidebar, el('div', { class: 'rail-foot' }, railSettings));
+  rail.append($('.top'), $('.day'), $('#review-btn'), sidebar, el('div', { class: 'rail-foot' }, el('div', { id: 'update-card', class: 'update-card', hidden: true }), railSettings));
+  bindUpdateCard();
   $('#tools').before(el('header', { id: 'list-head', class: 'list-head' }));
   $('#tools .search').after(el('div', { class: 'cats', id: 'cats', role: 'tablist', 'aria-label': 'Categories', hidden: true }));
   $('#overview').append($('#chat'));

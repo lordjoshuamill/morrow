@@ -5,7 +5,7 @@ import { runCycle, freshState } from './lib/run.js';
 import { startImport, importStep } from './lib/importer.js';
 import { redraft, draftReply, saveDraft, learnStyle } from './lib/drafts.js';
 import { readEmail, markOpened, setStatus, archive, unarchive, markDone, summarize, ask, removeDraft } from './lib/inbox.js';
-import { removeDrafts, clearLabels } from './lib/cleanup.js';
+import { removeDrafts, clearLabels, findStaleDrafts, deleteStaleDrafts } from './lib/cleanup.js';
 import { snooze, unsnooze, wakeDue } from './lib/snooze.js';
 import { normalizePerson } from './lib/people.js';
 import { makeGmail as baseGmail, GmailAuthError } from './lib/gmail.js';
@@ -717,6 +717,22 @@ chrome.runtime.onMessage.addListener((msg, _sender, reply) => {
           return { deleted: d.deleted, kept: d.kept, cleared: l.cleared };
         });
         if (msg.labels && msg.resort) beginImport((await getSettings()).importDays);
+        return { ok: true, ...out };
+      }
+      case 'findStaleDrafts': {
+        // Read-only: lists Morrow's own unneeded drafts for Settings to show. Nothing changes here.
+        const out = await findStaleDrafts({ gmail: makeGmail(), state: await getState() });
+        log.info(`Draft clean-up found ${out.drafts.length} (kept ${out.kept} you edited)`);
+        return { ok: true, ...out };
+      }
+      case 'deleteStaleDrafts': {
+        // Started from Settings after the user picks the drafts and confirms.
+        const out = await exclusive(async () => {
+          const d = await deleteStaleDrafts({ gmail: makeGmail(), state: await getState(), ids: msg.ids });
+          await setState(d.state);
+          return { deleted: d.deleted, kept: d.kept };
+        });
+        log.info(`Draft clean-up deleted ${out.deleted}, kept ${out.kept}`);
         return { ok: true, ...out };
       }
       case 'learnStyle': {

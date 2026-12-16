@@ -34,3 +34,7 @@ footer button { flex: 1; }
 .update { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-radius: 10px; background: var(--accent-soft); }
 .update[hidden] { display: none; }
 .update b { font-size: 13px; }
+.update .t { min-width: 0; flex: 1; }
+.update .bar { display: block; height: 4px; margin-top: 6px; border-radius: 2px; background: var(--fill, rgba(0,0,0,.08)); overflow: hidden; }
+.update .bar[hidden] { display: none; }
+.update .bar i { display: block; height: 100%; width: var(--p, 0%); background: var(--accent); transition: width .3s; }
