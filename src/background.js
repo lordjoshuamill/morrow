@@ -162,6 +162,8 @@ async function authFlow(interactive, scopes) {
 // Google answers quietly only for access the user granted before; anything new still asks.
 async function detectConnection() {
   const s = await getSettings();
+  // After Sign out, Morrow waits for a click on Connect instead of signing back in by itself.
+  if (s.signedOut && !s.account) return { ok: true, connected: false };
   let token = '';
   for (const list of [[SCOPE, PROFILE_SCOPE], [SCOPE]]) {
     try {
@@ -615,7 +617,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, reply) => {
         const p = await makeGmail().profile().finally(() => local.remove('connecting'));
         const settings = await getSettings();
         const aliases = await makeGmail().listOwnAddresses().catch(() => []);
-        await local.set({ settings: { ...settings, account: p.emailAddress, aliases } });
+        await local.set({ settings: { ...settings, account: p.emailAddress, aliases, signedOut: false } });
         log.info(`Gmail connected as ${p.emailAddress}`);
         const state = await getState();
         await setState({ ...state, needsAuth: false, lastError: '' });
@@ -626,6 +628,20 @@ chrome.runtime.onMessage.addListener((msg, _sender, reply) => {
       case 'disconnect':
         await session.remove('auth');
         return { ok: true };
+      case 'signOut':
+        // Started from Settings after the user confirms. Gmail itself, its labels and drafts stay
+        // as they are; Morrow forgets this inbox on this computer and gives up Google's access.
+        return exclusive(async () => {
+          const token = (await session.get('auth')).auth?.token;
+          if (token) await fetch(`https://oauth2.googleapis.com/revoke?token=${encodeURIComponent(token)}`, { method: 'POST', mode: 'no-cors' }).catch(() => {});
+          await session.remove('auth');
+          const s = await getSettings();
+          await local.set({ settings: { ...s, account: '', aliases: [], profile: { name: '', photo: '' }, googleScopes: [], googleApps: { calendar: false, contacts: false, drive: false }, voice: { ...s.voice, sample: '' }, signedOut: true } });
+          await local.remove(['state', 'photos', 'connecting']);
+          await setBadge({ unseen: 0 }).catch(() => {});
+          log.info('Signed out of Gmail');
+          return { ok: true };
+        });
       case 'reschedule':
         await schedule();
         return { ok: true };

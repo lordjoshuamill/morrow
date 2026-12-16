@@ -57,6 +57,7 @@ export const DEFAULTS = {
   onboarded: false,
   styleSkipped: false,
   extensionOffered: false,
+  signedOut: false,
   provider: 'ollama',
   model: DEFAULT_MODEL,
   ollamaUrl: 'http://localhost:11434',

@@ -877,7 +877,9 @@ async function loadPhotos() {
     if (rv.open) renderReview();
   }
 }
-const logoFor = (item) => (ui.settings.showLogos && isCompanySender(item) ? senderDomain(item.fromEmail) : '');
+// Any sender at a company's own address gets its logo when there's no photo: a person at
+// anthropic.com as much as its notifications. Gmail and other mail providers keep initials.
+const logoFor = (item) => (ui.settings.showLogos ? senderDomain(item.fromEmail) : '');
 
 // ---------- Setup card and tour ----------
 
@@ -1412,9 +1414,32 @@ async function imageSender(email, on) {
   toast(on ? 'Pictures from this sender will load on their own' : 'Morrow will ask first next time');
 }
 
+// The colour an email paints behind itself: a wrapper that spans the width (most designed emails
+// have one), else its page. A wrapper's colour is given to the page too, so no white edge shows.
+function emailBackground(d) {
+  const view = d.defaultView;
+  const seen = (c) => c && c !== 'transparent' && !/rgba\([^)]*,\s*0\)$/.test(c);
+  const full = (d.body?.clientWidth || 0) * 0.9;
+  const kids = [...(d.body?.children || [])].filter((n) => !/^(STYLE|SCRIPT|META|LINK|TITLE)$/.test(n.tagName));
+  const wrap = kids.length <= 3 ? kids.find((n) => n.getBoundingClientRect().width >= full) : null;
+  const inner = wrap && view.getComputedStyle(wrap).backgroundColor;
+  if (seen(inner)) {
+    d.body.style.backgroundColor = inner;
+    d.documentElement.style.backgroundColor = inner;
+    return inner;
+  }
+  for (const n of [d.body, d.documentElement]) {
+    const c = n && view.getComputedStyle(n).backgroundColor;
+    if (seen(c)) return c;
+  }
+  return '';
+}
+
 function fitFrame(frame) {
   const d = frame.contentDocument;
   if (!d?.documentElement) return;
+  const bg = emailBackground(d);
+  if (bg) { frame.style.background = bg; if (frame.parentElement?.classList.contains('frame-wrap')) frame.parentElement.style.background = bg; }
   const fit = () => {
     const root = d.documentElement;
     root.style.zoom = '';

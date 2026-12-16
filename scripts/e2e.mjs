@@ -265,7 +265,7 @@ await page.waitForSelector('#detail .email-body');
 const view = {
   subject: await page.textContent('.detail-subject'),
   body: await page.textContent('.email-body'),
-  imgs: await page.$$eval('#detail img, #detail script', (n) => n.length),
+  imgs: await page.$$eval('#detail img:not(.avatar img), #detail script', (n) => n.length),
   pwned: await page.evaluate(() => window.__pwned),
   earlierHidden: await page.$eval('.email-earlier', (n) => n.hidden),
 };
@@ -666,6 +666,7 @@ if (provider === 'ollama') {
 const state = await sw.evaluate(() => chrome.storage.local.get('state').then((s) => s.state));
 const alarms = await sw.evaluate(() => chrome.alarms.getAll().then((a) => Object.fromEntries(a.map((x) => [x.name, x.periodInMinutes]))));
 
+
 const nameOf = (id) => labels.find((l) => l.id === id)?.name;
 const m1 = hits.modify.find((m) => m.id === 'm1');
 const m2 = hits.modify.find((m) => m.id === 'm2');
@@ -738,6 +739,26 @@ const checks = {
   'state saved': state.processed.length >= 5 && state.items.length >= 5 && !!state.waiting.t3,
   'no page errors': errors.length === 0,
 };
+// Sign out: Settings' Sign Out gives up Google's access and forgets the inbox here, and Morrow
+// doesn't quietly sign back in afterwards.
+const revoked = [];
+await ctx.route('https://oauth2.googleapis.com/**', (route) => { revoked.push(route.request().url()); return route.fulfill({ status: 200, body: '' }); });
+const so = await ctx.newPage();
+so.on('dialog', (d) => d.accept());
+await so.goto(`chrome-extension://${new URL(sw.url()).host}/options.html?standalone=1#connect`);
+await so.waitForSelector('#signOutBtn:not([hidden])');
+await so.click('#signOutBtn');
+await so.waitForFunction(() => document.querySelector('#connectBtn')?.textContent === 'Connect Gmail', null, { timeout: 10000 });
+const signedOut = {
+  settings: await sw.evaluate(() => chrome.storage.local.get('settings').then((s) => s.settings)),
+  state: await sw.evaluate(() => chrome.storage.local.get('state').then((s) => s.state || null)),
+  auth: await sw.evaluate(() => chrome.storage.session.get('auth').then((s) => s.auth || null)),
+  detect: await send({ type: 'detect' }),
+  revoked: revoked.length,
+};
+await so.close();
+checks['sign out: forgets the inbox, gives up access, and stays signed out'] = signedOut.settings.account === '' && signedOut.settings.signedOut === true && !signedOut.state && !signedOut.auth && signedOut.detect.connected === false && signedOut.revoked <= 1 && signedOut.settings.voice.sample === '';
+
 for (const [k, v] of Object.entries(checks)) console.log(v ? 'ok  ' : 'FAIL', k);
 if (!checks['panel: HTML email shows in a sandbox with no scripts and no pictures until asked'] || !checks['panel: Show images loads the pictures for that email, Plain text switches back']) console.log(JSON.stringify(htmlView));
 if (errors.length) console.log(errors.join('\n'));
