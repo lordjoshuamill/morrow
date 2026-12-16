@@ -544,7 +544,7 @@ function renderDetail() {
       refs.tools,
       el('span', { class: 'nav-gap' }),
       el('div', { class: 'glass' },
-        el('a', { class: 'tb', href: threadLink(item.threadId, ui.settings.account), target: '_blank', rel: 'noopener', title: 'Open in Gmail (o)', 'aria-label': 'Open in Gmail', html: TB_ICONS.gmail }))),
+        el('a', { class: 'tb', href: threadLink(item.threadId, ui.settings.account), target: '_blank', rel: 'noopener', title: 'Open in Gmail', 'aria-label': 'Open in Gmail' }, tbIcon('gmail')))),
     el('div', { class: 'detail-head' },
       avatarEl(document, { name: item.from || item.fromEmail, email: item.fromEmail, size: 40 }),
       el('div', { class: 'who' }, el('b', {}, item.from || item.fromEmail || 'Unknown sender'), el('span', {}, item.fromEmail || '')),
@@ -570,6 +570,9 @@ const TB_ICONS = {
   gmail: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4h6v6M20 4l-9 9"/><path d="M18 14v4a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4"/></svg>',
 };
 
+// The icons are fixed markup written here, parsed as SVG, never page or email content.
+const tbIcon = (name) => document.importNode(new DOMParser().parseFromString(TB_ICONS[name].replace('<svg ', '<svg xmlns="http://www.w3.org/2000/svg" '), 'image/svg+xml').documentElement, true);
+
 function renderDetailMeta() {
   const item = itemById(ui.view.id);
   if (!item) return;
@@ -580,7 +583,7 @@ function renderDetailMeta() {
     item.priority === 'urgent' ? chip('Urgent', '', 'urgent') : null,
     el('button', { type: 'button', class: 'link', id: 'person-rule', onclick: () => personSheet(item) }, 'Rule for this sender'),
   ].filter(Boolean));
-  const tb = (icon, label, attrs) => el('button', { type: 'button', class: 'tb', title: label, 'aria-label': label.replace(/ \(.\)$/, ''), html: TB_ICONS[icon], ...attrs });
+  const tb = (icon, label, attrs) => el('button', { type: 'button', class: 'tb', title: label, 'aria-label': label.replace(/ \(.\)$/, ''), ...attrs }, tbIcon(icon));
   refs.tools.replaceChildren(...[
     tb('archive', 'Archive (e)', { onclick: () => archive(item.id) }),
     status === 'needs_reply' || status === 'todo' ? tb('done', 'Mark done (d)', { onclick: () => markDone(item.id) }) : null,

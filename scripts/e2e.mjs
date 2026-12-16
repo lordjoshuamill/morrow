@@ -281,8 +281,9 @@ await page.click('.ask-morrow .chip:text-is("Summarize")');
 await page.waitForFunction(() => document.querySelector('.summary-card')?.textContent.includes('needs them by tomorrow'), null, { timeout: 30000 });
 
 const todoId = () => labels.find((l) => l.name === '📋 To Do')?.id;
-await page.click('.seg:has-text("To Do")');
-await page.waitForFunction(() => document.querySelector('.seg[aria-pressed="true"]')?.textContent.includes('To Do'));
+await page.click('#move-btn');
+await page.click('.move-pop .seg:has-text("To Do")');
+await page.waitForFunction(() => document.querySelector('.detail-meta .chip-label.status')?.textContent.includes('To Do'));
 await page.waitForTimeout(400);
 const statusMove = hits.modify.filter((m) => m.id === 'm1').at(-1);
 const statusAfter = (await m1Item()).status;

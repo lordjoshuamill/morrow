@@ -487,3 +487,51 @@ body.full.in-settings #overview, body.full.in-settings .reader { display: none !
 .act-result { font-size: 13px; color: var(--green, #30d158); flex: 1; }
 .act-cancelled, .act-undone { opacity: .75; }
 .turn.still, .act-card.still { animation: none; }
+
+/* ---------- 0.18: the email view, laid out like Apple Mail ---------- */
+/* A toolbar of icon buttons on glass capsules: Archive, Done, Snooze and Move together, Gmail on its own. */
+.detail-nav { gap: 8px; justify-content: flex-start; }
+.nav-gap { flex: 1; }
+.glass { display: inline-flex; align-items: center; gap: 2px; padding: 3px; border-radius: 999px; background: color-mix(in srgb, var(--card) 72%, transparent);
+  -webkit-backdrop-filter: saturate(180%) blur(20px); backdrop-filter: saturate(180%) blur(20px); box-shadow: 0 0 0 0.5px var(--line-strong), 0 1px 3px rgba(0,0,0,0.05); }
+.tb { display: inline-flex; align-items: center; justify-content: center; width: 34px; height: 28px; padding: 0; border-radius: 14px; background: transparent; color: var(--text-2); text-decoration: none; }
+.tb:hover:not(:disabled) { background: var(--fill); color: var(--text); }
+.tb:active:not(:disabled) { background: var(--fill-2); transform: scale(0.95); }
+.tb[aria-expanded="true"] { background: var(--fill); color: var(--text); }
+.tb svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.tools .pop-wrap { display: inline-flex; }
+.detail-nav .glass { height: 34px; box-sizing: border-box; }
+.full .detail-nav .back { display: none; }
+
+/* Who it's from, then the subject. */
+.detail-head { display: flex; align-items: center; gap: 12px; margin-top: 14px; }
+.detail-head .who { flex: 1; min-width: 0; display: grid; gap: 1px; }
+.detail-head .who b { font-size: 14px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.detail-head .who span { font-size: 12.5px; color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.detail-head .when { font-size: 12.5px; color: var(--text-2); white-space: nowrap; }
+.detail-subject { margin-top: 12px; }
+.full .detail-subject { font-size: 24px; }
+.detail-meta #person-rule { margin-left: auto; font-size: 12.5px; }
+
+/* The summary: a quiet gray note with Morrow's sparkle, not a blue banner. */
+.summary-card { position: relative; padding: 12px 14px 12px 40px; border-radius: 12px; background: var(--fill); }
+.summary-card::before { content: ""; position: absolute; left: 14px; top: 14px; width: 16px; height: 16px; background: var(--accent);
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M12 2.5l2.1 5.4 5.4 2.1-5.4 2.1L12 17.5l-2.1-5.4L4.5 10l5.4-2.1z'/%3E%3Cpath d='M19 15l.9 2.1 2.1.9-2.1.9L19 21l-.9-2.1L16 18l2.1-.9z'/%3E%3C/svg%3E") center / contain no-repeat;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M12 2.5l2.1 5.4 5.4 2.1-5.4 2.1L12 17.5l-2.1-5.4L4.5 10l5.4-2.1z'/%3E%3Cpath d='M19 15l.9 2.1 2.1.9-2.1.9L19 21l-.9-2.1L16 18l2.1-.9z'/%3E%3C/svg%3E") center / contain no-repeat; }
+.summary-card .eyebrow { color: var(--text-2); }
+
+/* Menus: a white card with a hairline, the hovered row in blue, like macOS. */
+.pop { border-radius: 10px; padding: 5px; box-shadow: 0 0 0 0.5px var(--line-strong), 0 10px 28px rgba(0,0,0,0.14); }
+.pop-item { height: 30px; border-radius: 6px; font-size: 13px; }
+.pop-label { display: inline-flex; align-items: center; gap: 9px; }
+.move-pop { width: 220px; }
+.move-pop .seg { flex: none; }
+.move-pop .tick { font-size: 13px; }
+.pop-note { font-size: 11.5px; color: var(--text-2); padding: 6px 10px 4px; margin-top: 4px; border-top: 0.5px solid var(--hair); }
+
+/* The mail list in the full view: plain rows like Apple Mail, the open one in soft gray. */
+.full ul.mail { background: transparent; box-shadow: none; border-radius: 0; overflow: visible; }
+.full ul.mail li .open { border-radius: 10px; }
+.full ul.mail li + li::before { left: 26px; right: 10px; }
+.full li.sel .open, .full li.sel .open:hover:not(:disabled) { background: var(--fill); }
+.full li.sel + li::before, .full li:has(+ li.sel)::after { opacity: 0; }
