@@ -903,3 +903,85 @@ html.desktop body.full .top .brand { -webkit-app-region: no-drag; }
 .item-tags .tag.st { display: inline-flex; align-items: center; gap: 5px; }
 .item-tags .tag.st .dot { width: 6px; height: 6px; border-radius: 50%; }
 .item-tags .tag.unsorted, .chip-label.unsorted { color: var(--text-3); border-style: dashed; }
+
+/* Ask Morrow, like Ask Linear: a small button in the corner opens a floating chat window over
+   the reader. The list keeps its full height. */
+.ask-launch { position: fixed; right: 22px; bottom: 18px; z-index: 40; display: inline-flex; align-items: center; gap: 7px; height: 30px; padding: 0 10px 0 9px;
+  border-radius: 9px; background: var(--card); color: var(--text); border: 0; box-shadow: 0 0 0 0.5px var(--line-strong), 0 2px 8px rgba(0,0,0,.08); font: 500 13px/1 var(--font, inherit); }
+.ask-launch:hover { background: var(--card); box-shadow: 0 0 0 0.5px var(--line-strong), 0 4px 14px rgba(0,0,0,.12); }
+.ask-launch.on { color: var(--accent); }
+.ask-launch-ic, .ask-head-ic { display: inline-grid; place-items: center; width: 15px; height: 15px; color: var(--accent); }
+.ask-launch svg, .ask-head-ic svg, .win-btn svg, .ask-tools button svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.ask-launch:hover .ask-launch-ic svg { animation: ask-twinkle .6s var(--ease); }
+@keyframes ask-twinkle { 50% { transform: rotate(18deg) scale(1.12); } }
+.ask-launch kbd, .ask-hint { font-size: 11px; }
+.ask-win { position: fixed; right: 22px; bottom: 58px; z-index: 41; width: 380px; max-width: calc(100vw - 44px); height: min(560px, calc(100vh - 96px));
+  display: flex; flex-direction: column; background: var(--card); border-radius: 14px; box-shadow: 0 0 0 0.5px var(--line-strong), 0 18px 48px rgba(0,0,0,.18); overflow: hidden;
+  animation: ask-up .22s var(--spring) both; transform-origin: bottom right; }
+.ask-win[hidden] { display: none; }
+@keyframes ask-up { from { opacity: 0; transform: translateY(8px) scale(.98); } }
+.ask-win.big { width: min(720px, calc(100vw - 300px)); height: calc(100vh - 96px); }
+.ask-win.min { height: auto; width: 280px; cursor: pointer; }
+.ask-win.min > .chat { display: none; }
+.ask-head { display: flex; align-items: center; gap: 8px; padding: 9px 8px 9px 12px; border-bottom: 0.5px solid var(--hair); flex: none; }
+.ask-win.min .ask-head { border-bottom: 0; }
+.ask-title { flex: 1; min-width: 0; font-weight: 600; font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.win-btn { width: 26px; height: 26px; padding: 0; display: grid; place-items: center; border-radius: 7px; background: transparent; color: var(--text-3); border: 0; }
+.win-btn:hover { background: var(--fill); color: var(--text); }
+.ask-win.min #ask-big { display: none; }
+.full .ask-win .chat { position: static; margin: 0; padding: 0; flex: 1; min-height: 0; display: flex; flex-direction: column; background: transparent; box-shadow: none; border: 0; -webkit-backdrop-filter: none; backdrop-filter: none; }
+.full .ask-win .chat-log { flex: 1; max-height: none; padding: 14px 14px 6px; align-content: start; }
+.full .ask-win .chat-log[hidden] { display: grid; visibility: hidden; }
+.full .ask-win .chat-suggest { flex-wrap: wrap; overflow: visible; -webkit-mask-image: none; mask-image: none; padding: 0 12px 8px; }
+.full .ask-win .chat-suggest .chip { font-size: 12px; }
+.full .ask-win .chat-form { margin: 0 10px 10px; flex-direction: column; align-items: stretch; background: var(--card); border-radius: 12px; box-shadow: 0 0 0 0.5px var(--line-strong); padding: 6px 6px 6px; }
+.full .ask-win .chat-form:focus-within { box-shadow: 0 0 0 1px var(--accent), 0 0 0 4px var(--accent-soft); }
+.full .ask-win .chat-form .tag-field { min-height: 34px; }
+.full .ask-win .chat-form input { padding: 0 6px; }
+.ask-tools { display: none; }
+.full .ask-win .ask-tools { display: flex; align-items: center; gap: 6px; padding: 2px 0 0 2px; }
+.full .ask-win .ask-tools button { position: static; transform: none; }
+.full .ask-win .ask-at { width: 26px; height: 26px; padding: 0; border-radius: 7px; background: transparent; color: var(--text-2); font-weight: 600; border: 0.5px solid var(--hair); }
+.full .ask-win .ask-at:hover { background: var(--fill); }
+.full .ask-win .ask-hint { margin-left: auto; color: var(--text-3); }
+.full .ask-win #ask-go { width: 28px; height: 28px; padding: 0; border-radius: 50%; display: grid; place-items: center; background: var(--fill); color: var(--text-3); }
+.full .ask-win #ask-go.ready { background: var(--accent); color: #fff; }
+.full .ask-win #ask-go:active:not(:disabled) { transform: scale(.92); }
+.full .ask-win .chat-form.thinking { animation: none; box-shadow: 0 0 0 1px var(--accent); }
+@media (prefers-reduced-motion: reduce) { .ask-win, .ask-launch:hover .ask-launch-ic svg { animation: none; } }
+/* The reply window and Ask Morrow share the bottom-right corner: the small reply bar steps aside
+   for the button, and an open reply hides the button until it's tucked away again. */
+.full .compose.min { margin-right: 136px; }
+body:has(.compose:not(.min)) .ask-launch { display: none; }
+.full .ask-win.min .chat { display: none; }
+.full .ask-win .chat { justify-content: flex-end; }
+.ask-empty { padding: 18px 16px 8px; display: grid; gap: 4px; }
+.ask-empty b { font-size: 15px; }
+.ask-empty p { margin: 0; color: var(--text-2); font-size: 13px; }
+.full .ask-win .chat-log:not(:empty) ~ .ask-empty, .full .ask-win .chat-log:not([hidden]) ~ .ask-empty { display: none; }
+.ask-launch.has-chat::after { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); margin-left: -2px; }
+
+/* Icons with some life: state icons keep their colour in every theme, and nudge on hover. */
+.mb .mb-ic.live, .rail .mb.on .mb-ic.live, .group-dot.live { color: var(--live) !important; }
+.mb-ic.live svg, .group-dot.live svg { width: 15px; height: 15px; display: block; transition: transform .25s var(--spring); }
+.group-dot.live { width: 14px; height: 14px; background: none; border-radius: 0; display: grid; place-items: center; }
+.group-dot.live svg { width: 13px; height: 13px; }
+.mb:hover .mb-ic svg { transform: scale(1.1) rotate(-8deg); }
+.mb:hover .mb-ic.live svg { transform: scale(1.12); }
+@media (prefers-color-scheme: light) { .rail:focus-within .mb.on .mb-ic.live { color: #fff !important; --knock: var(--accent); } }
+.mb-ic:not(.live) svg { transition: transform .25s var(--spring); }
+
+/* Buttons, after Linear: the category tabs are one soft segmented control, and the chosen one is
+   raised instead of filled blue. Suggestion chips are hairline outlines. */
+.cats:not([hidden]) { background: var(--fill); padding: 3px; border-radius: 10px; gap: 2px; }
+.cat, .cat:hover:not(:disabled) { height: 28px; border-radius: 7px; background: transparent; }
+.cat svg { width: 15px; height: 15px; }
+.cat.on, .cat.on:hover:not(:disabled) { background: var(--card); color: var(--text); box-shadow: 0 0 0 0.5px var(--line-strong), 0 1px 2px rgba(0,0,0,.08); }
+.cat.on svg { color: var(--accent); }
+.chip, .chip:hover:not(:disabled) { background: transparent; box-shadow: inset 0 0 0 0.5px var(--line-strong); height: 26px; border-radius: 8px; padding: 0 10px; color: var(--text-2); }
+.chip:hover:not(:disabled) { background: var(--fill); color: var(--text); }
+@media (prefers-color-scheme: dark) {
+  .cat, .cat:hover:not(:disabled) { background: transparent; }
+  .cat.on, .cat.on:hover:not(:disabled) { background: #2a2a30; color: var(--text); box-shadow: inset 0 0 0 0.5px rgba(255,255,255,.1), 0 1px 2px rgba(0,0,0,.4); }
+}
+@media (prefers-reduced-motion: reduce) { .mb:hover .mb-ic svg, .mb:hover .mb-ic.live svg { transform: none; } }

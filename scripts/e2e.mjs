@@ -761,6 +761,13 @@ await fullPage.click('#move-btn');
 await fullPage.keyboard.press('2');
 await fullPage.waitForFunction(() => document.querySelector('.detail-meta .chip-label')?.textContent === 'To do', null, { timeout: 10000 }).catch(() => {});
 const adopted = { item: await sw.evaluate(() => chrome.storage.local.get('state').then((s) => s.state.items.find((i) => i.id === 'mz1'))), labels: [...store.find((m) => m.id === 'mz1').labelIds] };
+await fullPage.keyboard.press('Escape');
+await fullPage.click('#ask-launch');
+const askOpen = await fullPage.evaluate(() => ({ shown: !document.querySelector('#ask-win').hidden, focus: document.activeElement?.id, inWin: !!document.querySelector('#ask-win #ask-form') }));
+await fullPage.keyboard.press('Escape');
+const askClosed = await fullPage.evaluate(() => document.querySelector('#ask-win').hidden);
+checks['full view: Ask Morrow opens in a floating window and Esc closes it'] = askOpen.shown && askOpen.focus === 'ask-input' && askOpen.inWin && askClosed;
+if (!checks['full view: Ask Morrow opens in a floating window and Esc closes it']) console.log('ASKWIN', JSON.stringify({ askOpen, askClosed }));
 await fullPage.close();
 checks['all mail: newest first, unsorted mail shows and can be given a status'] = allMail.title === 'Newest' && allMail.first === 'mz1' && allMail.unsortedTag === 'Not sorted yet' && allMail.statusTags > 0
   && unsortedReader.chip === 'Not sorted yet' && !unsortedReader.compose && adopted.item?.status === 'todo' && adopted.labels.length > 2;
