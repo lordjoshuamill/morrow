@@ -2195,7 +2195,7 @@ function swapIn(parent, kids) {
     old.get(k).push(n);
   }
   const frag = document.createDocumentFragment();
-  frag.append(...kids.filter((k) => k != null && k !== false));
+  frag.append(...kids.flat(Infinity).filter((k) => k != null && k !== false));
   if (old.size) {
     const kept = [];
     for (const n of [...frag.querySelectorAll(KEEP)]) {
@@ -2247,6 +2247,13 @@ const SETTINGS_SECTIONS = [
   ['chrome', 'Chrome extension', '#34c759', '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3.5"/><path d="M12 8.5h8.5M8.97 13.75 4.7 6.4M15.03 13.75 10.8 21"/>', 'desktop'],
   ['startover', 'Start over', '#ff3b30', '<path d="M3 12a9 9 0 1 0 3-6.7"/><path d="M3 4v5h5"/>'],
 ].filter(([, , , , only]) => only !== 'desktop' || onDesktop());
+// Settings are grouped under small headings, as Linear does.
+const SETTINGS_GROUPS = [
+  ['Account', ['connect', 'apps']],
+  ['Mail', ['labels', 'rules', 'voice', 'rhythm', 'cleanup']],
+  ['Morrow', ['ai', 'updates', 'chrome', 'logs']],
+  ['Danger zone', ['startover']],
+];
 const sectionIcon = (color, paths) => {
   const i = el('span', { class: 'set-ic', style: `--c:${color}`, 'aria-hidden': 'true' });
   i.innerHTML = `<svg viewBox="0 0 24 24">${paths}</svg>`; // Morrow's own fixed icons.
@@ -2305,14 +2312,17 @@ function renderSettingsRail() {
   const { settings } = ui;
   const name = displayName(settings);
   swapIn($('#sidebar'), [
-    el('button', { type: 'button', class: 'mb set-back', onclick: closeSettings }, BACK_ICON(), el('span', { class: 'mb-name' }, 'Mail')),
+    el('button', { type: 'button', class: 'mb set-back', onclick: closeSettings }, BACK_ICON(), el('span', { class: 'mb-name' }, 'Back to mail')),
     el('button', { type: 'button', class: `set-account${ui.settingsSection === 'connect' ? ' on' : ''}`, onclick: () => goSection('connect') },
       avatarEl(document, { name, email: settings.account, size: 36, photo: settings.profile?.photo }),
       el('span', { class: 'set-account-text' }, el('b', {}, name || settings.account || 'Not connected'), el('small', {}, settings.account || 'Connect Gmail to start'))),
-    el('section', { class: 'mb-section' }, el('div', { class: 'mb-head static' }, 'Settings'),
-      el('div', { class: 'mb-rows' }, SETTINGS_SECTIONS.map(([id, label, color, paths]) =>
-        el('button', { type: 'button', class: `mb${ui.settingsSection === id ? ' on' : ''}`, 'aria-current': ui.settingsSection === id ? 'true' : undefined, onclick: () => goSection(id) },
-          sectionIcon(color, paths), el('span', { class: 'mb-name' }, label)))))]);
+    SETTINGS_GROUPS.map(([group, ids]) => {
+      const rows = ids.map((id) => SETTINGS_SECTIONS.find((x) => x[0] === id)).filter(Boolean);
+      return rows.length ? el('section', { class: 'mb-section' }, el('div', { class: 'mb-head static' }, group),
+        el('div', { class: 'mb-rows' }, rows.map(([id, label, color, paths]) =>
+          el('button', { type: 'button', class: `mb${ui.settingsSection === id ? ' on' : ''}`, 'aria-current': ui.settingsSection === id ? 'true' : undefined, onclick: () => goSection(id) },
+            sectionIcon(color, paths), el('span', { class: 'mb-name' }, label))))) : null;
+    })]);
   $('#list-head')?.replaceChildren();
 }
 

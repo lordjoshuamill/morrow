@@ -865,3 +865,19 @@ details.group > summary:focus-visible h2 { box-shadow: 0 0 0 3px var(--accent-so
 .loading-bar[hidden] { display: block; visibility: hidden; opacity: 0; }
 .loading-bar { transition: opacity .4s var(--ease), visibility .4s; opacity: .75; }
 .loading-bar:not([hidden]) { animation: none; }
+
+/* 0.25: Settings' left column, after Linear: only the way back and the sections, in small groups,
+   with quiet icons. The mail tools step aside while you're in Settings. */
+.full.in-settings .rail .top .actions, .full.in-settings .rail #update-card, .full.in-settings .rail .rail-foot,
+.full.in-settings .rail > :not(.top, #sidebar, nav, .mb-section) { display: none !important; }
+.full.in-settings .set-back { color: var(--text-2); font-size: 13px; height: 30px; margin: 6px 0 4px; }
+.full.in-settings .set-back:hover:not(:disabled) { color: var(--text); background: var(--fill); }
+.full.in-settings .set-account { background: transparent; box-shadow: none; padding: 8px; margin: 0 0 6px; border-radius: 8px; }
+.full.in-settings .set-account:hover:not(:disabled) { background: var(--fill); }
+.full.in-settings .set-account.on { background: var(--fill-2); box-shadow: none; }
+.full.in-settings .mb-section { margin-top: 10px; }
+.full.in-settings .mb-head.static { height: 22px; font-size: 11.5px; font-weight: 500; letter-spacing: 0; color: var(--text-3); }
+.full.in-settings .mb { height: 30px; font-size: 13px; }
+.full.in-settings .set-ic { background: none !important; color: var(--text-2); }
+.full.in-settings .mb.on .set-ic { color: var(--text); }
+.full.in-settings .rail:focus-within .mb.on, .full.in-settings .mb.on { background: var(--fill-2); color: var(--text); }
