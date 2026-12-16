@@ -52,3 +52,19 @@ test('the parser reads the headers used to spot machine mail', () => {
   assert.equal(p.precedence, 'bulk');
   assert.equal(p.autoSubmitted, 'auto-replied');
 });
+
+test('service mail gets no draft: company addresses, known apps and bulk headers', () => {
+  for (const over of [
+    { fromEmail: 'support@anthropic.com' },
+    { fromEmail: 'team@mail.anthropic.com' },
+    { fromEmail: 'hello@figma.com' },
+    { fromEmail: 'billing@hostinger.com' },
+    { fromEmail: 'jokob@github.com' },
+    { fromEmail: 'ana@x.com', listId: '<repo.github.com>' },
+    { fromEmail: 'ana@x.com', feedbackId: '123:campaign:esp' },
+    { fromEmail: 'ana@x.com', githubReason: 'review_requested' },
+  ]) assert.equal(isAutomated(e(over)), true, JSON.stringify(over));
+  // A person at one of those companies, writing from their own first.last address, is still a person.
+  assert.equal(isAutomated(e({ fromEmail: 'mwila.banda@github.com' })), false);
+  assert.equal(isAutomated(e({ fromEmail: 'chanda@gallery.example' })), false);
+});

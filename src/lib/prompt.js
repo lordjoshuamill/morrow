@@ -27,9 +27,10 @@ export function decisionSchema(names) {
   return {
     type: 'object',
     additionalProperties: false,
-    required: ['status', 'smart_label', 'priority', 'summary', 'draft'],
+    required: ['status', 'from_person', 'smart_label', 'priority', 'summary', 'draft'],
     properties: {
       status: { type: 'string', enum: STATUSES },
+      from_person: { type: 'boolean' },
       smart_label: { type: 'string', enum: [...names, 'none'] },
       priority: { type: 'string', enum: PRIORITIES },
       summary: { type: 'string' },
@@ -176,7 +177,8 @@ export function buildSystemPrompt(settings, mode = 'sort', opts = {}) {
       '',
       'priority is "urgent" only for a real deadline today or tomorrow, money or access at risk, or someone blocked until the user answers. Most mail is "normal". Bulk mail is "low".',
       'summary is one plain sentence of at most 20 words saying what the sender wants.',
-      mode === 'draft' ? 'Always write a draft.' : 'Write a draft only when status is "needs_reply". Otherwise leave draft empty.',
+      'from_person is true only when a real person wrote this email to the user themselves. It is false for mail from a company, app, service, store, bank or school system, and for notifications, receipts, alerts and newsletters, even when they are signed with a name or ask a question.',
+      mode === 'draft' ? 'Always write a draft.' : 'Write a draft only when status is "needs_reply" and from_person is true. Otherwise leave draft empty. Mail that is not from a person is never "needs_reply": use "todo" if the user must act, otherwise "fyi" or "promotion".',
     ];
   }
   return [
@@ -292,7 +294,10 @@ export function normalizeDecision(raw, names, mode = 'sort') {
   if (mode === 'followup' || mode === 'redraft' || mode === 'draft') {
     return { status: 'needs_reply', smartLabel: matchSmart(d.smart_label, names), priority, summary, draft, needsReply: true };
   }
-  const status = STATUSES.includes(d.status) ? d.status : 'fyi';
+  // Only a person gets a reply draft. A company's or app's mail that wants something is a to-do.
+  const person = d.from_person !== false;
+  let status = STATUSES.includes(d.status) ? d.status : 'fyi';
+  if (!person && status === 'needs_reply') status = 'todo';
   const needsReply = status === 'needs_reply';
   return { status, smartLabel: matchSmart(d.smart_label, names), priority, summary, draft: needsReply ? draft : '', needsReply };
 }
