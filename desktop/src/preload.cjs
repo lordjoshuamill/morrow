@@ -78,6 +78,7 @@ function install() {
     checkUpdates: () => b.invoke('morrow:desktop', { op: 'checkUpdates' }),
     downloadUpdate: () => b.invoke('morrow:desktop', { op: 'downloadUpdate' }),
     openReleases: () => b.invoke('morrow:desktop', { op: 'releases' }),
+    setupOllama: () => b.invoke('morrow:desktop', { op: 'setupOllama' }),
   };
 }
 if (contextBridge.executeInMainWorld) contextBridge.executeInMainWorld({ func: install });

@@ -174,3 +174,10 @@ html.embed-wide .close-x { background: rgba(255, 255, 255, .7); color: #1d1d1f; 
 /* Morrow for Windows: get the Chrome extension. */
 .chrome-get { display: grid; justify-items: center; gap: 10px; text-align: center; }
 .chrome-get button { height: 40px; padding: 0 20px; border-radius: 20px; font-size: 14px; }
+
+/* Free AI on this computer: one card with one button and a progress bar. */
+.local-setup { display: grid; gap: 8px; margin-top: 12px; padding: 14px 16px; border-radius: 14px; background: var(--accent-soft); text-align: left; }
+.local-setup b { font-size: 14px; }
+.local-setup p { margin: 0; line-height: 1.45; }
+.local-setup .bad { color: var(--red); }
+.local-setup button { justify-self: start; }

@@ -9,6 +9,7 @@ import { APP_ICONS } from './lib/appicons.js';
 import { moveIntoApp } from './lib/app.js';
 import { updateText, runUpdateAction } from './lib/updatetext.js';
 import { EXTENSION_URL } from './lib/links.js';
+import { waitForOllama, getOllama } from './lib/localai.js';
 
 const log = makeLogger('settings');
 catchUncaught(window, log);
@@ -247,7 +248,7 @@ async function aiReport() {
         fix: [['chrome-extension://*', 'Copy value'], ['setx OLLAMA_ORIGINS "chrome-extension://*"', 'Copy Windows command'], ['launchctl setenv OLLAMA_ORIGINS "chrome-extension://*"', 'Copy Mac command']],
       };
     }
-    if (e.code === 'not_running') return { ok: false, text: "Ollama isn't running on this computer. Install it from ollama.com, open it, and check again. Or pick another AI above." };
+    if (e.code === 'not_running') return { ok: false, code: 'not_running', text: "Ollama isn't running on this computer. Press Set up Ollama for me, or pick another AI above." };
     return { ok: false, text: e.message };
   }
 }
@@ -269,6 +270,7 @@ async function checkAI() {
     const r = await aiReport();
     aiOk = r.ok;
     if (settings.provider === 'ollama') drawReport($('#ollamaCheck'), r);
+    $('#getOllama').hidden = !(settings.provider === 'ollama' && r.code === 'not_running');
     if (settings.provider === 'chrome') {
       $('#chromeStatus').textContent = r.text;
       $('#chromeDownload').hidden = (await chromeAIStatus()) !== 'downloadable';
@@ -563,6 +565,23 @@ async function init() {
   ou.oninput = () => { settings.ollamaUrl = ou.value.trim().replace(/\/+$/, ''); save(); };
   $('#ollamaModel').onchange = (e) => { settings.ollamaModel = e.target.value; save(); checkAI(); };
   $('#ollamaRefresh').onclick = async () => { await checkAI(); toast('Checked Ollama'); };
+  // Gets Ollama (Windows installs it, Chrome opens its download page) and waits for it to run.
+  $('#getOllama').onclick = async () => {
+    const say = (t) => { $('#getOllamaStatus').textContent = t; };
+    $('#getOllama').disabled = true;
+    say(onDesktop() ? 'Getting Ollama…' : 'Install Ollama from the page that opened, then open it.');
+    const r = await getOllama();
+    if (!r?.ok) { say(r?.error || 'Morrow couldn’t get Ollama.'); $('#getOllama').disabled = false; return; }
+    if (r.installing) say('Finish Ollama’s installer. Morrow carries on by itself once Ollama is running.');
+    const models = await waitForOllama(settings.ollamaUrl).catch(() => null);
+    say(models ? (models.length ? 'Ollama is running.' : 'Ollama is running. Download a model under Get a model.') : 'Ollama hasn’t started yet. Open it, then press Check Ollama.');
+    $('#getOllama').disabled = false;
+    await checkAI();
+  };
+  chrome.runtime.onMessage.addListener((m) => {
+    if (m?.type === 'ollamaSetup' && m.status === 'downloading') $('#getOllamaStatus').textContent = `Downloading Ollama: ${m.percent || 0}%`;
+    else if (m?.type === 'ollamaSetup' && m.status === 'checking') $('#getOllamaStatus').textContent = 'Checking that Ollama signed the installer…';
+  });
 
   renderApps();
   for (const k of APP_KEYS) if (settings.googleApps?.[k] && appsGranted(settings.googleScopes)[k]) checkApp(k);

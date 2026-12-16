@@ -242,7 +242,11 @@ body.full { display: grid; grid-template-columns: 248px minmax(340px, 430px) min
 .full .tools { top: 0; margin: 0 -16px; padding: 14px 16px 8px; }
 .full .chat { margin: 0 -16px; bottom: 0; }
 .full .reader { grid-column: 3; overflow-y: auto; padding: 0 40px 40px; min-width: 0; }
-.full .reader .detail { max-width: 760px; margin: 0 auto; }
+.full .reader .detail { max-width: none; margin: 0; }
+/* The reading pane fills the whole right side, as in Apple Mail. Plain-text mail keeps a readable
+   line length; HTML mail fills the card and centres its own design inside it. */
+.full .reader .email-body:not(iframe) { max-width: 82ch; }
+@media (min-width: 1700px) { .full .reader { padding-left: 56px; padding-right: 56px; } }
 .full .detail-nav { top: 0; margin: 0 -40px; padding: 14px 40px 10px; }
 .full .detail-nav .back { visibility: hidden; }
 .full .detail-subject { font-size: 26px; }

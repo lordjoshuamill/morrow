@@ -9,6 +9,7 @@ import { makeAuth, readClientFile } from './oauth.js';
 import { offscreen } from './offscreen.js';
 import electronUpdater from 'electron-updater';
 import { makeUpdates, trayItems, RELEASES_URL, fakeUpdater } from './updates.js';
+import { makeOllamaSetup } from './ollama-setup.js';
 const { autoUpdater } = electronUpdater;
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -91,6 +92,14 @@ const updates = makeUpdates({
   broadcast: (s) => toFrames('morrow:update', s),
 });
 autoUpdater.logger = { info: () => {}, warn: (m) => console.warn(String(m)), error: (m) => console.warn(String(m)), debug: () => {} };
+
+// Free AI for people without it: start Ollama, or download and open its installer.
+const ollamaSetup = makeOllamaSetup({
+  fetchImpl: (url) => net.fetch(url),
+  tempDir: app.getPath('temp'),
+  openPath: (f) => shell.openPath(f),
+  progress: (p) => toFrames('morrow:message', { type: 'ollamaSetup', ...p }),
+});
 
 function restartToUpdate() {
   if (updates.get().status !== 'ready') return;
@@ -242,6 +251,7 @@ function ipc() {
     else if (op === 'checkUpdates') return updates.check();
     else if (op === 'downloadUpdate') return updates.download();
     else if (op === 'releases') shell.openExternal(RELEASES_URL);
+    else if (op === 'setupOllama') return ollamaSetup.start();
     else if (op === 'menu') tray.popUpContextMenu(await trayMenu());
     else if (op === 'loginItem') return app.getLoginItemSettings().openAtLogin;
     else if (op === 'external' && /^https:\/\//.test(String(url || ''))) shell.openExternal(url);
