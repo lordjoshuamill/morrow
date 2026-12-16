@@ -360,7 +360,8 @@ test('profile photo: asked for on sign-in, fetched once granted, initials stay a
 test('Settings never writes a stale copy of the background-owned keys back', async () => {
   const fs = await import('node:fs');
   const opt = fs.readFileSync(new URL('../src/options.js', import.meta.url), 'utf8');
-  assert.match(opt, /BACKGROUND_KEYS = \['account', 'aliases', 'profile', 'googleScopes', 'googleApps', 'imageSenders', 'paused', 'onboarded', 'tourDone', 'setupHidden', 'styleSkipped'\]/);
+  const keys = opt.match(/BACKGROUND_KEYS = \[([^\]]*)\]/)[1];
+  for (const k of ['account', 'accounts', 'signedOut', 'aliases', 'profile', 'googleScopes', 'googleApps', 'imageSenders', 'paused', 'onboarded', 'tourDone', 'setupHidden', 'styleSkipped']) assert.ok(keys.includes(`'${k}'`), k);
   // Your voice is edited in Settings, so it is never taken back from storage.
   assert.doesNotMatch(opt, /BACKGROUND_KEYS = [^\n]*'voice'/);
   assert.match(opt, /await freshen\(\);\n    await chrome\.storage\.local\.set\(\{ settings \}\)/);

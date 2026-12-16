@@ -278,3 +278,10 @@ html.embed-narrow .grid2, html.embed-narrow .rule-row, html.embed-narrow .person
 .clean-row .why.answered { color: var(--green, #248a3d); }
 button.danger-fill { color: #fff; background: var(--red); font-weight: 600; }
 button.danger-fill:hover:not(:disabled) { background: var(--red); filter: brightness(1.06); }
+
+/* Other Gmail accounts, each with a Switch button. */
+#otherAccounts { display: grid; gap: 8px; }
+#otherAccounts[hidden] { display: none; }
+.account-row { display: flex; align-items: center; gap: 12px; }
+.account-row .gt { flex: 1; min-width: 0; display: grid; gap: 1px; }
+.account-row .gt small { color: var(--text-2); }

@@ -46,7 +46,7 @@ function toast(text) {
 
 // Keys the background page writes (sign-in, Google apps, your photo). Settings never writes stale
 // copies of them back over newer ones.
-const BACKGROUND_KEYS = ['account', 'aliases', 'profile', 'googleScopes', 'googleApps', 'imageSenders', 'paused', 'onboarded', 'tourDone', 'setupHidden', 'styleSkipped'];
+const BACKGROUND_KEYS = ['account', 'accounts', 'signedOut', 'extensionOffered', 'aliases', 'profile', 'googleScopes', 'googleApps', 'imageSenders', 'paused', 'onboarded', 'tourDone', 'setupHidden', 'styleSkipped'];
 async function freshen() {
   const stored = (await chrome.storage.local.get('settings')).settings || {};
   for (const k of BACKGROUND_KEYS) if (k in stored) settings[k] = stored[k];
@@ -384,12 +384,12 @@ function renderSetup() {
 async function connect(button) {
   await save(true);
   button.disabled = true;
-  const res = await send({ type: 'connect' });
+  const res = await send({ type: 'connect', add: !!settings.account });
   button.disabled = false;
   if (res?.ok) {
     await freshen();
     settings.account = res.account;
-    toast('Gmail connected');
+    toast(res.added ? `Added ${res.account}` : 'Gmail connected');
     renderApps();
   } else toast(res?.error || 'Could not connect');
   renderAccount();
@@ -487,11 +487,31 @@ async function renderAccount() {
   $('#accountDot').title = !done ? 'Not connected' : state.needsAuth ? 'Needs you to sign in again' : 'Connected';
   $('#accountAvatar').replaceChildren(avatarEl(document, { name, email: settings.account, size: 40, photo: settings.profile?.photo }));
   $('#accountAvatarBig').replaceChildren(avatarEl(document, { name, email: settings.account, size: 44, photo: settings.profile?.photo }));
-  $('#connectBtn').textContent = done ? 'Switch Account…' : 'Connect Gmail';
+  $('#connectBtn').textContent = done ? 'Add Account…' : 'Connect Gmail';
+  renderOtherAccounts();
   $('#connectBtn').classList.toggle('primary', !done);
   $('#signOutBtn').hidden = !done;
   if (state?.spentToday) $('#spent').textContent = `Spent today: about ${formatUSD(state.spentToday)} on ${plural(state.usedToday, 'email')}.`;
   $('#importLine').textContent = importText(state.import);
+}
+
+// The other Gmail accounts added here, each a click away.
+function renderOtherAccounts() {
+  const others = (settings.accounts || []).filter((a) => a.email.toLowerCase() !== String(settings.account || '').toLowerCase());
+  $('#otherAccounts').hidden = !others.length || !settings.account;
+  $('#accountList').replaceChildren(...others.map((a) => el('div', { class: 'grow account-row' },
+    avatarEl(document, { name: a.profile?.name || a.email, email: a.email, size: 32, photo: a.profile?.photo }),
+    el('span', { class: 'gt' }, el('b', {}, a.profile?.name || a.email), a.profile?.name ? el('small', {}, a.email) : null),
+    el('button', { type: 'button', class: 'switch-account', onclick: async (e) => {
+      const btn = e.currentTarget;
+      btn.disabled = true;
+      const res = await send({ type: 'useAccount', email: a.email });
+      if (!res?.ok) { btn.disabled = false; return toast(res?.error || 'Morrow could not switch accounts'); }
+      await freshen();
+      await renderAccount();
+      renderApps();
+      toast(res.needsAuth ? `Switched to ${a.email}. Sign in to keep sorting.` : `Switched to ${a.email}`);
+    } }, 'Switch'))));
 }
 
 async function init() {
@@ -513,14 +533,17 @@ async function init() {
 
   $('#connectBtn').onclick = (e) => connect(e.currentTarget);
   $('#signOutBtn').onclick = async (e) => {
-    if (!confirm(`Sign out of ${settings.account}? Morrow stops sorting and forgets this inbox on this computer. Your mail, labels and drafts in Gmail stay as they are.`)) return;
-    e.currentTarget.disabled = true;
+    const btn = e.currentTarget;
+    const others = (settings.accounts || []).some((a) => a.email.toLowerCase() !== settings.account.toLowerCase());
+    if (!confirm(`Sign out of ${settings.account}? Morrow forgets this inbox on this computer${others ? ' and opens your other account' : ' and stops sorting'}. Your mail, labels and drafts in Gmail stay as they are.`)) return;
+    btn.disabled = true;
     const res = await send({ type: 'signOut' });
-    e.currentTarget.disabled = false;
+    btn.disabled = false;
     if (!res?.ok) return toast(res?.error || 'Morrow could not sign out');
     settings = withDefaults((await chrome.storage.local.get('settings')).settings);
+    state = (await chrome.storage.local.get('state')).state || {};
     await renderAccount();
-    toast('Signed out');
+    toast(res.account ? `Signed out. ${res.account} is open now.` : 'Signed out');
   };
   $('#signInBtn').onclick = (e) => connect(e.currentTarget);
   $('#learnBtn').onclick = (e) => learn(e.currentTarget);

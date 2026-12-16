@@ -58,6 +58,7 @@ export const DEFAULTS = {
   styleSkipped: false,
   extensionOffered: false,
   signedOut: false,
+  accounts: [],
   provider: 'ollama',
   model: DEFAULT_MODEL,
   ollamaUrl: 'http://localhost:11434',
@@ -150,6 +151,7 @@ export function withDefaults(saved = {}) {
     setupHidden: !!s.setupHidden,
     imageSenders: Array.isArray(s.imageSenders) ? [...new Set(s.imageSenders.filter((x) => typeof x === 'string' && x.includes('@')).map((x) => x.trim().toLowerCase()))].slice(-300) : [],
     profile: { name: String(s.profile?.name || ''), photo: /^https:\/\//.test(s.profile?.photo || '') ? s.profile.photo : '' },
+    accounts: Array.isArray(s.accounts) ? s.accounts.filter((a) => a && typeof a.email === 'string' && a.email.includes('@')).slice(0, 10) : [],
   };
 }
 

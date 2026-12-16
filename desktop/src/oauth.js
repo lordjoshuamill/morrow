@@ -76,9 +76,26 @@ async function tokenCall(fetchImpl, body) {
   return data;
 }
 
+// Saved sign-ins, one per Google account: { accounts: { email: { refreshToken, scopes, at } }, last }.
+// An older single sign-in ({ refreshToken, scopes }) is read as the account it belongs to.
+export function readSaved(saved) {
+  if (!saved) return { accounts: {}, last: '' };
+  if (saved.accounts) return { accounts: { ...saved.accounts }, last: saved.last || '' };
+  return saved.refreshToken ? { accounts: { '': saved }, last: '' } : { accounts: {}, last: '' };
+}
+
 // The whole thing, with every outside piece passed in so it can be tested.
 export function makeAuth({ client, store, openExternal, fetchImpl = fetch, now = () => Date.now() }) {
   const hasAll = (granted, wanted) => wanted.every((s) => granted.includes(s));
+  const key = (email) => String(email || '').toLowerCase();
+  const revoke = (token) => (token ? fetchImpl(`https://oauth2.googleapis.com/revoke?token=${encodeURIComponent(token)}`, { method: 'POST' }).catch(() => {}) : null);
+  // Which Google account a new sign-in belongs to, from Gmail itself.
+  const whoIs = async (accessToken) => {
+    try {
+      const res = await fetchImpl('https://gmail.googleapis.com/gmail/v1/users/me/profile', { headers: { Authorization: `Bearer ${accessToken}` } });
+      return res.ok ? key((await res.json()).emailAddress) : '';
+    } catch { return ''; }
+  };
   return {
     // chrome.identity.launchWebAuthFlow, for the desktop.
     async launchWebAuthFlow({ url, interactive }) {
@@ -86,11 +103,20 @@ export function makeAuth({ client, store, openExternal, fetchImpl = fetch, now =
       const c = typeof client === 'function' ? await client(interactive) : client;
       if (!c?.clientId) throw new Error(interactive ? 'Morrow needs its Google sign-in file to connect Gmail' : 'interaction_required');
       const { scopes, loginHint } = readRequest(url);
-      const saved = await store.get();
+      const all = readSaved(await store.get());
       if (!interactive) {
-        if (!saved?.refreshToken || !hasAll(saved.scopes || [], scopes)) throw new Error('interaction_required');
-        const t = await tokenCall(fetchImpl, { client_id: c.clientId, client_secret: c.clientSecret, grant_type: 'refresh_token', refresh_token: saved.refreshToken });
-        return asRedirect({ ...t, scope: t.scope || saved.scopes.join(' ') });
+        // The account asked for, else the one used last; an older single sign-in counts for either.
+        const who = key(loginHint) || all.last;
+        const mine = all.accounts[who] || (all.accounts[''] && (!loginHint || Object.keys(all.accounts).length === 1) ? all.accounts[''] : null);
+        if (!mine?.refreshToken || !hasAll(mine.scopes || [], scopes)) throw new Error('interaction_required');
+        const t = await tokenCall(fetchImpl, { client_id: c.clientId, client_secret: c.clientSecret, grant_type: 'refresh_token', refresh_token: mine.refreshToken });
+        if (who && !all.accounts[who]) {
+          // Move an older single sign-in under its account.
+          all.accounts[who] = mine;
+          delete all.accounts[''];
+          await store.set({ accounts: all.accounts, last: who });
+        }
+        return asRedirect({ ...t, scope: t.scope || mine.scopes.join(' ') });
       }
       const { verifier, challenge } = pkce();
       const state = crypto.randomBytes(16).toString('hex');
@@ -100,13 +126,23 @@ export function makeAuth({ client, store, openExternal, fetchImpl = fetch, now =
       const code = await wait.code;
       const t = await tokenCall(fetchImpl, { client_id: c.clientId, client_secret: c.clientSecret, grant_type: 'authorization_code', code, code_verifier: verifier, redirect_uri: redirectUri });
       const granted = (t.scope || scopes.join(' ')).split(/\s+/).filter(Boolean);
-      await store.set({ refreshToken: t.refresh_token || saved?.refreshToken || '', scopes: granted, at: now() });
+      const who = (await whoIs(t.access_token)) || key(loginHint);
+      const before = all.accounts[who] || (who ? null : all.accounts['']);
+      if (who) delete all.accounts[''];
+      all.accounts[who] = { refreshToken: t.refresh_token || before?.refreshToken || '', scopes: granted, at: now() };
+      await store.set({ accounts: all.accounts, last: who });
       return asRedirect({ ...t, scope: granted.join(' ') });
     },
-    async signOut() {
-      const saved = await store.get();
-      await store.set(null);
-      if (saved?.refreshToken) await fetchImpl(`https://oauth2.googleapis.com/revoke?token=${encodeURIComponent(saved.refreshToken)}`, { method: 'POST' }).catch(() => {});
+    // Signs one account out, or every account when none is named.
+    async signOut(email) {
+      const all = readSaved(await store.get());
+      const names = email ? [key(email), ...(Object.keys(all.accounts).length === 1 ? [''] : [])] : Object.keys(all.accounts);
+      for (const n of names) {
+        await revoke(all.accounts[n]?.refreshToken);
+        delete all.accounts[n];
+      }
+      const left = Object.keys(all.accounts);
+      await store.set(left.length ? { accounts: all.accounts, last: left.includes(all.last) ? all.last : left[0] } : null);
     },
   };
 }

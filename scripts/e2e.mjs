@@ -44,13 +44,15 @@ const matches = (m, q, labelIds) => {
   return !d || Number(m.internalDate) >= now - Number(d[1]) * DAY;
 };
 
+let profileEmail = 'me@example.com';
 await ctx.route('https://gmail.googleapis.com/**', async (route) => {
   const req = route.request();
   const u = new URL(req.url());
   const p = u.pathname.replace('/gmail/v1/users/me', '');
   const json = (o) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(o) });
   const body = () => JSON.parse(req.postData() || '{}');
-  if (p.endsWith('/settings/sendAs')) return json({ sendAs: [{ sendAsEmail: 'me@example.com' }] });
+  if (p === '/profile') return json({ emailAddress: profileEmail, messagesTotal: store.length });
+  if (p.endsWith('/settings/sendAs')) return json({ sendAs: [{ sendAsEmail: profileEmail }] });
   if (/send/.test(p)) { hits.send++; return json({}); }
   if (p === '/messages') {
     const all = store.filter((m) => matches(m, u.searchParams.get('q') || '', u.searchParams.getAll('labelIds'))).sort((a, b) => b.internalDate - a.internalDate);
@@ -739,6 +741,16 @@ const checks = {
   'state saved': state.processed.length >= 5 && state.items.length >= 5 && !!state.waiting.t3,
   'no page errors': errors.length === 0,
 };
+// Several accounts: adding a second keeps the first one's mail aside, and switching brings it back.
+const itemsBefore = (await sw.evaluate(() => chrome.storage.local.get('state').then((s) => s.state?.items?.length || 0)));
+profileEmail = 'work@example.com';
+const added = await send({ type: 'connect', add: true });
+const afterAdd = await sw.evaluate(() => chrome.storage.local.get(null).then((all) => ({ account: all.settings.account, list: all.settings.accounts.map((a) => a.email), items: all.state?.items?.length || 0, parked: all['state:me@example.com']?.items?.length || 0 })));
+profileEmail = 'me@example.com';
+const switched = await send({ type: 'useAccount', email: 'me@example.com' });
+const afterSwitch = await sw.evaluate(() => chrome.storage.local.get(null).then((all) => ({ account: all.settings.account, items: all.state?.items?.length || 0, parked: all['state:work@example.com'] ? 1 : 0 })));
+const accounts = { added, afterAdd, switched, afterSwitch, itemsBefore };
+
 // Sign out: Settings' Sign Out gives up Google's access and forgets the inbox here, and Morrow
 // doesn't quietly sign back in afterwards.
 const revoked = [];
@@ -747,6 +759,11 @@ const so = await ctx.newPage();
 so.on('dialog', (d) => d.accept());
 await so.goto(`chrome-extension://${new URL(sw.url()).host}/options.html?standalone=1#connect`);
 await so.waitForSelector('#signOutBtn:not([hidden])');
+await so.click('#signOutBtn');
+// The first sign-out opens the other account; the second leaves Morrow signed out.
+await so.waitForFunction(() => /work@example\.com/.test(document.querySelector('#accountSub')?.textContent || ''), null, { timeout: 10000 });
+await so.waitForSelector('#signOutBtn:not([disabled])');
+const afterFirstOut = await sw.evaluate(() => chrome.storage.local.get('settings').then((s) => ({ account: s.settings.account, list: s.settings.accounts.map((a) => a.email) })));
 await so.click('#signOutBtn');
 await so.waitForFunction(() => document.querySelector('#connectBtn')?.textContent === 'Connect Gmail', null, { timeout: 10000 });
 const signedOut = {
@@ -757,7 +774,8 @@ const signedOut = {
   revoked: revoked.length,
 };
 await so.close();
-checks['sign out: forgets the inbox, gives up access, and stays signed out'] = signedOut.settings.account === '' && signedOut.settings.signedOut === true && !signedOut.state && !signedOut.auth && signedOut.detect.connected === false && signedOut.revoked <= 1 && signedOut.settings.voice.sample === '';
+checks['accounts: adding a second keeps the first one\'s mail aside, switching brings it back'] = accounts.itemsBefore > 0 && accounts.added.ok && accounts.added.added === true && accounts.afterAdd.account === 'work@example.com' && accounts.afterAdd.list.sort().join() === 'me@example.com,work@example.com' && accounts.afterAdd.items === 0 && accounts.afterAdd.parked === accounts.itemsBefore && accounts.switched.ok && accounts.afterSwitch.account === 'me@example.com' && accounts.afterSwitch.items === accounts.itemsBefore && accounts.afterSwitch.parked === 1;
+checks['sign out: one account opens the other; the last leaves Morrow signed out'] = afterFirstOut.account === 'work@example.com' && afterFirstOut.list.join() === 'work@example.com' && signedOut.settings.account === '' && signedOut.settings.signedOut === true && !signedOut.state && !signedOut.auth && signedOut.detect.connected === false && signedOut.revoked <= 2 && signedOut.settings.voice.sample === '' && signedOut.settings.accounts.length === 0;
 
 for (const [k, v] of Object.entries(checks)) console.log(v ? 'ok  ' : 'FAIL', k);
 if (!checks['panel: HTML email shows in a sandbox with no scripts and no pictures until asked'] || !checks['panel: Show images loads the pictures for that email, Plain text switches back']) console.log(JSON.stringify(htmlView));

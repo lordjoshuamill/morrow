@@ -234,7 +234,8 @@ function refreshTray() {
 
 function ipc() {
   ipcMain.handle('morrow:msg', async (e, msg) => {
-    if (msg?.type === 'disconnect' || msg?.type === 'signOut') await auth.signOut();
+    if (msg?.type === 'disconnect') await auth.signOut();
+    if (msg?.type === 'signOut') await auth.signOut((await settingsNow()).account);
     return deliver(chrome.runtime.onMessage, msg, { url: e.senderFrame?.url || '' });
   });
   ipcMain.handle('morrow:storage', (_e, { area, op, arg }) => {
