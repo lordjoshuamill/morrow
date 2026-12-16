@@ -6,6 +6,7 @@ import { startImport, importStep } from './lib/importer.js';
 import { redraft, draftReply, saveDraft, learnStyle } from './lib/drafts.js';
 import { readEmail, markOpened, setStatus, archive, unarchive, markDone, summarize, ask, removeDraft } from './lib/inbox.js';
 import { removeDrafts, clearLabels, findStaleDrafts, deleteStaleDrafts } from './lib/cleanup.js';
+import { stateKey, remember, open as openAccount, forget, nextAccount, findAccount } from './lib/accounts.js';
 import { snooze, unsnooze, wakeDue } from './lib/snooze.js';
 import { normalizePerson } from './lib/people.js';
 import { makeGmail as baseGmail, GmailAuthError } from './lib/gmail.js';
@@ -126,11 +127,11 @@ const setState = (state) => local.set({ state });
 
 // Interactive sign-in asks for Gmail plus every Google app the user turned on. The quiet refresh
 // asks for exactly what Google granted last time, so background sorting never needs a click.
-async function authFlow(interactive, scopes) {
+async function authFlow(interactive, scopes, { loginHint } = {}) {
   const s = await getSettings();
   const want = scopes || (interactive ? scopesFor(s.googleApps) : silentScopes(s));
   const once = async (list) => {
-    const url = buildAuthUrl({ clientId: clientIdOf(s), redirectUri: chrome.identity.getRedirectURL(), interactive, loginHint: s.account, scopes: list });
+    const url = buildAuthUrl({ clientId: clientIdOf(s), redirectUri: chrome.identity.getRedirectURL(), interactive, loginHint: loginHint ?? s.account, scopes: list });
     const redirect = await chrome.identity.launchWebAuthFlow({
       url,
       interactive,
@@ -155,6 +156,28 @@ async function authFlow(interactive, scopes) {
     await local.set({ settings: { ...fresh, googleScopes: auth.scopes } });
   }
   return auth.token;
+}
+
+const appsOn = (scopes = []) => Object.fromEntries(APP_KEYS.map((k) => [k, !!appsGranted(scopes)[k]]));
+
+// Opens another saved account: the open one is put away with its mail, the other's comes back,
+// and Morrow signs in to it quietly. If Google wants a click, the app asks to reconnect.
+async function useAccount(email) {
+  const s = await getSettings();
+  const entry = findAccount(s, email);
+  if (!entry) return { ok: false, error: 'Morrow doesn’t have that account. Add it first.' };
+  if (s.account && s.account.toLowerCase() === email.toLowerCase()) return { ok: true, account: s.account };
+  if (s.account) await local.set({ [stateKey(s.account)]: await getState(), settings: remember(s) });
+  const parked = (await local.get(stateKey(email)))[stateKey(email)];
+  await local.set({ settings: remember(openAccount(remember(await getSettings()), entry)), state: parked || {} });
+  await local.remove([stateKey(email), 'photos']);
+  await session.remove('auth');
+  let needsAuth = false;
+  try { await authFlow(false); } catch { needsAuth = true; }
+  if (needsAuth) await setState({ ...(await getState()), needsAuth: true });
+  await schedule();
+  log.info(`Switched to another Gmail account${needsAuth ? '; it needs a sign-in' : ''}`);
+  return { ok: true, account: entry.email, needsAuth };
 }
 
 // What this Google account already allowed Morrow, found without a click: after a reinstall or on
@@ -606,41 +629,70 @@ chrome.runtime.onMessage.addListener((msg, _sender, reply) => {
       case 'sort':
         return sortNow();
       case 'connect': {
-        // The welcome screen shows each step, so it never looks frozen.
+        // The welcome screen shows each step, so it never looks frozen. With add, Google asks which
+        // account; a different one is added next to the open one, which keeps its mail.
+        const before = await getSettings();
+        const beforeState = await getState();
         await local.set({ connecting: 'browser' });
         try {
-          await authFlow(true);
+          await authFlow(true, undefined, msg.add ? { loginHint: '' } : {});
         } finally {
           await local.remove('connecting');
         }
         await local.set({ connecting: 'account' });
         const p = await makeGmail().profile().finally(() => local.remove('connecting'));
-        const settings = await getSettings();
         const aliases = await makeGmail().listOwnAddresses().catch(() => []);
-        await local.set({ settings: { ...settings, account: p.emailAddress, aliases, signedOut: false } });
-        log.info(`Gmail connected as ${p.emailAddress}`);
+        const email = p.emailAddress;
+        const other = before.account && before.account.toLowerCase() !== email.toLowerCase();
+        if (other) {
+          // Put the open account away with its mail, and bring back this one's if it was here before.
+          const parked = (await local.get(stateKey(email)))[stateKey(email)];
+          await local.set({ [stateKey(before.account)]: beforeState, state: parked || {} });
+          await local.remove([stateKey(email), 'photos']);
+        }
+        const now = await getSettings();
+        const known = findAccount(now, email);
+        let settings = { ...(other ? remember({ ...now, ...{ account: before.account, profile: before.profile, aliases: before.aliases, googleScopes: before.googleScopes, googleApps: before.googleApps } }) : now) };
+        settings = { ...settings, account: email, aliases, profile: now.profile, googleScopes: now.googleScopes, googleApps: other ? (known?.googleApps || appsOn(now.googleScopes)) : now.googleApps, signedOut: false };
+        await local.set({ settings: remember(settings) });
+        log.info(`Gmail connected as ${email}${other ? ' (added next to another account)' : ''}`);
         const state = await getState();
         await setState({ ...state, needsAuth: false, lastError: '' });
+        if (other) await schedule();
         // After the first connect, start sorting the mail already in the inbox.
         if (!state.import && settings.onboarded) beginImport(settings.importDays);
-        return { ok: true, account: p.emailAddress };
+        return { ok: true, account: email, added: other };
       }
+      case 'useAccount':
+        return exclusive(() => useAccount(String(msg.email || '')));
       case 'disconnect':
         await session.remove('auth');
         return { ok: true };
       case 'signOut':
         // Started from Settings after the user confirms. Gmail itself, its labels and drafts stay
         // as they are; Morrow forgets this inbox on this computer and gives up Google's access.
+        // Another saved account, if there is one, opens in its place.
         return exclusive(async () => {
           const token = (await session.get('auth')).auth?.token;
           if (token) await fetch(`https://oauth2.googleapis.com/revoke?token=${encodeURIComponent(token)}`, { method: 'POST', mode: 'no-cors' }).catch(() => {});
           await session.remove('auth');
           const s = await getSettings();
-          await local.set({ settings: { ...s, account: '', aliases: [], profile: { name: '', photo: '' }, googleScopes: [], googleApps: { calendar: false, contacts: false, drive: false }, voice: { ...s.voice, sample: '' }, signedOut: true } });
-          await local.remove(['state', 'photos', 'connecting']);
+          const gone = s.account;
+          const next = nextAccount(s, gone);
+          await local.remove(['state', 'photos', 'connecting', stateKey(gone)]);
+          if (next) {
+            await local.set({ settings: forget(openAccount(s, next), gone) });
+            const parked = (await local.get(stateKey(next.email)))[stateKey(next.email)];
+            await local.set({ state: parked || {} });
+            await local.remove(stateKey(next.email));
+            try { await authFlow(false); } catch { await setState({ ...(await getState()), needsAuth: true }); }
+            await schedule();
+          } else {
+            await local.set({ settings: forget({ ...openAccount(s, ''), voice: { ...s.voice, sample: '' }, signedOut: true }, gone) });
+          }
           await setBadge({ unseen: 0 }).catch(() => {});
-          log.info('Signed out of Gmail');
-          return { ok: true };
+          log.info(next ? 'Signed out of one Gmail account; opened another' : 'Signed out of Gmail');
+          return { ok: true, account: next?.email || '' };
         });
       case 'reschedule':
         await schedule();

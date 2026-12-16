@@ -95,3 +95,29 @@ test('reads the Desktop app file Google Cloud gives, and refuses anything else',
   assert.deepEqual(ok, { clientId: '1-abc.apps.googleusercontent.com', clientSecret: 'shh' });
   assert.throws(() => readClientFile(JSON.stringify({ web: { client_id: 'x' } })), /Desktop app/);
 });
+
+test('each Google account keeps its own sign-in, and signing one out leaves the others', async () => {
+  const { SCOPE: S, buildAuthUrl: build } = await import('../../src/lib/auth.js');
+  const { readSaved } = await import('../src/oauth.js');
+  let saved = { accounts: { 'me@x.com': { refreshToken: 'r-me', scopes: [S] }, 'work@y.com': { refreshToken: 'r-work', scopes: [S] } }, last: 'me@x.com' };
+  const used = [];
+  const revoked = [];
+  const fetchImpl = async (u, o) => {
+    if (String(u).includes('/revoke')) { revoked.push(String(u)); return { ok: true }; }
+    used.push(new URLSearchParams(String(o.body)).get('refresh_token'));
+    return { ok: true, json: async () => ({ access_token: 'a', expires_in: 3600, scope: S }) };
+  };
+  const a = makeAuth({ client: { clientId: 'id', clientSecret: 's' }, store: { get: async () => saved, set: async (v) => (saved = v) }, openExternal: async () => {}, fetchImpl });
+  const quiet = (hint) => a.launchWebAuthFlow({ url: build({ clientId: 'id', redirectUri: 'x', interactive: false, loginHint: hint, scopes: [S] }), interactive: false });
+  await quiet('work@y.com');
+  await quiet('me@x.com');
+  assert.deepEqual(used, ['r-work', 'r-me']);
+  await assert.rejects(quiet('nobody@z.com'), /interaction_required/);
+  await a.signOut('work@y.com');
+  assert.deepEqual(Object.keys(readSaved(saved).accounts), ['me@x.com']);
+  assert.match(revoked[0], /r-work/);
+  // An older single sign-in still works and moves under its account.
+  saved = { refreshToken: 'r-old', scopes: [S] };
+  await quiet('old@x.com');
+  assert.deepEqual(Object.keys(saved.accounts), ['old@x.com']);
+});
