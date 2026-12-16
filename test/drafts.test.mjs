@@ -41,7 +41,7 @@ test('Draft reply on a To Do item writes a draft in the thread', async () => {
 });
 
 test('learns three or four samples of the user’s own writing', async () => {
-  const long = (n) => `Hi there,\n\n${'Thanks for this. '.repeat(n)}\n\nBest, Joshua`;
+  const long = (n) => `Hi there,\n\n${'Thanks for this. '.repeat(n)}\n\nBest, Alex`;
   const gmail = fakeGmail([
     mail('s1', { labels: ['SENT'], body: 'ok thanks' }),
     mail('s2', { labels: ['SENT'], body: `${long(20)}\n\nOn Mon, Dec 14, 2026 Ada wrote:\n> ${'old '.repeat(500)}`, date: NOW - 2000 }),

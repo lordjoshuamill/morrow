@@ -64,7 +64,7 @@ await sw.evaluate(({ now }) => {
       },
       items: [
         { id: '1', threadId: 'a', from: 'Studio Nyika', subject: 'Final logo files before Wednesday', status: 'needs_reply', priority: 'urgent', summary: 'Wants the final logo files before Wednesday at noon.', draftId: 'd', draftText: 'Hi, the final files will be with you by Tuesday evening.', at: now, date: now - 40 * 60000 },
-        { id: '2', threadId: 'b', from: 'Thandiwe Banda', subject: 'Gallery walk-through on Thursday?', status: 'needs_reply', smartLabel: '📅 Calendar', priority: 'normal', summary: 'Asks if Thursday at 10 works for the venue visit.', draftId: 'd2', draftText: 'Hi Thandiwe,\n\nThursday at 10 works for me. I\'ll bring the lighting notes so we can look at the back room together.\n\nSee you then,\nJoshua', at: now, date: now - 2 * 3600000 },
+        { id: '2', threadId: 'b', from: 'Thandiwe Banda', subject: 'Gallery walk-through on Thursday?', status: 'needs_reply', smartLabel: '📅 Calendar', priority: 'normal', summary: 'Asks if Thursday at 10 works for the venue visit.', draftId: 'd2', draftText: 'Hi Thandiwe,\n\nThursday at 10 works for me. I\'ll bring the lighting notes so we can look at the back room together.\n\nSee you then,\nAlex', at: now, date: now - 2 * 3600000 },
         { id: '3', threadId: 'c', from: 'Copperline Logistics', subject: 'Quote for the January routes', status: 'needs_reply', smartLabel: '💰 Finance & Invoices', priority: 'normal', summary: 'Sent a quote and asks which start date suits you.', draftId: 'd', draftText: 'Thanks for the quote.', at: now, date: now - 3 * 3600000 },
         { id: '4', threadId: 'd', from: 'Hosting', subject: 'Renewal invoice due Friday', status: 'todo', smartLabel: '💰 Finance & Invoices', priority: 'normal', summary: 'Pay the yearly renewal by Friday.', draftId: '', at: now, date: now - 4 * 3600000 },
         { id: '5', threadId: 'e', from: 'Design Weekly', subject: 'Issue 318', status: 'promotion', priority: 'low', summary: '', draftId: '', at: now, date: now - 5 * 3600000 },
@@ -122,7 +122,7 @@ await page.evaluate(() => scrollTo(0, document.querySelector('#labels').getBound
 await page.screenshot({ path: 'store/screenshot-5-labels.png' });
 // README pictures, in docs/: the full view with an email open (light and dark) and the side panel.
 mkdirSync('docs', { recursive: true });
-await sw.evaluate(() => chrome.storage.local.get('settings').then(({ settings }) => chrome.storage.local.set({ settings: { ...settings, provider: 'claude', anthropicKey: 'shot', voice: { ...(settings.voice || {}), name: 'Joshua Mill' } } })));
+await sw.evaluate(() => chrome.storage.local.get('settings').then(({ settings }) => chrome.storage.local.set({ settings: { ...settings, provider: 'claude', anthropicKey: 'shot', voice: { ...(settings.voice || {}), name: 'Alex Banda' } } })));
 await page.setViewportSize({ width: 1440, height: 900 });
 for (const scheme of ['light', 'dark']) {
   await page.emulateMedia({ colorScheme: scheme });
@@ -130,6 +130,8 @@ for (const scheme of ['light', 'dark']) {
   await page.waitForTimeout(900);
   await page.locator('#main [data-id="2"]').click();
   await page.locator('.email-body').waitFor();
+  // Open the reply window, so the pictures show the draft too.
+  await page.keyboard.press('r');
   await page.waitForTimeout(700);
   // Let any fade that a late re-render restarted finish, so nothing is caught half drawn.
   await page.addStyleTag({ content: '*,*::before,*::after{animation:none!important}' });

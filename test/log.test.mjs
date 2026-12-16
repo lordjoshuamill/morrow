@@ -4,9 +4,9 @@ import { redact, entry, addEntries, formatLogs, makeLogger, LOG_MAX } from '../s
 import { makeGmail, makePacer, unitsFor, gmailMessage, GmailRateError } from '../src/lib/gmail.js';
 
 test('logs mask tokens, keys and addresses', () => {
-  const out = redact('Bearer ya29.a0AfH6SM token sk-ant-api03-abc and lordjoshuamill@gmail.com ?access_token=xyz&x=1');
-  assert.ok(!/ya29|sk-ant-api03|lordjoshuamill@|xyz/.test(out), out);
-  assert.match(out, /l…@gmail\.com/);
+  const out = redact('Bearer ya29.a0AfH6SM token sk-ant-api03-abc and alex.banda@gmail.example ?access_token=xyz&x=1');
+  assert.ok(!/ya29|sk-ant-api03|alex.banda@|xyz/.test(out), out);
+  assert.match(out, /a…@gmail\.example/);
   const e = entry('error', 'worker', 'Gmail 403 for ada@x.example', { token: 'Bearer abc.def' });
   assert.match(e.msg, /a…@x\.example/);
   assert.match(e.detail, /\[token\]/);

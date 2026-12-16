@@ -3,7 +3,7 @@
 name: Windows installer
 on:
   push:
-    paths: ['desktop/**', 'src/**', 'static/**', '.github/workflows/windows.yml']
+    paths: ['desktop/**', 'src/**', 'static/**', 'package.json', '.github/workflows/windows.yml']
   workflow_dispatch:
 permissions:
   contents: write
@@ -22,21 +22,31 @@ jobs:
         working-directory: desktop
       - run: npx electron-builder --win --x64 --config builder.json --publish never
         working-directory: desktop
-      # Publishes the installer as release v<version>, which installed copies update from.
-      # If the release exists but is missing files (an earlier run stopped halfway), they are added.
+      # Files with names that never change, so the README's download buttons always get the latest:
+      # the installer, and the Chrome extension as a zip for Load unpacked.
+      - name: Make the download files
+        shell: pwsh
+        run: |
+          $v = node -p "require('./desktop/build/package.json').version"
+          Copy-Item "desktop/release/Morrow-Setup-$v.exe" "desktop/release/Morrow-Setup.exe"
+          Compress-Archive -Path dist/* -DestinationPath desktop/release/Morrow-extension.zip -Force
+      # Publishes release v<version> from main only, so installed copies update only to merged code.
+      # Other branches still build, which checks the installer. If the release exists but is missing
+      # files (an earlier run stopped halfway), they are added.
       - name: Publish release
+        if: github.ref == 'refs/heads/main'
         shell: bash
         working-directory: desktop
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           v=$(node -p "require('./build/package.json').version")
-          files="release/Morrow-Setup-$v.exe release/Morrow-Setup-$v.exe.blockmap release/latest.yml"
+          files="release/Morrow-Setup-$v.exe release/Morrow-Setup-$v.exe.blockmap release/latest.yml release/Morrow-Setup.exe release/Morrow-extension.zip"
           if gh release view "v$v" >/dev/null 2>&1; then
             have=$(gh release view "v$v" --json assets --jq '.assets[].name')
-            if echo "$have" | grep -qx "Morrow-Setup-$v.exe" && echo "$have" | grep -qx latest.yml; then echo "v$v is already released"; exit 0; fi
+            if echo "$have" | grep -qx "Morrow-Setup-$v.exe" && echo "$have" | grep -qx latest.yml && echo "$have" | grep -qx Morrow-Setup.exe && echo "$have" | grep -qx Morrow-extension.zip; then echo "v$v is already released"; exit 0; fi
             gh release upload "v$v" $files --clobber
           else
             gh release create "v$v" $files --target "$GITHUB_SHA" --title "Morrow $v" \
-              --notes "Morrow for Windows $v. Download Morrow-Setup-$v.exe to install; installed copies update themselves."
+              --notes "Morrow $v. Download Morrow-Setup.exe to install Morrow for Windows; installed copies update themselves. Morrow-extension.zip is the Chrome extension for Load unpacked."
           fi

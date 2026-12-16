@@ -21,7 +21,7 @@ test('prefers text/plain inside nested multipart', () => {
       ],
       parts: [{ mimeType: 'multipart/alternative', parts: [
         { mimeType: 'text/html', body: { data: enc('<p>HTML</p>') } },
-        { mimeType: 'text/plain', body: { data: enc('Plain body\n\nOn Mon, Dec 14, 2026 Joshua wrote:\n> old') } },
+        { mimeType: 'text/plain', body: { data: enc('Plain body\n\nOn Mon, Dec 14, 2026 Alex wrote:\n> old') } },
       ] }],
     },
   };

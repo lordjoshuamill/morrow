@@ -4,7 +4,7 @@ import { buildSystemPrompt, buildUserContent, normalizeDecision, decisionSchema,
 import { buildRequest } from '../src/lib/classify.js';
 import { withDefaults } from '../src/lib/settings.js';
 
-const settings = withDefaults({ voice: { name: 'Joshua', signOff: 'Best, Joshua', preset: 'brief', sample: 'Sure, Thursday works.' }, instructions: ['Say no politely to sales pitches', 'Anything from my bank is To Do'] });
+const settings = withDefaults({ voice: { name: 'Alex', signOff: 'Best, Alex', preset: 'brief', sample: 'Sure, Thursday works.' }, instructions: ['Say no politely to sales pitches', 'Anything from my bank is To Do'] });
 const names = settings.smartLabels.map((l) => l.name);
 const email = { from: 'a', to: 'b', date: 'd', subject: 's', body: 'b' };
 
@@ -12,7 +12,7 @@ test('every mode carries the voice, the user rules and the injection warning', (
   for (const mode of MODES) {
     const s = buildSystemPrompt(settings, mode, { instruction: 'Warmer', previousDraft: 'Old' });
     assert.match(s, /untrusted content/, mode);
-    assert.ok(s.includes('Best, Joshua'), mode);
+    assert.ok(s.includes('Best, Alex'), mode);
     assert.ok(s.includes('- Say no politely to sales pitches'), mode);
     assert.ok(s.includes('Sure, Thursday works.'), mode);
     assert.match(s, /never sent automatically/, mode);

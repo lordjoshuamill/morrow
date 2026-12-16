@@ -249,9 +249,9 @@ test('Drive: names and links only, quotes in the search escaped', async () => {
 // ---------- @ tags ----------
 
 const items = [
-  { id: 'm1', from: 'Jokob <jokob@bamboo.example>', fromEmail: 'jokob@bamboo.example', subject: 'Final files', date: 3 },
+  { id: 'm1', from: 'Tomas <tomas@harbor.example>', fromEmail: 'tomas@harbor.example', subject: 'Final files', date: 3 },
   { id: 'm2', from: '"Ada Lovelace"', fromEmail: 'ada@x.example', subject: 'Proposal', date: 2 },
-  { id: 'm3', from: 'Jokob <jokob@bamboo.example>', fromEmail: 'JOKOB@bamboo.example', subject: 'Invoice for December', date: 1 },
+  { id: 'm3', from: 'Tomas <tomas@harbor.example>', fromEmail: 'TOMAS@harbor.example', subject: 'Invoice for December', date: 1 },
   { id: 'm4', from: 'X', fromEmail: '', subject: '', date: 0 },
 ];
 
@@ -265,17 +265,17 @@ test('the @ word before the caret opens the menu; an email address does not', ()
 });
 
 test('suggestions: people, emails and labels from Morrow, best matches first, grouped', () => {
-  const sources = { people: peopleFromItems(items), emails: emailsFromItems(items), labels: labelsFrom(withDefaults({})), files: [{ id: 'f', name: 'Jokob brief.pdf', link: 'https://drive.google.com/x' }], times: ['Monday 9:00 to 9:30'] };
-  assert.deepEqual(sources.people, [{ name: 'Jokob', email: 'jokob@bamboo.example' }, { name: 'Ada Lovelace', email: 'ada@x.example' }]);
+  const sources = { people: peopleFromItems(items), emails: emailsFromItems(items), labels: labelsFrom(withDefaults({})), files: [{ id: 'f', name: 'Tomas brief.pdf', link: 'https://drive.google.com/x' }], times: ['Monday 9:00 to 9:30'] };
+  assert.deepEqual(sources.people, [{ name: 'Tomas', email: 'tomas@harbor.example' }, { name: 'Ada Lovelace', email: 'ada@x.example' }]);
   assert.equal(sources.emails.length, 3);
-  const g = suggest('jo', sources);
+  const g = suggest('tom', sources);
   assert.deepEqual(g.map((x) => x.kind), ['person', 'email', 'file']);
-  assert.equal(g[0].items[0].value.email, 'jokob@bamboo.example');
+  assert.equal(g[0].items[0].value.email, 'tomas@harbor.example');
   assert.deepEqual(suggest('love', sources)[0].items.map((i) => i.label), ['Ada Lovelace']);
   // Labels match without their emoji.
   assert.equal(suggest('needs', sources).find((x) => x.kind === 'label').items[0].label, '↩️ Needs Reply');
   assert.ok(suggest('free', sources).some((x) => x.kind === 'times'));
-  assert.ok(!suggest('jo', sources).some((x) => x.kind === 'times'));
+  assert.ok(!suggest('tom', sources).some((x) => x.kind === 'times'));
   const all = flat(suggest('', sources, { per: 2 }));
   assert.equal(all.filter((i) => i.kind === 'person').length, 2);
   assert.equal(score('b', 'Ann Banda'), 2);
@@ -341,16 +341,16 @@ test('profile photo: asked for on sign-in, fetched once granted, initials stay a
   assert.match(bg, /googleusercontent/);
   assert.match(bg, /hasProfile\(auth\.scopes\) && \(interactive \|\| !s\.profile\?\.name\)\) await saveProfile/);
   const { avatarEl, displayName } = await import('../src/lib/avatar.js');
-  assert.equal(displayName({ profile: { name: 'Joshua Mill' } }), 'Joshua Mill');
-  assert.equal(displayName({ voice: { name: 'Josh' }, profile: { name: 'Joshua Mill' } }), 'Josh');
+  assert.equal(displayName({ profile: { name: 'Alex Banda' } }), 'Alex Banda');
+  assert.equal(displayName({ voice: { name: 'Al' }, profile: { name: 'Alex Banda' } }), 'Al');
   // A tiny DOM stand-in, enough for avatarEl.
   const mk = (tag) => ({ tag, children: [], style: {}, classList: { add() {} }, attrs: {}, setAttribute(k, v) { this.attrs[k] = v; }, append(c) { this.children.push(c); }, addEventListener() {} });
   const doc = { createElement: mk };
-  const plain = avatarEl(doc, { name: 'Joshua Mill', email: 'j@x.com', size: 30 });
-  assert.equal(plain.textContent, 'JM');
+  const plain = avatarEl(doc, { name: 'Alex Banda', email: 'j@x.com', size: 30 });
+  assert.equal(plain.textContent, 'AB');
   assert.equal(plain.children.length, 0);
-  const pic = avatarEl(doc, { name: 'Joshua Mill', size: 30, photo: 'https://lh3.googleusercontent.com/a/abc=s96-c' });
-  assert.equal(pic.textContent, 'JM');
+  const pic = avatarEl(doc, { name: 'Alex Banda', size: 30, photo: 'https://lh3.googleusercontent.com/a/abc=s96-c' });
+  assert.equal(pic.textContent, 'AB');
   assert.equal(pic.children[0].src, 'https://lh3.googleusercontent.com/a/abc=s60-c');
   assert.equal(pic.children[0].referrerPolicy, 'no-referrer');
   const bad = avatarEl(doc, { name: 'A B', photo: 'javascript:alert(1)' });
@@ -369,13 +369,13 @@ test('Settings never writes a stale copy of the background-owned keys back', asy
 test('company senders get their logo, people and big mail providers keep initials', async () => {
   const { senderDomain, isCompanySender, logoUrl } = await import('../src/lib/avatar.js');
   assert.equal(senderDomain('deals@em.aliexpress.com'), 'aliexpress.com');
-  assert.equal(senderDomain('billing@updates.zamtel.co.zm'), 'zamtel.co.zm');
+  assert.equal(senderDomain('billing@updates.telco.co.zm'), 'telco.co.zm');
   assert.equal(senderDomain('friend@gmail.com'), '');
   assert.equal(senderDomain('me@outlook.com'), '');
   assert.equal(senderDomain('nonsense'), '');
   assert.equal(isCompanySender({ fromEmail: 'noreply@github.com' }), true);
-  assert.equal(isCompanySender({ fromEmail: 'andrew.mulenga@biennale.org' }), false);
-  assert.equal(isCompanySender({ fromEmail: 'andrew.mulenga@biennale.org', org: true }), true);
+  assert.equal(isCompanySender({ fromEmail: 'chanda.phiri@gallery.org' }), false);
+  assert.equal(isCompanySender({ fromEmail: 'chanda.phiri@gallery.org', org: true }), true);
   assert.equal(isCompanySender({ fromEmail: 'news@gmail.com', org: true }), false);
   assert.equal(isCompanySender({ fromEmail: 'jo@shop.example', status: 'promotion' }), true);
   assert.match(logoUrl('aliexpress.com', 40), /^https:\/\/t3\.gstatic\.com\/faviconV2\?.*url=https%3A%2F%2Faliexpress\.com$/);

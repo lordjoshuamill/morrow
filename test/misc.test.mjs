@@ -7,8 +7,8 @@ import { costPerEmail, monthlyEstimate, formatUSD } from '../src/lib/cost.js';
 import { buildAuthUrl, parseRedirect } from '../src/lib/auth.js';
 
 test('filters match by sender, subject or either, case-insensitively', () => {
-  const e = { from: 'Zanaco <alerts@zanaco.co.zm>', fromEmail: 'alerts@zanaco.co.zm', subject: 'Statement ready' };
-  const rules = [{ field: 'subject', contains: 'invoice', target: 'status:todo' }, { field: 'from', contains: 'ZANACO', target: 'status:todo' }];
+  const e = { from: 'Bankco <alerts@bankco.co.zm>', fromEmail: 'alerts@bankco.co.zm', subject: 'Statement ready' };
+  const rules = [{ field: 'subject', contains: 'invoice', target: 'status:todo' }, { field: 'from', contains: 'BANKCO', target: 'status:todo' }];
   assert.equal(matchRule(e, rules).field, 'from');
   assert.equal(matchRule(e, [{ field: 'from', contains: '', target: 'status:todo' }]), null);
 });

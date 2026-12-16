@@ -93,19 +93,19 @@ if (shots) await page.screenshot({ path: `${shots}/options.png`, fullPage: true 
 const now = Date.now();
 const h = (x) => new Date().setHours(x, 0, 0, 0);
 await sw.evaluate(({ now, runs }) => chrome.storage.local.set({
-  settings: { version: 4, onboarded: true, account: 'you@example.com', people: [{ match: '@bamboo.example', urgent: true, note: 'A client. Keep replies short and warm.' }, { match: 'billing@zamtel.example', status: 'todo', smartLabel: '💰 Finance & Invoices', noDraft: true }] },
+  settings: { version: 4, onboarded: true, account: 'you@example.com', people: [{ match: '@harbor.example', urgent: true, note: 'A client. Keep replies short and warm.' }, { match: 'billing@telco.example', status: 'todo', smartLabel: '💰 Finance & Invoices', noDraft: true }] },
   state: {
     lastRun: runs[runs.length - 1].at, runs,
     import: { active: true, days: 30, done: 120, total: 480, pageToken: 'x', counted: [] },
     waiting: { w1: { threadId: 'w1', to: 'Ada Banda <ada@example.com>', subject: 'Proposal for the January routes', since: now - 4 * 864e5, followUpDraftId: 'f1' } },
     items: [
-      { id: '1', threadId: 'a', from: 'Bamboo Studios', subject: 'Final logo files due tomorrow', status: 'needs_reply', priority: 'urgent', summary: 'Jokob needs the final logo files before Wednesday noon.', draftId: 'd1', at: now, date: now - 40 * 60000 },
-      { id: '2', threadId: 'b', from: 'Andrew Mulenga', subject: 'Biennale venue walk-through', status: 'needs_reply', priority: 'normal', summary: 'Asks whether Thursday at 10 suits you for the venue visit.', draftId: 'd2', smartLabel: '📅 Calendar', at: now, date: now - 2 * 3600000 },
-      { id: '3', threadId: 'c', from: 'Hostinger', subject: 'Invoice #4471 due', status: 'todo', priority: 'normal', summary: 'Pay the yearly hosting renewal by Friday.', smartLabel: '💰 Finance & Invoices', draftId: '', at: now, date: now - 3 * 3600000 },
-      { id: '4', threadId: 'd', from: 'Kayjo Enterprises', subject: 'Email not syncing on phone', label: 'Clients', priority: 'normal', summary: 'Mail stopped syncing on the new phone since Friday.', draftId: 'd4', at: now, date: now - 4 * 3600000 },
+      { id: '1', threadId: 'a', from: 'Harbor Studio', subject: 'Final logo files due tomorrow', status: 'needs_reply', priority: 'urgent', summary: 'Tomas needs the final logo files before Wednesday noon.', draftId: 'd1', at: now, date: now - 40 * 60000 },
+      { id: '2', threadId: 'b', from: 'Chanda Phiri', subject: 'Gallery venue walk-through', status: 'needs_reply', priority: 'normal', summary: 'Asks whether Thursday at 10 suits you for the venue visit.', draftId: 'd2', smartLabel: '📅 Calendar', at: now, date: now - 2 * 3600000 },
+      { id: '3', threadId: 'c', from: 'Hosting Co', subject: 'Invoice #4471 due', status: 'todo', priority: 'normal', summary: 'Pay the yearly hosting renewal by Friday.', smartLabel: '💰 Finance & Invoices', draftId: '', at: now, date: now - 3 * 3600000 },
+      { id: '4', threadId: 'd', from: 'Lumo Traders', subject: 'Email not syncing on phone', label: 'Clients', priority: 'normal', summary: 'Mail stopped syncing on the new phone since Friday.', draftId: 'd4', at: now, date: now - 4 * 3600000 },
       { id: '5', threadId: 'e', from: 'Dense Discovery', fromEmail: 'hello@densediscovery.example', unsub: { url: 'https://densediscovery.example/unsubscribe?id=1' }, subject: 'Issue 318', status: 'promotion', priority: 'low', summary: '', draftId: '', at: now, date: now - 5 * 3600000 },
       { id: '6', threadId: 'f', from: 'Google', subject: 'Security alert', status: 'fyi', smartLabel: '🔔 App Notifications', priority: 'low', summary: 'A new sign-in on Windows.', draftId: '', at: now, date: now - 6 * 3600000 },
-      { id: '7', threadId: 'g', from: 'Zamtel Billing', fromEmail: 'billing@zamtel.example', subject: 'Your statement is ready', status: 'todo', priority: 'normal', summary: 'Check the December statement.', draftId: '', at: now, date: now - 26 * 3600000, snoozedUntil: now + 20 * 3600000, snoozedAt: now - 3600000, archived: false },
+      { id: '7', threadId: 'g', from: 'Telco Billing', fromEmail: 'billing@telco.example', subject: 'Your statement is ready', status: 'todo', priority: 'normal', summary: 'Check the December statement.', draftId: '', at: now, date: now - 26 * 3600000, snoozedUntil: now + 20 * 3600000, snoozedAt: now - 3600000, archived: false },
       { id: '8', threadId: 'h', from: 'Dense Discovery', fromEmail: 'hello@densediscovery.example', subject: 'Issue 317', status: 'promotion', priority: 'low', summary: '', draftId: '', at: now, date: now - 8 * 864e5, unsub: { url: 'https://densediscovery.example/unsubscribe?id=1' } },
       { id: '9', threadId: 'i', from: 'Dense Discovery', fromEmail: 'hello@densediscovery.example', subject: 'Issue 316', status: 'promotion', priority: 'low', summary: '', draftId: '', at: now, date: now - 15 * 864e5, unsub: { url: 'https://densediscovery.example/unsubscribe?id=1' }, archived: true },
       { id: '10', threadId: 'j', from: 'Takealot', fromEmail: 'deals@takealot.example', subject: 'Weekend deals', status: 'promotion', priority: 'low', summary: '', draftId: '', at: now, date: now - 2 * 864e5, unsub: { mailto: 'leave@takealot.example' } },
@@ -228,7 +228,7 @@ for (const scheme of ['light', 'dark']) {
   await p.keyboard.press('Escape');
   if (await p.isVisible('.sheet')) errors.push('Escape should close the rule sheet');
   await p.keyboard.press('j');
-  await p.waitForFunction(() => document.querySelector('.detail-subject')?.textContent !== 'Biennale venue walk-through');
+  await p.waitForFunction(() => document.querySelector('.detail-subject')?.textContent !== 'Gallery venue walk-through');
   console.log('full view: j opens', await p.textContent('.detail-subject'));
   await p.waitForTimeout(700);
   if (shots) await p.screenshot({ path: `${shots}/full-email.png` });

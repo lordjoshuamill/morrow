@@ -44,7 +44,7 @@ await tray.evaluate(() => chrome.storage.local.set({
   settings: { account: 'you@example.com', onboarded: true },
   state: { lastRun: Date.now(), items: [
     { id: 'a', threadId: 'a', from: 'Mwila Banda', fromEmail: 'mwila@example.com', subject: 'Final logo files', status: 'needs_reply', priority: 'urgent', date: 3 },
-    { id: 'b', threadId: 'b', from: 'Chanda Mulenga', fromEmail: 'chanda@example.com', subject: 'Venue walk-through', status: 'needs_reply', draftId: 'd1', date: 2 },
+    { id: 'b', threadId: 'b', from: 'Chanda Phiri', fromEmail: 'chanda@example.com', subject: 'Venue walk-through', status: 'needs_reply', draftId: 'd1', date: 2 },
     { id: 'c', threadId: 'c', from: 'Hostline', fromEmail: 'billing@hostline.example', subject: 'Invoice 4471', status: 'todo', date: 1 },
     { id: 'd', threadId: 'd', from: 'News', subject: 'Weekly', status: 'promotion', date: 4 },
   ] },
