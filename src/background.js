@@ -1,3 +1,4 @@
+import { withDraftCheck } from './lib/draftcheck.js';
 import { openApp } from './lib/app.js';
 import { withDefaults, MODELS, aiReady, clientIdOf, checkMinutes } from './lib/settings.js';
 import { runCycle, freshState } from './lib/run.js';
@@ -77,7 +78,11 @@ async function chromeAIDecide(email, settings, opts) {
 
 // decide(email, { mode, instruction, previousDraft, days }) for whichever AI the user picked.
 function makeDecider(settings) {
-  return withTimes(logged(settings, baseDecider(settings)), {
+  const checked = withDraftCheck(logged(settings, baseDecider(settings)), {
+    userName: () => settings.voice?.name || settings.profile?.name || '',
+    onWrongSide: (mode) => log.warn(`AI wrote a draft from the sender's side, so Morrow dropped it (${mode})`, { ai: aiName(settings) }),
+  });
+  return withTimes(checked, {
     enabled: () => appOn(settings, 'calendar'),
     finder: timeFinder(),
     onError: (e) => log.warn(`Free times skipped: ${e.message}`, { app: 'calendar', status: e.status }),

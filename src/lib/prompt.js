@@ -93,6 +93,8 @@ function voiceLines(settings) {
 
 const DRAFT_RULES = [
   'The draft is the reply body only: no subject line, no quoted text.',
+  'Write the draft as the user, replying to the person who sent the email. Greet the sender by their name, never the user. Never write as the sender, never sign with the sender\'s name, and never address anyone else.',
+  'Never leave placeholders such as [Your Name]. End with the user\'s sign-off or name when you know it.',
   'In the draft, never promise payments, dates, prices or commitments the email does not already settle. Where the user must decide, write [your decision] or ask a short question instead of guessing.',
 ];
 
