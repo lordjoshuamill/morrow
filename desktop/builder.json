@@ -1,6 +1,7 @@
 {
   "appId": "com.morrow.desktop",
   "productName": "Morrow",
+  "copyright": "Copyright © 2026 Joshua Mill",
   "directories": {
     "app": "build",
     "output": "release"
