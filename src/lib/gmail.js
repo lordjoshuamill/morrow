@@ -132,6 +132,8 @@ export function makeGmail(getToken, fetchImpl = fetch, onAuthFail = async () => 
     // Replace a draft's message in place. Callers use this only for drafts Morrow made.
     updateDraft: (id, raw, threadId) => call(`/drafts/${id}`, { method: 'PUT', body: JSON.stringify({ id, message: { raw, threadId } }) }),
     getDraft: (id) => call(`/drafts/${id}?format=full`),
+    // The drafts in the account, newest first: [{ id, message: { id, threadId } }]. Used to find one in a thread.
+    listDrafts: (max = 100) => call(`/drafts?maxResults=${max}`).then((r) => r?.drafts || []),
     deleteDraft: (id) => call(`/drafts/${id}`, { method: 'DELETE' }),
     // The addresses this account sends as, so Morrow never sorts or answers the user's own mail.
     listOwnAddresses: () => call('/settings/sendAs').then((r) => (r?.sendAs || []).map((a) => String(a.sendAsEmail || '').toLowerCase()).filter(Boolean)),

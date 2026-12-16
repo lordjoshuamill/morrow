@@ -632,3 +632,90 @@ body.full.in-settings #overview, body.full.in-settings .reader { display: none !
 @media (max-width: 880px) { .full .reader { --rp: 28px; } }
 @media (max-width: 640px) { .full .reader { --rp: 24px; } }
 @media (prefers-reduced-motion: reduce) { .full .compose { animation: none; transition: none; } }
+
+/* Review: one email at a time, as a pop-up with a key for each step. */
+.review-btn { gap: 6px; padding: 0 10px 0 9px; color: var(--accent); background: var(--accent-soft); font-weight: 600; }
+.review-btn:hover:not(:disabled) { background: var(--accent-soft); filter: brightness(1.05); }
+.review-btn svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.review-btn .count { min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px; background: var(--accent); color: #fff; font: 600 11px/18px var(--font); font-variant-numeric: tabular-nums; }
+.review-btn .count:empty { display: none; }
+.review-btn.empty { color: var(--text-2); background: var(--fill); }
+body:not(.full) .review-btn .label { display: none; }
+.brief-review { justify-self: start; gap: 8px; }
+.brief-review kbd, .rv-key kbd, .rv-email kbd, .rv-help kbd { font: 600 10.5px/1 var(--font); padding: 3px 5px; border-radius: 5px; background: var(--fill); color: inherit; min-width: 18px; text-align: center; }
+.brief-review kbd, .rv-key.primary kbd { background: rgba(255,255,255,.22); }
+
+.review-back { position: fixed; inset: 0; z-index: 25; display: grid; place-items: center; padding: 24px; background: rgba(0,0,0,.32); backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); animation: fade .2s var(--ease) both; }
+.review { width: min(760px, 100%); height: min(820px, 100%); display: flex; flex-direction: column; border-radius: 20px; background: var(--bg-solid); box-shadow: var(--shadow); overflow: hidden; outline: none; animation: pop-in .28s var(--spring) both; }
+.rv-head { display: flex; align-items: center; gap: 4px; padding: 14px 12px 10px 20px; }
+.rv-title { flex: 1; display: flex; align-items: baseline; gap: 10px; min-width: 0; }
+.rv-title h2 { margin: 0; font: 700 19px/1.2 var(--display); letter-spacing: -0.02em; }
+.rv-pos { font-size: 13px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.rv-head .icon-btn { font-size: 17px; font-weight: 600; }
+.rv-head .icon-btn[aria-pressed="true"] { color: var(--accent); background: var(--accent-soft); }
+.rv-bar { height: 3px; margin: 0 20px; border-radius: 2px; background: var(--fill); overflow: hidden; }
+.rv-bar i { display: block; height: 100%; background: var(--accent); border-radius: inherit; transition: width .35s var(--ease); }
+.rv-scroll { flex: 1; overflow-y: auto; padding: 16px 20px 20px; display: grid; align-content: start; gap: 14px; }
+.rv-card { display: grid; gap: 12px; padding: 18px; border-radius: 16px; background: var(--card); box-shadow: inset 0 0 0 0.5px var(--hair); animation: rise .3s var(--ease) both; }
+.rv-from { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.rv-from .who { flex: 1; display: grid; min-width: 0; }
+.rv-from .who > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rv-tags { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
+.rv-subject { margin: 0; font: 650 18px/1.3 var(--display); letter-spacing: -0.015em; }
+.rv-summary { margin: 0; color: var(--text); font-size: 14.5px; line-height: 1.5; }
+.rv-handled { margin: 0; padding: 8px 12px; border-radius: 10px; background: var(--accent-soft); color: var(--accent); font-size: 13px; font-weight: 500; }
+.rv-email .link { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; }
+.rv-email.open .email { margin-top: 10px; padding: 12px 14px; border-radius: 12px; background: var(--bg); max-height: 320px; overflow-y: auto; }
+.rv-email .email-body { white-space: pre-wrap; font-size: 13.5px; line-height: 1.5; }
+.rv-draft { display: grid; gap: 10px; padding-top: 12px; border-top: 0.5px solid var(--hair); }
+.rv-draft.busy textarea { opacity: .55; }
+.rv-draft-head { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; }
+.rv-draft-head .eyebrow { margin: 0; }
+.rv-draft textarea { width: 100%; min-height: 140px; resize: vertical; font: 14px/1.5 var(--font); }
+.rv-draft .chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.rv-ask { display: flex; gap: 8px; }
+.rv-ask input { flex: 1; min-width: 0; }
+.rv-next .eyebrow { margin: 0 0 6px; }
+.rv-next ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
+.rv-next li { display: flex; gap: 10px; padding: 7px 10px; border-radius: 10px; font-size: 13px; min-width: 0; }
+.rv-next li:nth-child(odd) { background: var(--card-hover); }
+.rv-next li b { flex: none; max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.rv-next li span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rv-foot { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; padding: 12px 16px 14px; border-top: 0.5px solid var(--hair); background: var(--glass); backdrop-filter: saturate(180%) blur(24px); -webkit-backdrop-filter: saturate(180%) blur(24px); }
+.rv-gap { flex: 1; }
+.rv-key { gap: 7px; padding: 0 11px 0 7px; text-decoration: none; color: var(--text); }
+a.rv-key { display: inline-flex; align-items: center; height: 30px; border-radius: 8px; font-size: 13px; font-weight: 500; }
+a.rv-key:hover { background: var(--fill); }
+.rv-key.quiet { background: transparent; color: var(--text-2); }
+.rv-key.quiet:hover:not(:disabled) { background: var(--fill); color: var(--text); }
+.rv-key.on { box-shadow: inset 0 0 0 1.5px var(--accent); }
+.rv-menu > .muted { margin-right: 4px; }
+.rv-help { padding: 16px 20px 22px; overflow-y: auto; }
+.rv-help dl { display: grid; grid-template-columns: auto 1fr; gap: 10px 16px; margin: 14px 0 0; align-items: center; }
+.rv-help dt { justify-self: start; }
+.rv-help dd { margin: 0; font-size: 14px; }
+.rv-end { flex: 1; display: grid; place-content: center; justify-items: center; gap: 10px; padding: 24px; text-align: center; }
+.rv-end h3 { margin: 6px 0 0; font: 700 20px/1.2 var(--display); }
+.rv-end p { margin: 0; max-width: 340px; }
+.rv-end-actions { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; margin-top: 8px; }
+body.in-review { overflow: hidden; }
+.toast { z-index: 26; }
+body.in-review .toast { bottom: 84px; }
+/* A narrow side panel: the pop-up fills it, and the buttons keep only their keys' words. */
+@media (max-width: 560px) {
+  .review-back { padding: 0; }
+  .review { height: 100%; border-radius: 0; }
+  .rv-scroll { padding: 12px 14px 16px; }
+  .rv-card { padding: 14px; }
+  .rv-foot { padding: 10px 12px 12px; gap: 4px; }
+  .rv-foot .rv-gap { display: none; }
+  .rv-foot #rv-keep { flex: 1 0 100%; order: -1; justify-content: center; }
+  .rv-key { padding: 0 9px 0 6px; font-size: 12.5px; }
+  .rv-next { display: none; }
+}
+@media (max-width: 560px) {
+  .rv-from { flex-wrap: wrap; }
+  .rv-tags { flex-basis: 100%; justify-content: flex-start; padding-left: 52px; margin-top: -6px; }
+}
+.full .review-btn { width: 100%; height: 38px; margin: 12px 0 4px; padding: 0 12px; justify-content: flex-start; gap: 8px; border-radius: 10px; font-size: 14px; }
+.full .review-btn .count { margin-left: auto; }

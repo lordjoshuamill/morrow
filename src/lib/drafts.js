@@ -1,6 +1,6 @@
 // Drafts the user asks for from the side panel, and learning their style from sent mail.
 import { parseMessage, trimQuoted } from './mime.js';
-import { countUse, createReply, normalizeState } from './run.js';
+import { countUse, createReply, placeReply, normalizeState } from './run.js';
 import { buildReplyRaw } from './reply.js';
 
 export const MAX_DRAFT = 4000;
@@ -73,8 +73,10 @@ export async function draftReply({ gmail, decide, state, id, now = Date.now() })
   const d = await decide(email, { mode: 'draft' });
   countUse(state, d);
   if (d.skipped || !d.draft) throw new Error('The AI did not write a draft. Try again.');
-  const draftId = await createReply(gmail, email, d.draft);
-  Object.assign(item, { draftId, draftText: d.draft.slice(0, MAX_DRAFT), draftedAt: now });
+  // One draft per thread: a draft already in it is shown, not joined by a second.
+  const { draftId, draftText } = await placeReply(gmail, state, email, d.draft.slice(0, MAX_DRAFT));
+  if (!draftId) throw new Error('This conversation already has a draft in Gmail');
+  Object.assign(item, { draftId, draftText, draftedAt: now });
   state.drafted[item.threadId] = draftId;
   if (!state.replyHandled.includes(item.threadId)) state.replyHandled.push(item.threadId);
   return { state, item };

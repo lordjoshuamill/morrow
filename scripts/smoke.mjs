@@ -211,7 +211,7 @@ for (const scheme of ['light', 'dark']) {
   console.log('full view header', JSON.stringify(head));
   if (head.top > 60 || head.day > 110) errors.push(`the full view header should be compact, got ${JSON.stringify(head)}`);
   await p.click('#main [data-id="2"]');
-  await p.waitForSelector('#detail:not([hidden]) .draft');
+  await p.waitForSelector('#detail:not([hidden]) .detail-subject');
   if (!(await p.isVisible('#main [data-id="1"]'))) errors.push('the list should stay visible with an email open');
   console.log('full view: open', await p.textContent('.detail-subject'), '| selected', await p.$$eval('li.sel', (n) => n.length));
   await p.keyboard.press('s');

@@ -51,7 +51,7 @@ morrowDesktop.onUpdate(showUpdate);
 morrowDesktop.onShown(() => showUpdate());
 showUpdate();
 
-$('#review').onclick = () => morrowDesktop.open('#box=needs_reply');
+$('#review').onclick = () => morrowDesktop.open('#review');
 $('#open').onclick = () => morrowDesktop.open('');
 $('#more').onclick = () => morrowDesktop.menu();
 addEventListener('keydown', (e) => { if (e.key === 'Escape') morrowDesktop.hide(); });

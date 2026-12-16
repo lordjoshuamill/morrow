@@ -88,6 +88,41 @@ export async function createReply(gmail, email, body, to = email.from) {
   return (await gmail.createDraft(raw, email.threadId)).id;
 }
 
+const isDraftMessage = (m) => (m.labelIds || []).includes('DRAFT');
+
+// One draft per thread. Before writing a reply, look in Gmail first: the user, or another copy of
+// Morrow on the same Gmail (the Chrome extension and the Windows app, say), may have left one.
+// Morrow's own unedited draft for an earlier email in the thread is rewritten for the newest one.
+// Returns { draftId, draftText }, with an empty draftId when a draft is there that Morrow can't use.
+export async function placeReply(gmail, state, email, body) {
+  const thread = await Promise.resolve().then(() => gmail.getThread(email.threadId, 'minimal')).catch(() => null);
+  if (!(thread?.messages || []).some(isDraftMessage)) return { draftId: await createReply(gmail, email, body), draftText: body };
+  const ownId = state.drafted[email.threadId];
+  const owner = ownId ? state.items.find((i) => i.draftId === ownId) : null;
+  const handOver = (draftId, draftText) => {
+    // The draft now answers the newest email, so the older item lets go of it.
+    if (owner && owner.id !== email.id) owner.draftId = '';
+    state.drafted[email.threadId] = draftId;
+    return { draftId, draftText };
+  };
+  if (ownId && !owner?.userEdited) {
+    try {
+      const raw = buildReplyRaw({ to: email.from, subject: email.subject, inReplyTo: email.messageId, references: email.references, body });
+      return handOver((await gmail.updateDraft(ownId, raw, email.threadId))?.id || ownId, body);
+    } catch (e) {
+      if (e?.status !== 404) throw e;
+    }
+  }
+  const drafts = await Promise.resolve().then(() => gmail.listDrafts()).catch(() => []);
+  const found = drafts.find((d) => d.id === ownId && d.message?.threadId === email.threadId) || drafts.find((d) => d.message?.threadId === email.threadId);
+  if (!found) return { draftId: '', draftText: '' };
+  let text = '';
+  try {
+    text = parseMessage((await gmail.getDraft(found.id))?.message || {}).body || '';
+  } catch { /* Keep the draft even if its text won't load. */ }
+  return handOver(found.id, text.slice(0, 4000));
+}
+
 export function upsertItem(state, item) {
   state.items = [item, ...state.items.filter((i) => i.id !== item.id)];
   return item;
@@ -144,9 +179,10 @@ export async function processEmail({ gmail, decide, settings, state, now }, emai
   if (d.status === 'needs_reply' && (!d.byRule || d.noDraft)) markReplyHandled(state, email.threadId);
   const recent = !email.internalDate || now - email.internalDate <= DRAFT_MAX_AGE;
   if (recent && d.needsReply && d.draft && !alreadyDrafted(state, email)) {
-    item.draftId = await createReply(gmail, email, d.draft);
-    item.draftText = d.draft.slice(0, 4000);
-    state.drafted[email.threadId] = item.draftId;
+    const placed = await placeReply(gmail, state, email, d.draft.slice(0, 4000));
+    item.draftId = placed.draftId;
+    item.draftText = placed.draftId ? placed.draftText : '';
+    if (placed.draftId) state.drafted[email.threadId] = placed.draftId;
   }
   return upsertItem(state, item);
 }

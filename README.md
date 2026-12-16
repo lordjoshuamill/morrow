@@ -36,6 +36,7 @@ A free Chrome extension and Windows app that sorts your inbox by what needs you 
 ## Highlights
 
 - **A friendly welcome**: a short, step-by-step setup for Gmail, your AI, your writing style, Google apps and your inbox, then a quick tour.
+- **Review, one email at a time**: press **Start review** (or `v`) and go through what needs you in a pop-up. `Enter` keeps the draft, `D` marks done, `E` archives, `S` snoozes, `Z` undoes and `?` shows every key.
 - **One status for every email**: Needs Reply, To Do, FYI or Promotion, plus Waiting when you wrote last. Smart labels you describe in plain words do the rest.
 - **Drafts in your voice**, saved in the thread for you to review. Only mail from people gets one: receipts, newsletters and notices from services don't. Tap Shorter, Warmer or Say no politely, or say what to change.
 - **Ask or tell**: ask what needs you today, or give a command like "archive all promotions" and Morrow does it.
@@ -44,6 +45,7 @@ A free Chrome extension and Windows app that sorts your inbox by what needs you 
 - **HTML emails** in a locked-down frame. Pictures stay off until you ask, or always load for senders you trust. Pictures attached inside an email show right away.
 - **Snooze, newsletters and quick actions**: snooze to later, clear newsletters in one go, and archive or mark done straight from the list.
 - **Google Calendar, Contacts and Drive** (optional, read-only): free times in drafts, and **@ tags** for people, emails, labels, files and times in chat and in drafts.
+- **One draft per thread**: Morrow looks in Gmail before it writes, so the extension and the Windows app on the same Gmail never both draft, and a newer email in a thread updates Morrow's draft instead of adding another.
 - **One app**: Settings and the welcome open inside Morrow, the full view stays one tab, and an earlier Google connection is found by itself.
 - **Pause anything**: pause sorting (new and older mail) and model downloads, then pick up where you left off.
 - **Your Google photo** on your avatar, light and dark looks, and a log you can copy instead of taking screenshots.
@@ -52,6 +54,10 @@ A free Chrome extension and Windows app that sorts your inbox by what needs you 
 
 <p align="center">
   <img src="docs/full-view-dark.png" alt="The full view in dark mode" width="880">
+</p>
+
+<p align="center">
+  <img src="docs/review-light.png" alt="Review: one email at a time, with its draft and a key for each step" width="880">
 </p>
 
 ## Morrow for Windows

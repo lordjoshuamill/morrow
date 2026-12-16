@@ -96,6 +96,7 @@ export function fakeGmail(messages = [], { labels = [{ id: 'INBOX', name: 'INBOX
       store.push({ id: `dm-${id}`, threadId, labelIds: ['DRAFT'], internalDate: String(now), payload: { headers: [] } });
       return { id };
     },
+    listDrafts: async () => store.filter((m) => m.labelIds.includes('DRAFT')).sort(byDateDesc).map((m) => ({ id: m.id.replace(/^dm-/, ''), message: { id: m.id, threadId: m.threadId } })),
     deleteDraft: async (id) => {
       calls.deleted.push(id);
       delete gmail.draftText[id];
