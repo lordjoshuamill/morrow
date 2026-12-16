@@ -253,7 +253,7 @@ const redo = await send({ type: 'redraft', id: 'm1', instruction: 'Make it short
 const afterRedo = { deleted: [...hits.deleted], drafts: hits.drafts.length, t1: hits.drafts.filter((d) => d.threadId === 't1').map((d) => d.id) };
 const badge = await sw.evaluate(() => chrome.action.getBadgeText({}));
 await page.waitForTimeout(300);
-const sections = await page.$$eval('.group h2', (n) => n.map((x) => x.firstChild.textContent.trim()));
+const sections = await page.$$eval('.group h2', (n) => n.map((x) => (x.querySelector('.group-name') || x.firstChild).textContent.trim()));
 
 // The interactive panel: open an email, edit and save its draft, rewrite it, move and archive it, ask about the inbox.
 const modesSeen = async () => (provider === 'chrome' ? sw.evaluate(() => self.__modes) : hits.modes);

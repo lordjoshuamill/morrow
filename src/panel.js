@@ -321,10 +321,24 @@ function list(rows, limit) {
   return [ul, more];
 }
 
+// Every section folds, like Linear's groups, and Morrow remembers which ones you folded.
+const FOLD_KEY = 'morrow.folded';
+const folded = () => { try { return JSON.parse(localStorage.getItem(FOLD_KEY) || '{}'); } catch { return {}; } };
+const SECTION_STATUS = { 'Needs reply': 'needs_reply', 'To do': 'todo', FYI: 'fyi', Promotions: 'promotion' };
 function section(title, rows, { cls = '', limit = 6, collapsed = false } = {}) {
   const count = el('span', { class: 'num' }, String(rows.length));
-  if (collapsed) return el('details', { class: `group ${cls}` }, el('summary', {}, el('h2', {}, title, count)), list(rows, limit));
-  return el('section', { class: `group ${cls}` }, el('h2', {}, title, count), list(rows, limit));
+  const status = SECTION_STATUS[title];
+  const dot = el('i', { class: 'group-dot', 'aria-hidden': 'true', style: status ? `background:${colorOf(status)}` : null });
+  const saved = folded()[title];
+  const d = el('details', { class: `group ${cls}` },
+    el('summary', {}, el('h2', {}, dot, el('span', { class: 'group-name' }, title), count)), list(rows, limit));
+  d.open = !(saved ?? collapsed);
+  d.addEventListener('toggle', () => {
+    const all = folded();
+    all[title] = !d.open;
+    try { localStorage.setItem(FOLD_KEY, JSON.stringify(all)); } catch {}
+  });
+  return d;
 }
 
 function skeleton(n = 3) {
@@ -666,10 +680,13 @@ function toggleMove(id) {
     ...STATUS_CHOICES.map((st) => el('button', { type: 'button', role: 'menuitemradio', class: `pop-item seg${status === st ? ' on' : ''}`, 'aria-pressed': String(status === st), 'aria-checked': String(status === st),
       onclick: () => { closePop(); setStatus(id, st); } },
       el('span', { class: 'pop-label' }, el('i', { class: 'dot', style: `background:${colorOf(st)}`, 'aria-hidden': 'true' }), STATUS_NAMES[st]),
-      status === st ? el('span', { class: 'tick', 'aria-hidden': 'true' }, '✓') : null)),
+      status === st ? el('span', { class: 'tick', 'aria-hidden': 'true' }, '✓') : el('kbd', { 'aria-hidden': 'true' }, String(STATUS_CHOICES.indexOf(st) + 1)))),
     el('p', { class: 'pop-note' }, 'Morrow moves the Gmail label too.'));
   pop.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') { e.stopPropagation(); closePop(); btn.focus(); }
+    // Like Linear's menus, a number picks the line it labels.
+    const n = Number(e.key);
+    if (n >= 1 && n <= STATUS_CHOICES.length) { e.preventDefault(); e.stopPropagation(); closePop(); setStatus(id, STATUS_CHOICES[n - 1]); return; }
     if (['ArrowDown', 'ArrowUp'].includes(e.key) && e.target.matches('.pop-item')) {
       e.preventDefault();
       e.stopPropagation();
@@ -1985,6 +2002,13 @@ document.addEventListener('keydown', (e) => {
     } else if (e.key === 's') {
       e.preventDefault();
       toggleSnooze(ui.view.id);
+    } else if (e.key === 'm') {
+      // The toolbar promises m for Move and d for Done, so the keys do what the tooltips say.
+      e.preventDefault();
+      toggleMove(ui.view.id);
+    } else if (e.key === 'd' && ['needs_reply', 'todo'].includes(statusOf(itemById(ui.view.id)))) {
+      e.preventDefault();
+      markDone(ui.view.id);
     } else if (e.key === 'r') {
       e.preventDefault();
       if (FULL) setCompose(true);
