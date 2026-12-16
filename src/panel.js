@@ -5,7 +5,7 @@ import { cleanText } from './lib/mime.js';
 import { hasRemoteImages, emailDocument } from './lib/emailhtml.js';
 import { avatarEl, displayName, senderDomain, isCompanySender } from './lib/avatar.js';
 import { makeLogger, catchUncaught } from './lib/log.js';
-import { makeEl, relTime, statusOf, groupItems, boxItems, EXTRA_BOXES, emailView, answerView, STATUS_NAMES, DAY } from './lib/view.js';
+import { makeEl, relTime, statusOf, groupItems, boxItems, EXTRA_BOXES, emailView, answerView, STATUS_NAMES, DAY, CATEGORIES, inCategory } from './lib/view.js';
 import { snoozeChoices } from './lib/snooze.js';
 import { reviewQueue, reviewPosition, nextIndex, stillOpen, REVIEW_KEYS } from './lib/review.js';
 import { newsletterSenders, unsubscribeCompose } from './lib/newsletters.js';
@@ -81,6 +81,7 @@ const ui = {
   edits: new Map(), // id -> draft text the user typed but hasn't saved
   chat: [], // { q, a, ids, error, pending, tags }
   askTokens: [], // what the user @ tagged in the next question
+  cat: localStorage.getItem('morrow.category') || 'primary', // the inbox's category in the full view
   photos: {}, // email -> the person's own photo, from Google Contacts
   photosAt: 0,
 };
@@ -397,8 +398,13 @@ function renderOverview() {
   const now = Date.now();
   const main = $('#main');
   const focusedId = document.activeElement?.closest?.('#main') ? document.activeElement.dataset.id || document.activeElement.getAttribute('href') : null;
-  const groups = groupItems({ ...state, items: items() }, { now, query: ui.query });
-  renderTabs(groups);
+  const allGroups = groupItems({ ...state, items: items() }, { now, query: ui.query });
+  renderTabs(allGroups);
+  // In the full view the inbox has Apple Mail style categories on top.
+  const cats = FULL && ui.tab === 'all';
+  renderCategories(cats ? allGroups : null);
+  const groups = cats ? inCategory(allGroups, ui.cat) : allGroups;
+  const fold = !cats || ui.cat === 'everything';
   const running = ui.sorting || ui.status.running;
   $('#loading').hidden = !running;
 
@@ -406,7 +412,7 @@ function renderOverview() {
   const make = (i) => row(i);
   const t = ui.tab;
   if (t === 'today') out.push(briefCard(groups, now, false));
-  else if (t === 'all' && briefShowing() && !ui.query) out.push(briefCard(groups, now, true));
+  else if (briefShowing() && !ui.briefShown) showBriefPopup(groups, now);
   if (state.import?.active) out.push(importBlock(state.import));
   if (!FULL && t === 'all' && !ui.query) { const card = setupCard(); if (card) out.push(card); }
   if (t === 'today') {
@@ -418,8 +424,8 @@ function renderOverview() {
     if (groups.needs_reply.length) out.push(section('Needs reply', groups.needs_reply.map(make), { cls: 'first' }));
     if (groups.todo.length) out.push(section('To do', groups.todo.map(make)));
     if (groups.waiting.length) out.push(section('Waiting', groups.waiting.map((w) => waitingRow(w, now))));
-    if (groups.fyi.length) out.push(section('FYI', groups.fyi.map(make), { collapsed: !ui.query, limit: 10 }));
-    if (groups.promotion.length) out.push(section('Promotions', groups.promotion.map(make), { collapsed: !ui.query, limit: 10 }));
+    if (groups.fyi.length) out.push(section(cats && ui.cat !== 'everything' && ui.cat !== 'primary' ? CATEGORY_NAMES[ui.cat] : 'FYI', groups.fyi.map(make), { collapsed: fold && !ui.query, limit: fold ? 10 : 50, cls: !groups.needs_reply.length && !groups.todo.length && !groups.waiting.length ? 'first' : '' }));
+    if (groups.promotion.length) out.push(section('Promotions', groups.promotion.map(make), { collapsed: fold && !ui.query, limit: fold ? 10 : 50, cls: cats && ui.cat === 'promotions' ? 'first' : '' }));
   } else if (groups[t]) {
     const rows = t === 'waiting' ? groups.waiting.map((w) => waitingRow(w, now)) : groups[t].map(make);
     if (rows.length) out.push(section(boxName(t), rows, { cls: 'first', limit: 50 }));
@@ -430,15 +436,42 @@ function renderOverview() {
   const hasRows = out.some((n) => n.classList?.contains('group') || n.classList?.contains('brief'));
   if (!hasRows && running) out.push(skeleton());
   else if (!hasRows && !state.import?.active) {
-    const [title, text] = ui.query ? ['No matches', `Nothing in the last two weeks matches “${ui.query}”.`] : EMPTY[t] || EMPTY.label;
+    const [title, text] = ui.query ? ['No matches', `Nothing in the last two weeks matches “${ui.query}”.`]
+      : cats && ui.cat !== 'everything' && ui.cat !== 'primary' ? [`Nothing in ${CATEGORY_NAMES[ui.cat]}`, 'Mail sorted here shows up as it comes in.']
+        : EMPTY[t] || EMPTY.label;
     out.push(el('section', { class: 'empty' }, el('h2', {}, title), el('p', { class: 'muted' }, text)));
   }
   main.replaceChildren(...out);
-  if (FULL) { if (ui.place === 'settings') renderSettingsRail(); else renderSidebar(groups, now); }
+  if (FULL) { if (ui.place === 'settings') renderSettingsRail(); else renderSidebar(allGroups, now); }
   if (focusedId) {
     const back = [...main.querySelectorAll('[data-row]')].find((n) => (n.dataset.id || n.getAttribute('href')) === focusedId);
     back?.focus();
   }
+}
+
+const CATEGORY_NAMES = Object.fromEntries(CATEGORIES);
+const CAT_ICONS = {
+  primary: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4.5 20a7.5 7.5 0 0 1 15 0"/></svg>',
+  transactions: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4h2.5l2.2 11h10.6L20.5 7H6.3"/><circle cx="9" cy="19.5" r="1.3"/><circle cx="17" cy="19.5" r="1.3"/></svg>',
+  updates: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v11H9l-5 4z"/></svg>',
+  promotions: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 12.5V4.5h8l9 9-8 8z"/><circle cx="8" cy="9" r="1.4"/></svg>',
+  everything: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 13.5 6 5h12l2.5 8.5V19h-17z"/><path d="M3.5 13.5H9a3 3 0 0 0 6 0h5.5"/></svg>',
+};
+// The chosen category shows its name; the others show an icon, as in Apple Mail.
+function renderCategories(groups) {
+  const bar = $('#cats');
+  if (!bar) return;
+  bar.hidden = !groups;
+  if (!groups) return;
+  const count = (key) => { const g = inCategory(groups, key); return g.needs_reply.length + g.todo.length + g.fyi.length + g.promotion.length; };
+  bar.replaceChildren(...CATEGORIES.map(([key, name]) => {
+    const on = ui.cat === key;
+    const b = el('button', { type: 'button', class: `cat${on ? ' on' : ''}`, id: `cat-${key}`, role: 'tab', 'aria-selected': String(on), title: `${name} (${count(key)})`, 'aria-label': `${name}, ${count(key)}`,
+      onclick: () => { if (on) return; ui.cat = key; localStorage.setItem('morrow.category', key); renderOverview(); animateIn($('#main')); $('#main').scrollTop = 0; } });
+    b.innerHTML = CAT_ICONS[key];
+    if (on) b.append(el('span', { class: 'cat-name' }, name));
+    return b;
+  }));
 }
 
 const REFRESH = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/></svg>';
@@ -758,8 +791,29 @@ function briefShowing() {
 }
 function dismissBrief() {
   ui.briefOpen = false;
+  closeBriefPopup();
   if (ui.tab === 'today') ui.tab = 'all';
   renderOverview();
+}
+
+// The morning brief greets you once a day as a pop-up, over the inbox. Today in the sidebar
+// shows it again any time.
+function showBriefPopup(groups, now) {
+  if (!ready() || rv.open || tour.node || ui.place === 'settings' || document.body.classList.contains('in-welcome') || document.querySelector('.sheet-back, .brief-back')) return;
+  ui.briefShown = true;
+  const card = briefCard(groups, now, true, true);
+  card.classList.add('brief-pop');
+  card.setAttribute('role', 'dialog');
+  card.setAttribute('aria-modal', 'true');
+  // Any choice in it (a count, an email, Start review) closes the pop-up as it goes.
+  card.addEventListener('click', (e) => { if (e.target.closest('button, a') && !e.target.closest('.close')) setTimeout(closeBriefPopup); });
+  const back = el('div', { class: 'brief-back', onclick: (e) => { if (e.target === back) dismissBrief(); } }, card);
+  back.addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.stopPropagation(); dismissBrief(); } });
+  document.body.append(back);
+  (card.querySelector('#brief-review') || card.querySelector('.close'))?.focus({ preventScroll: true });
+}
+function closeBriefPopup() {
+  document.querySelector('.brief-back')?.remove();
 }
 
 // One AI sentence for the day, asked once, never waited on.
@@ -780,10 +834,11 @@ function briefLine(b) {
   return '';
 }
 
-function briefCard(groups, now, dismissable) {
+function briefCard(groups, now, dismissable, popup = false) {
   const all = { ...ui.state, items: items() };
   const b = briefData(all, { now });
-  const first = displayName(ui.settings).split(' ')[0];
+  // "L. Joshua Mill" is greeted as Joshua: an initial isn't a name to greet.
+  const first = displayName(ui.settings).split(/\s+/).find((w) => w.replace(/[^\p{L}]/gu, '').length > 1) || '';
   const line = briefLine(b);
   const stat = (n, label, key) => el('button', { type: 'button', class: `stat${n ? '' : ' zero'}`, onclick: () => (FULL ? pick(key) : (ui.tab = key, renderOverview())) },
     el('b', { class: 'num' }, String(n)), el('span', {}, label));
@@ -801,7 +856,7 @@ function briefCard(groups, now, dismissable) {
     el('div', { class: 'stats' }, stat(b.needsYou, 'need you', 'needs_reply'), stat(b.drafts, b.drafts === 1 ? 'draft ready' : 'drafts ready', 'drafts'), stat(b.urgent, 'urgent', 'urgent')),
     rvCount() ? el('button', { type: 'button', class: 'primary brief-review', id: 'brief-review', onclick: startReview }, 'Start review', el('kbd', {}, 'V')) : null,
     // On top of the inbox the list below already shows the mail, so the card stays short there.
-    dismissable ? null : tops.length ? el('ul', { class: 'mail brief-top' }, tops.map(row)) : el('p', { class: 'muted small' }, 'Nothing needs you right now.'),
+    dismissable && !popup ? null : tops.length ? el('ul', { class: 'mail brief-top' }, tops.map(row)) : el('p', { class: 'muted small' }, 'Nothing needs you right now.'),
     extras.length ? el('p', { class: 'muted small brief-more' }, extras.join(' ')) : null,
     !FULL ? el('div', { class: 'brief-links' },
       el('button', { type: 'button', class: 'link', onclick: () => { ui.tab = 'snoozed'; renderOverview(); } }, 'Snoozed'),
@@ -2269,6 +2324,7 @@ function layoutFull() {
   railSettings.querySelector('.mb-ic').innerHTML = GEAR;
   rail.append($('.top'), $('.day'), $('#review-btn'), sidebar, el('div', { class: 'rail-foot' }, railSettings));
   $('#tools').before(el('header', { id: 'list-head', class: 'list-head' }));
+  $('#tools .search').after(el('div', { class: 'cats', id: 'cats', role: 'tablist', 'aria-label': 'Categories', hidden: true }));
   $('#overview').append($('#chat'));
   const reader = el('section', { class: 'reader', 'aria-label': 'Reading pane' },
     el('div', { class: 'reader-empty', id: 'reader-empty' },

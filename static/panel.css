@@ -762,3 +762,19 @@ body.in-review .toast { bottom: 84px; }
 .up-next-text .muted { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13.5px; }
 .up-next kbd { font: 600 10.5px/1 var(--font); padding: 3px 6px; border-radius: 5px; background: var(--fill); color: var(--text-3); }
 .up-next-end { margin: 14px 0 0; text-align: center; }
+
+/* The morning brief, as a pop-up that greets you once a day. */
+.brief-back { position: fixed; inset: 0; z-index: 24; display: grid; place-items: center; padding: 24px; background: rgba(0,0,0,.28); animation: fade .2s var(--ease) both; }
+.brief.brief-pop { width: min(460px, 100%); max-height: calc(100vh - 48px); overflow-y: auto; margin: 0; padding: 20px; border-radius: 20px; background: var(--bg-solid); box-shadow: var(--shadow); animation: pop-in .28s var(--spring) both; }
+.brief-pop .brief-top { margin: 0 -8px; }
+@media (max-width: 560px) { .brief-back { padding: 12px; align-items: start; } }
+
+/* Categories on top of the inbox, as in Apple Mail: the chosen one shows its name. */
+.cats { display: flex; gap: 6px; margin: 10px 0 4px; }
+.cats[hidden] { display: none; }
+.cat { flex: 1 1 0; height: 34px; padding: 0; gap: 7px; border-radius: 10px; background: var(--fill); color: var(--text-2); transition: flex-grow .3s var(--spring), background-color .2s, color .2s; }
+.cat svg { width: 17px; height: 17px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.cat:hover:not(:disabled) { color: var(--text); }
+.cat.on { flex-grow: 3.2; background: var(--accent); color: #fff; font-weight: 600; font-size: 13px; }
+.cat.on:hover:not(:disabled) { background: var(--accent-hover); color: #fff; }
+.cat-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

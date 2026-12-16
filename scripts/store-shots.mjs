@@ -142,6 +142,20 @@ for (const scheme of ['light', 'dark']) {
   await page.waitForTimeout(200);
   await page.screenshot({ path: `docs/full-view-${scheme}.png` });
 }
+// The morning brief, as the pop-up that greets you once a day.
+await page.emulateMedia({ colorScheme: 'light' });
+await page.evaluate(() => localStorage.removeItem('morrow.briefDay'));
+await page.goto(`chrome-extension://${id}/panel.html?view=full`);
+await page.evaluate(() => localStorage.removeItem('morrow.briefDay'));
+await page.reload();
+await page.locator('.brief-pop').waitFor({ timeout: 8000 }).catch(() => {});
+await page.waitForTimeout(700);
+await page.screenshot({ path: '/tmp/brief-pop.png' });
+await page.keyboard.press('Escape');
+await page.click('#cat-updates').catch(() => {});
+await page.waitForTimeout(500);
+await page.screenshot({ path: '/tmp/cats-updates.png' });
+await page.click('#cat-primary').catch(() => {});
 // Review: the pop-up that goes through what needs you one email at a time.
 for (const scheme of ['light', 'dark']) {
   await page.emulateMedia({ colorScheme: scheme });
