@@ -130,6 +130,8 @@ for (const scheme of ['light', 'dark']) {
   await page.waitForTimeout(900);
   await page.locator('#main [data-id="2"]').click();
   await page.locator('.email-body').waitFor();
+  // Open the reply window, so the pictures show the draft too.
+  await page.keyboard.press('r');
   await page.waitForTimeout(700);
   // Let any fade that a late re-render restarted finish, so nothing is caught half drawn.
   await page.addStyleTag({ content: '*,*::before,*::after{animation:none!important}' });
