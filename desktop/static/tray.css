@@ -1,19 +1,21 @@
-/* The tray flyout, option B from the designs: the next emails that need you, on frosted glass. */
+/* The tray flyout: the next emails that need you and the whole menu, after Linear's menus. */
 html, body { background: transparent; height: 100%; overflow: hidden; user-select: none; }
 body { display: flex; align-items: flex-end; padding: 8px; }
-.fly { width: 100%; display: grid; gap: 12px; padding: 14px; border-radius: 12px;
+.fly { width: 100%; display: grid; gap: 10px; padding: 12px; border-radius: 12px;
   background: rgba(249, 249, 251, 0.94); box-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.16), 0 8px 24px rgba(0, 0, 0, 0.16);
   animation: up .22s var(--ease) both; }
-@media (prefers-color-scheme: dark) { .fly { background: rgba(36, 36, 38, 0.96); box-shadow: 0 0 0 0.5px rgba(255, 255, 255, 0.12), 0 8px 24px rgba(0, 0, 0, 0.5); } }
+@media (prefers-color-scheme: dark) { .fly { background: rgba(24, 24, 27, 0.97); box-shadow: 0 0 0 0.5px rgba(255, 255, 255, 0.12), 0 8px 24px rgba(0, 0, 0, 0.5); } }
 @keyframes up { from { opacity: 0; transform: translateY(8px); } }
 header { display: flex; align-items: center; gap: 10px; }
 header img { border-radius: 7px; }
 .t { flex: 1; min-width: 0; display: grid; gap: 1px; }
 .t b { font-size: 14px; font-weight: 600; }
 .t small { font-size: 12px; color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.more { width: 28px; height: 28px; padding: 0; background: transparent; }
-.more svg { width: 16px; height: 16px; fill: var(--text-2); }
-.label { font-size: 11px; font-weight: 600; color: var(--text-2); margin: 0 0 -6px 4px; }
+.ib { width: 28px; height: 28px; padding: 0; border-radius: 7px; background: transparent; color: var(--text-2); display: grid; place-items: center; }
+.ib:hover:not(:disabled) { background: var(--fill); color: var(--text); }
+.ib[aria-pressed=true] { color: var(--accent); background: var(--accent-soft); }
+.ib svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
+.label { font-size: 11.5px; font-weight: 500; color: var(--text-3); margin: 2px 0 -4px 4px; }
 .group { background: var(--card); border-radius: 10px; box-shadow: 0 0 0 0.5px var(--hair); overflow: hidden; }
 .group:empty { display: none; }
 .row { width: 100%; height: auto; display: flex; align-items: center; gap: 10px; padding: 9px 12px; border-radius: 0; background: transparent; text-align: left; font-weight: 400; position: relative; }
@@ -38,3 +40,17 @@ footer button { flex: 1; }
 .update .bar { display: block; height: 4px; margin-top: 6px; border-radius: 2px; background: var(--fill, rgba(0,0,0,.08)); overflow: hidden; }
 .update .bar[hidden] { display: none; }
 .update .bar i { display: block; height: 100%; width: var(--p, 0%); background: var(--accent); transition: width .3s; }
+
+/* The menu: compact rows with quiet icons and keys, like Linear's. */
+.menu { display: grid; gap: 1px; padding-top: 8px; border-top: 0.5px solid var(--hair); }
+.mi { width: 100%; height: 30px; display: flex; align-items: center; gap: 10px; padding: 0 8px; border-radius: 6px; background: transparent; color: var(--text); font-size: 13px; font-weight: 400; text-align: left; justify-content: flex-start; cursor: default; }
+.mi:hover:not(:disabled) { background: var(--fill); }
+.mi:active:not(:disabled) { transform: none; }
+.mi > svg { width: 15px; height: 15px; flex: none; fill: none; stroke: var(--text-2); stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.mi > span { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mi kbd { font: 500 10.5px/1 var(--font); color: var(--text-3); padding: 3px 5px; border-radius: 4px; box-shadow: inset 0 0 0 0.5px var(--line-strong); }
+.mi input[type=checkbox] { transform: scale(.8); transform-origin: right center; }
+.mi.quit:hover:not(:disabled) { background: var(--red-soft); color: var(--red); }
+.mi.quit:hover > svg { stroke: var(--red); }
+.menu hr { border: 0; height: 0.5px; background: var(--hair); margin: 4px 0; }
+footer button { height: 32px; border-radius: 8px; }

@@ -65,6 +65,15 @@ ok('the icons at the top of the left column do not overlap', await main.evaluate
   const boxes = [...document.querySelectorAll('.rail .top .app-mark, .rail .top .actions > :not([hidden])')].map((e) => e.getBoundingClientRect()).filter((r) => r.width);
   return boxes.length >= 3 && boxes.every((a, i) => boxes.slice(i + 1).every((b) => a.right <= b.left + 0.5 || b.right <= a.left + 0.5 || a.bottom <= b.top || b.bottom <= a.top));
 }));
+ok('the logo opens the Morrow menu, with Quit', await main.evaluate(async () => {
+  document.querySelector('.brand').click();
+  await new Promise((r) => setTimeout(r, 100));
+  const m = document.querySelector('.app-menu');
+  const words = m ? [...m.querySelectorAll('.pop-item')].map((b) => b.textContent) : [];
+  document.querySelector('.brand').click();
+  return words.some((w) => w.startsWith('Quit Morrow')) && words.some((w) => w.startsWith('Check for updates')) && words.some((w) => w.startsWith('Settings'));
+}));
+ok('the tray has its menu inside, with Quit and Start with Windows', await tray.evaluate(() => !!document.querySelector('.menu #loginItem') && [...document.querySelectorAll('.menu .mi')].some((b) => /Quit Morrow/.test(b.textContent))));
 // Updates: Check for Updates finds the pretend 9.9.9, the app and tray say so, Download shows
 // progress, then both offer Restart to Update.
 const before = await main.evaluate(() => morrowDesktop.updateInfo());

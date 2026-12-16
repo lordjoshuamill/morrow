@@ -85,6 +85,7 @@ const ui = {
   cat: localStorage.getItem('morrow.category') || 'primary', // the inbox's category in the full view
   photos: {}, // email -> the person's own photo, from Google Contacts
   photosAt: 0,
+  recent: { rows: [], at: 0, loading: false }, // the newest inbox mail, for All mail
 };
 
 // Mail sorted by older versions can still hold codes like &#39; in its subject or summary.
@@ -93,7 +94,15 @@ const tidy = (i) => ({ ...i, from: cleanText(i.from || ''), subject: cleanText(i
 function items() {
   return (ui.state.items || []).map((i) => tidy(ui.patches.has(i.id) ? { ...i, ...ui.patches.get(i.id) } : i));
 }
-const itemById = (id) => items().find((i) => i.id === id);
+// Mail in the inbox that Morrow hasn't sorted, shown in All mail. It opens like any email.
+const recentItem = (id) => { const r = (ui.recent?.rows || []).find((x) => x.id === id); return r ? { ...r, from: cleanText(r.from || ''), subject: cleanText(r.subject || ''), summary: cleanText(r.summary || ''), status: '', unsorted: true } : null; };
+const itemById = (id) => items().find((i) => i.id === id) || recentItem(id);
+// An email Morrow hasn't sorted gets a status first; the other actions wait for it.
+function sortedFirst(id) {
+  if (!itemById(id)?.unsorted) return true;
+  showNotice('Pick a status for this email first. Press m or use Move.');
+  return false;
+}
 const colorOf = (status) => ui.settings.statusLabels[status]?.color || 'var(--muted)';
 
 // ---------- Notices and the undo toast ----------
@@ -152,6 +161,7 @@ async function act(type, id, patch, { toastText, undo, extra } = {}) {
 
 function setStatus(id, status) {
   const before = itemById(id);
+  if (before?.unsorted) return adopt(id, status);
   if (!before || statusOf(before) === status) return;
   const prev = statusOf(before);
   act('setStatus', id, { status, done: false }, {
@@ -161,13 +171,13 @@ function setStatus(id, status) {
 }
 
 function archive(id) {
-  if (!itemById(id)) return;
+  if (!itemById(id) || !sortedFirst(id)) return;
   leaveIfOpen(id);
   act('archive', id, { archived: true }, { toastText: 'Archived', undo: () => act('unarchive', id, { archived: false }) });
 }
 
 function markDone(id, { quiet = false } = {}) {
-  if (!itemById(id)) return;
+  if (!itemById(id) || !sortedFirst(id)) return;
   leaveIfOpen(id);
   act('markDone', id, { done: true, archived: true }, quiet ? {} : { toastText: 'Marked done', undo: () => act('unarchive', id, { done: false, archived: false }) });
 }
@@ -184,7 +194,7 @@ function wakeWords(ts, now = Date.now()) {
 }
 
 function snoozeItem(id, until) {
-  if (!itemById(id)) return;
+  if (!itemById(id) || !sortedFirst(id)) return;
   closePop();
   leaveIfOpen(id);
   act('snooze', id, { snoozedUntil: until }, {
@@ -192,6 +202,14 @@ function snoozeItem(id, until) {
     toastText: `Snoozed until ${wakeWords(until).replace(/^Today, /, '')}`,
     undo: () => act('unsnooze', id, { snoozedUntil: 0 }),
   });
+}
+
+async function adopt(id, status) {
+  toast(`Moved to ${STATUS_NAMES[status]}`);
+  const res = await send({ type: 'adopt', id, status });
+  if (!res?.ok) { hideToast(); showNotice(res?.error || 'Morrow could not do that'); }
+  await load();
+  if (ui.view?.id === id) renderDetail();
 }
 
 function unsnoozeItem(id) {
@@ -278,11 +296,11 @@ function quickActions(item, status) {
     item.archived ? null : btn('archive', 'Archive', archive));
 }
 
-function row(item) {
+function row(item, { newest = false } = {}) {
   const status = statusOf(item);
-  const isNew = !ui.opened.has(item.id);
+  const isNew = item.unsorted ? !!item.unread && !ui.opened.has(item.id) : !ui.opened.has(item.id);
   return el('li', { class: [isNew ? 'new' : '', ui.view?.id === item.id ? 'sel' : ''].join(' ').trim() },
-    item.done ? null : quickActions(item, status),
+    item.done || item.unsorted ? null : quickActions(item, status),
     el('button', { type: 'button', class: 'open', 'data-row': '', 'data-id': item.id, onclick: () => openEmail(item.id),
       'aria-label': `${isNew ? 'New. ' : ''}${item.from || 'Unknown sender'}: ${item.subject || '(no subject)'}. ${STATUS_NAMES[status] || ''}${item.draftId ? ', draft ready' : ''}` },
       el('span', { class: 'who' }, isNew ? el('i', { class: 'unread', 'aria-hidden': 'true' }) : null, item.from || 'Unknown sender'),
@@ -291,8 +309,10 @@ function row(item) {
         : el('span', { class: 'when num' }, relTime(item.wokeAt || item.date || item.at)),
       el('span', { class: 'subject' }, item.priority === 'urgent' ? el('span', { class: 'urgent' }, 'Urgent') : null, item.subject || '(no subject)'),
       item.summary ? el('span', { class: 'summary' }, item.summary) : null,
-      item.draftId || item.smartLabel || (item.wokeAt && !item.snoozedUntil)
+      newest || item.draftId || item.smartLabel || (item.wokeAt && !item.snoozedUntil)
         ? el('span', { class: 'item-tags' },
+          newest ? (item.unsorted ? el('span', { class: 'tag unsorted' }, 'Not sorted yet')
+            : el('span', { class: 'tag st' }, el('i', { class: 'dot', style: `background:${colorOf(status)}`, 'aria-hidden': 'true' }), STATUS_NAMES[status] || 'Sorted')) : null,
           item.wokeAt && !item.snoozedUntil ? el('span', { class: 'mark-woke' }, 'Back from snooze') : null,
           item.draftId ? el('span', { class: 'mark-ok' }, 'Draft ready') : null,
           item.smartLabel ? el('span', { class: 'tag' }, item.smartLabel) : null)
@@ -435,6 +455,11 @@ function renderOverview() {
   } else if (t === 'newsletters') {
     const block = newslettersBlock(now);
     if (block) out.push(block);
+  } else if (t === 'all' && cats && ui.cat === 'everything') {
+    // All mail: the newest mail in the inbox in time order, sorted or not.
+    if (Date.now() - (ui.recent.at || 0) > 90_000) loadRecent();
+    const rows = newestItems(groups).map((i) => row(i, { newest: true }));
+    if (rows.length) out.push(section('Newest', rows, { cls: 'first', limit: 50 }));
   } else if (t === 'all') {
     if (groups.needs_reply.length) out.push(section('Needs reply', groups.needs_reply.map(make), { cls: 'first' }));
     if (groups.todo.length) out.push(section('To do', groups.todo.map(make)));
@@ -462,6 +487,25 @@ function renderOverview() {
     const back = [...main.querySelectorAll('[data-row]')].find((n) => (n.dataset.id || n.getAttribute('href')) === focusedId);
     back?.focus();
   }
+}
+
+// Sorted mail still in the inbox, with the newest unsorted mail from Gmail, newest first.
+function newestItems(groups) {
+  const sorted = [...groups.needs_reply, ...groups.todo, ...groups.fyi, ...groups.promotion];
+  const known = new Set((ui.state.items || []).map((i) => i.id));
+  const q = (ui.query || '').toLowerCase();
+  const fresh = (ui.recent.rows || []).filter((r) => !known.has(r.id)).map((r) => recentItem(r.id))
+    .filter((r) => !q || `${r.from} ${r.fromEmail} ${r.subject} ${r.summary}`.toLowerCase().includes(q));
+  return [...sorted, ...fresh].sort((a, b) => (b.wokeAt || b.date || b.at || 0) - (a.wokeAt || a.date || a.at || 0));
+}
+async function loadRecent(force = false) {
+  if (ui.recent.loading || !ui.settings.account) return;
+  ui.recent.loading = true;
+  ui.recent.at = Date.now();
+  const res = await send({ type: 'recentInbox', force });
+  ui.recent.loading = false;
+  if (res?.ok) ui.recent.rows = res.rows || [];
+  if (ui.tab === 'all' && ui.cat === 'everything' && ui.place !== 'settings') renderOverview();
 }
 
 const CATEGORY_NAMES = Object.fromEntries(CATEGORIES);
@@ -605,7 +649,7 @@ function renderDetail() {
       el('div', { class: 'who' }, el('b', {}, item.from || item.fromEmail || 'Unknown sender'), el('span', {}, item.fromEmail || '')),
       el('span', { class: 'when', title: when ? new Date(when).toLocaleString() : '' }, relTime(when))),
     el('h2', { class: 'detail-subject', tabindex: '-1' }, item.subject || '(no subject)'),
-    ...[refs.meta, refs.actions, refs.summary, refs.email, FULL ? null : refs.draft].filter(Boolean));
+    ...[refs.meta, refs.actions, refs.summary, refs.email, FULL || item.unsorted ? null : refs.draft].filter(Boolean));
   // In the full view, the end of the pane says what comes next, so a short email doesn't end in
   // empty space.
   if (FULL) {
@@ -616,14 +660,14 @@ function renderDetail() {
   // In the full view the email gets the whole pane, and the draft sits in a reply window
   // at the bottom, as in Gmail. It opens small, and r or a click opens it.
   $('#compose')?.remove();
-  if (FULL) {
+  if (FULL && !item.unsorted) {
     refs.compose = el('div', { class: `compose${ui.composeOpen ? '' : ' min'}${ui.composeBig ? ' big' : ''}`, id: 'compose' }, refs.draft);
     $('.reader').append(refs.compose);
   }
   renderDetailMeta();
   renderSummary();
   renderEmailPart();
-  renderDraft();
+  if (!item.unsorted) renderDraft();
 }
 
 function chip(text, color, cls = '') {
@@ -646,6 +690,12 @@ function renderDetailMeta() {
   const item = itemById(ui.view.id);
   if (!item) return;
   const status = statusOf(item);
+  if (item.unsorted) {
+    refs.meta.replaceChildren(chip('Not sorted yet', '', 'unsorted'));
+    refs.tools.replaceChildren(el('span', { class: 'pop-wrap' }, el('button', { type: 'button', class: 'tb', id: 'move-btn', title: 'Move to… (m)', 'aria-label': 'Move to…', 'aria-haspopup': 'true', 'aria-expanded': 'false', onclick: (e) => { e.stopPropagation(); toggleMove(item.id); } }, tbIcon('move'))));
+    refs.actions.replaceChildren();
+    return;
+  }
   refs.meta.replaceChildren(...[
     chip(STATUS_NAMES[status] || 'Sorted', colorOf(status), 'status'),
     item.smartLabel ? chip(item.smartLabel, '', 'smart') : null,
@@ -674,7 +724,7 @@ function toggleMove(id) {
   if (!btn) return;
   if (document.querySelector('.pop')) return closePop();
   const item = itemById(id);
-  const status = statusOf(item);
+  const status = item?.unsorted ? '' : statusOf(item);
   const pop = el('div', { class: 'pop move-pop', role: 'menu', 'aria-label': 'Move to' },
     el('p', { class: 'pop-title' }, 'Move to'),
     ...STATUS_CHOICES.map((st) => el('button', { type: 'button', role: 'menuitemradio', class: `pop-item seg${status === st ? ' on' : ''}`, 'aria-pressed': String(status === st), 'aria-checked': String(status === st),
@@ -2468,3 +2518,59 @@ chrome.storage.onChanged.addListener((c, area) => area === 'local' && (c.setting
 send({ type: 'seen' });
 load();
 setInterval(load, 60000);
+
+// ---------- The Morrow menu, from the logo in the full view ----------
+// Like Linear's workspace menu: the app's own actions in one place, Quit included on Windows.
+const MENU_ICONS = {
+  settings: '<circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M4.2 4.2l2.1 2.1M17.7 17.7l2.1 2.1M2 12h3M19 12h3M4.2 19.8l2.1-2.1M17.7 6.3l2.1-2.1"/>',
+  sort: '<path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 5v6h-6"/>',
+  pause: '<path d="M9 6v12M15 6v12"/>',
+  play: '<path d="M8 5.5v13l10-6.5z"/>',
+  review: '<rect x="4" y="7" width="16" height="13" rx="3"/><path d="M7 4h10"/><path d="m10 11.5 4 2-4 2z"/>',
+  updates: '<path d="M12 4v11"/><path d="m7 10 5 5 5-5"/><path d="M5 20h14"/>',
+  tour: '<circle cx="12" cy="12" r="9"/><path d="m15.5 8.5-2 5-5 2 2-5z"/>',
+  quit: '<path d="M12 3v9"/><path d="M6.3 7.3a8 8 0 1 0 11.4 0"/>',
+};
+function menuItem(icon, label, run, { key = '', danger = false, disabled = false } = {}) {
+  const b = el('button', { type: 'button', role: 'menuitem', class: `pop-item menu-item${danger ? ' danger' : ''}`, disabled: disabled || undefined, onclick: () => { closePop(); run(); } },
+    el('span', { class: 'pop-label' }, el('span', { class: 'mi-ic', 'aria-hidden': 'true' }), label),
+    key ? el('kbd', { 'aria-hidden': 'true' }, key) : null);
+  b.querySelector('.mi-ic').innerHTML = `<svg viewBox="0 0 24 24">${MENU_ICONS[icon]}</svg>`; // Morrow's own fixed icons.
+  return b;
+}
+function toggleAppMenu() {
+  if (document.querySelector('.app-menu')) return closePop();
+  closePop();
+  const desk = onDesktop() && window.morrowDesktop;
+  const paused = !!ui.settings.paused;
+  const pop = el('div', { class: 'pop app-menu', role: 'menu', 'aria-label': 'Morrow' },
+    menuItem('settings', 'Settings', () => openSettings(), { key: ',' }),
+    menuItem('review', 'Start review', startReview, { key: 'V', disabled: !ready() }),
+    el('hr', {}),
+    menuItem('sort', 'Sort new mail now', () => $('#sort').click(), { disabled: !ready() || paused }),
+    menuItem(paused ? 'play' : 'pause', paused ? 'Resume sorting' : 'Pause sorting', () => setPaused(!paused), { disabled: !ui.settings.account }),
+    el('hr', {}),
+    desk ? menuItem('updates', 'Check for updates', () => { openSettings('updates'); window.morrowDesktop.checkUpdates?.(); }) : null,
+    menuItem('tour', 'Take the tour', startTour, { disabled: !ready() }),
+    desk ? el('hr', {}) : null,
+    desk ? menuItem('quit', 'Quit Morrow', () => window.morrowDesktop.quit?.(), { danger: true }) : null);
+  pop.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') { e.stopPropagation(); closePop(); $('.brand')?.focus(); }
+    if (['ArrowDown', 'ArrowUp'].includes(e.key)) {
+      e.preventDefault();
+      const all = [...pop.querySelectorAll('.pop-item:not(:disabled)')];
+      all[(all.indexOf(document.activeElement) + (e.key === 'ArrowDown' ? 1 : all.length - 1)) % all.length]?.focus();
+    }
+  });
+  $('.brand').after(pop);
+  pop.querySelector('.pop-item:not(:disabled)')?.focus();
+}
+if (FULL) {
+  const brand = $('.brand');
+  brand.setAttribute('role', 'button');
+  brand.setAttribute('tabindex', '0');
+  brand.setAttribute('aria-haspopup', 'menu');
+  brand.title = 'Morrow menu';
+  brand.addEventListener('click', (e) => { e.stopPropagation(); toggleAppMenu(); });
+  brand.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggleAppMenu(); } });
+}

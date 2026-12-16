@@ -1,6 +1,6 @@
 // Morrow for Windows: the extension's worker and pages in a desktop app that lives in the tray,
 // so Morrow keeps sorting with Chrome closed. Closing the window hides it; Quit is in the tray menu.
-import { app, BrowserWindow, Tray, Menu, ipcMain, protocol, net, shell, Notification, safeStorage, screen, dialog } from 'electron';
+import { app, BrowserWindow, Tray, Menu, ipcMain, protocol, net, shell, Notification, safeStorage, screen, dialog, nativeTheme } from 'electron';
 import path from 'node:path';
 import fs from 'node:fs';
 import { pathToFileURL, fileURLToPath } from 'node:url';
@@ -145,11 +145,20 @@ const chrome = makeChrome({
 });
 globalThis.chrome = chrome;
 
+// Windows' own minimize, maximize and close buttons follow light and dark mode, so they stay visible.
+const overlay = () => ({ color: '#00000000', symbolColor: nativeTheme.shouldUseDarkColors ? '#ededf0' : '#1d1d1f', height: 44 });
+nativeTheme.on('updated', () => {
+  if (main && !main.isDestroyed()) {
+    main.setTitleBarOverlay?.(overlay());
+    main.setBackgroundColor(nativeTheme.shouldUseDarkColors ? '#0b0b0d' : '#f5f5f7');
+  }
+});
+
 function createMain() {
   main = new BrowserWindow({
     width: 1280, height: 820, minWidth: 900, minHeight: 600, show: false,
-    title: 'Morrow', icon: path.join(ICONS, 'icon256.png'), backgroundColor: '#f5f5f7',
-    titleBarStyle: 'hidden', titleBarOverlay: { color: '#00000000', symbolColor: '#1d1d1f', height: 44 },
+    title: 'Morrow', icon: path.join(ICONS, 'icon256.png'), backgroundColor: nativeTheme.shouldUseDarkColors ? '#0b0b0d' : '#f5f5f7',
+    titleBarStyle: 'hidden', titleBarOverlay: overlay(),
     webPreferences: { preload: path.join(here, 'preload.cjs'), contextIsolation: true, sandbox: true, nodeIntegrationInSubFrames: true, spellcheck: true },
   });
   main.on('close', (e) => { if (!quitting) { e.preventDefault(); main.hide(); } });
@@ -176,7 +185,7 @@ function openApp(hash = '', url) {
 // The tray: click for the Up next flyout, right-click for the menu with Quit.
 function createFlyout() {
   flyout = new BrowserWindow({
-    width: 360, height: 470, show: false, frame: false, resizable: false, movable: false, skipTaskbar: true,
+    width: 360, height: 640, show: false, frame: false, resizable: false, movable: false, skipTaskbar: true,
     alwaysOnTop: true, transparent: true, backgroundColor: '#00000000', hasShadow: false, focusable: true,
     webPreferences: { preload: path.join(here, 'preload.cjs'), contextIsolation: true, sandbox: true },
   });
@@ -255,6 +264,10 @@ function ipc() {
     else if (op === 'setupOllama') return ollamaSetup.start();
     else if (op === 'menu') tray.popUpContextMenu(await trayMenu());
     else if (op === 'loginItem') return app.getLoginItemSettings().openAtLogin;
+    else if (op === 'setLoginItem') { app.setLoginItemSettings({ openAtLogin: !!url, args: ['--hidden'] }); return app.getLoginItemSettings().openAtLogin; }
+    else if (op === 'sort') { flyout?.hide(); return deliver(chrome.runtime.onMessage, { type: 'sort' }); }
+    else if (op === 'pause') return deliver(chrome.runtime.onMessage, { type: 'pause', paused: !!url });
+    else if (op === 'quit') { quitting = true; app.quit(); }
     else if (op === 'external' && /^https:\/\//.test(String(url || ''))) shell.openExternal(url);
   });
 }
@@ -277,7 +290,8 @@ app.whenReady().then(async () => {
   tray = new Tray(path.join(ICONS, 'tray.png'));
   refreshTray();
   tray.on('click', toggleFlyout);
-  tray.on('right-click', async () => tray.popUpContextMenu(await trayMenu()));
+  // One menu for both clicks: everything lives in the flyout, so there's never a second pop-up.
+  tray.on('right-click', toggleFlyout);
   createFlyout();
   if (first) chrome.runtime.onInstalled.dispatch({ reason: 'install' });
   else chrome.runtime.onStartup.dispatch();
