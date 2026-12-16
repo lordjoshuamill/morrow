@@ -844,7 +844,7 @@ function tourStops() {
     firstRow && { node: firstRow, title: 'Open an email', text: 'You’ll see a short summary and the draft reply. Tap Shorter or Warmer, or say what to change. Morrow never sends anything.' },
     { sel: '#review-btn', title: 'Review one by one', text: 'Go through what needs you one email at a time: keep the draft, mark it done, archive or snooze, each with one key. Press v to start, and ? inside for every key.' },
     { sel: '#ask-form', title: 'Ask or tell Morrow', text: 'Ask what needs you today, or say “archive all promotions”. Type @ to tag people, emails and files.' },
-    { sel: '#pause', title: 'Pause and Settings', text: `Pause stops sorting until you resume. Your photo opens Settings, where you can change your AI or replay this tour.${globalThis.chrome?.morrowDesktop ? ' Morrow also waits in your tray by the clock.' : ''}` },
+    { sel: '#pause', title: 'Pause and Settings', text: `Pause stops sorting until you resume. ${FULL ? 'Settings sits at the bottom of the left column' : 'Your photo opens Settings'}, or press the comma key, to change your AI or replay this tour.${globalThis.chrome?.morrowDesktop ? ' Morrow also waits in your tray by the clock.' : ''}` },
   ].filter(Boolean);
   return stops.map((s) => ({ ...s, node: s.node || document.querySelector(s.sel) })).filter((s) => s.node && s.node.getClientRects().length);
 }
@@ -1823,6 +1823,10 @@ document.addEventListener('keydown', (e) => {
     return;
   }
   if (typing || document.querySelector('.sheet-back')) return;
+  if (e.key === ',') {
+    e.preventDefault();
+    return openSettings();
+  }
   if (ui.view && FULL && ['j', 'k', 'ArrowDown', 'ArrowUp'].includes(e.key)) {
     e.preventDefault();
     const rows = rowsInList().filter((n) => n.dataset.id && itemById(n.dataset.id));
@@ -2203,7 +2207,11 @@ function layoutFull() {
   sidebar.addEventListener('keydown', sidebarKeys, true);
   // Review gets a wide button of its own under the day card, where it's easy to find.
   $('#review-btn').querySelector('.label').textContent = 'Start review';
-  rail.append($('.top'), $('.day'), $('#review-btn'), sidebar);
+  // Settings stays in reach at the foot of the column, so it never hides behind your photo.
+  const railSettings = el('button', { type: 'button', class: 'mb rail-settings', id: 'rail-settings', title: 'Settings (,)', onclick: () => (ui.place === 'settings' ? closeSettings() : openSettings()) },
+    el('span', { class: 'mb-ic' }), el('span', { class: 'mb-name' }, 'Settings'), el('kbd', { 'aria-hidden': 'true' }, ','));
+  railSettings.querySelector('.mb-ic').innerHTML = GEAR;
+  rail.append($('.top'), $('.day'), $('#review-btn'), sidebar, el('div', { class: 'rail-foot' }, railSettings));
   $('#tools').before(el('header', { id: 'list-head', class: 'list-head' }));
   $('#overview').append($('#chat'));
   const reader = el('section', { class: 'reader', 'aria-label': 'Reading pane' },
