@@ -81,6 +81,13 @@ export const DEFAULTS = {
   googleScopes: [],
   profile: { name: '', photo: '' },
   imageSenders: [],
+  // Pictures in emails load on their own, as in Gmail and Apple Mail. Turn off to ask each time.
+  loadImages: true,
+  // Companies' mail shows their logo instead of initials.
+  showLogos: true,
+  // The tour of the app, and the setup card that points out skipped steps.
+  tourDone: false,
+  setupHidden: false,
 };
 
 const OLD_DEFAULT_LABELS = ['important', 'clients', 'money', 'updates', 'newsletters', 'notifications'];
@@ -135,6 +142,10 @@ export function withDefaults(saved = {}) {
     voice: { ...DEFAULTS.voice, ...(s.voice || {}) },
     googleApps: { ...DEFAULTS.googleApps, ...(s.googleApps && typeof s.googleApps === 'object' ? s.googleApps : {}) },
     googleScopes: Array.isArray(s.googleScopes) ? s.googleScopes.filter((x) => typeof x === 'string') : [],
+    loadImages: s.loadImages !== false,
+    showLogos: s.showLogos !== false,
+    tourDone: !!s.tourDone,
+    setupHidden: !!s.setupHidden,
     imageSenders: Array.isArray(s.imageSenders) ? [...new Set(s.imageSenders.filter((x) => typeof x === 'string' && x.includes('@')).map((x) => x.trim().toLowerCase()))].slice(-300) : [],
     profile: { name: String(s.profile?.name || ''), photo: /^https:\/\//.test(s.profile?.photo || '') ? s.profile.photo : '' },
   };

@@ -299,7 +299,7 @@ export function normalizeDecision(raw, names, mode = 'sort') {
   let status = STATUSES.includes(d.status) ? d.status : 'fyi';
   if (!person && status === 'needs_reply') status = 'todo';
   const needsReply = status === 'needs_reply';
-  return { status, smartLabel: matchSmart(d.smart_label, names), priority, summary, draft: needsReply ? draft : '', needsReply };
+  return { status, smartLabel: matchSmart(d.smart_label, names), priority, summary, draft: needsReply ? draft : '', needsReply, fromPerson: person };
 }
 
 // An answer about the inbox. Ids the model made up, or that aren't in the list it saw, are dropped.

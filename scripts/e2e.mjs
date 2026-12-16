@@ -339,6 +339,8 @@ store.push({ id: 'm6', threadId: 't6', labelIds: ['INBOX'], internalDate: String
   payload: { mimeType: 'multipart/alternative', headers: [{ name: 'From', value: 'Shop <shop@notice.example>' }, { name: 'To', value: 'Me <me@example.com>' }, { name: 'Subject', value: 'Parcel in transit' }],
     parts: [{ mimeType: 'multipart/related', parts: [{ mimeType: 'text/html', body: { data: b64(html) } }, { mimeType: 'image/gif', filename: 'logo.gif', headers: [{ name: 'Content-ID', value: '<logo@morrow.test>' }], body: { attachmentId: 'att1', size: 35 } }] }, { mimeType: 'text/plain', body: { data: b64('Your parcel is on its way') } }] } });
 await sw.evaluate(({ now }) => chrome.storage.local.get('state').then(({ state }) => chrome.storage.local.set({ state: { ...state, items: [{ id: 'm6', threadId: 't6', from: 'Shop', subject: 'Parcel in transit', status: 'fyi', at: now, date: now }, ...state.items] } })), { now });
+// Pictures load on their own by default; this part checks the ask-first setting.
+await sw.evaluate(() => chrome.storage.local.get('settings').then(({ settings }) => chrome.storage.local.set({ settings: { ...settings, loadImages: false } })));
 await page.setViewportSize({ width: 380, height: 900 });
 await page.reload();
 await page.click('#tab-fyi');

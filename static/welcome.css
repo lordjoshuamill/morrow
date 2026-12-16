@@ -93,7 +93,50 @@ body { min-height: 100vh; display: grid; justify-items: center; align-items: sta
 @media (max-width: 520px) { .tips { grid-template-columns: 1fr; } .card { padding: 32px 22px 22px; } }
 
 .actions { margin-top: 30px; display: grid; gap: 8px; justify-items: center; }
-.actions .primary { height: 44px; min-width: 220px; font-size: 15px; border-radius: 22px; }
+.actions .primary { height: 44px; min-width: 220px; font-size: 15px; border-radius: 22px; gap: 10px; }
+.g-logo { width: 22px; height: 22px; border-radius: 11px; background: #fff; display: inline-grid; place-items: center; flex: none; }
+.g-logo svg { width: 15px; height: 15px; }
+.fine { margin: 14px 0 0; text-align: center; font-size: 12px; color: var(--text-3); }
+.card.step-welcome { padding-top: 48px; padding-bottom: 30px; }
+.card.step-welcome h1 { font-size: 32px; }
+
+/* Apple's grouped list, with a radio on each row. */
+.group-list { border-radius: 12px; background: var(--fill); overflow: hidden; }
+.row-choice { position: relative; display: flex; align-items: center; gap: 12px; min-height: 54px; padding: 8px 14px; cursor: pointer; }
+.row-choice + .row-choice { border-top: .5px solid var(--hair); }
+.row-choice input { position: absolute; opacity: 0; pointer-events: none; }
+.row-choice .radio { flex: none; width: 16px; height: 16px; border-radius: 50%; background: var(--card); box-shadow: inset 0 0 0 1px var(--line-strong); }
+.row-choice input:checked + .radio { background: var(--accent) radial-gradient(circle, #fff 0 3px, transparent 3.5px); box-shadow: none; }
+.row-choice input:focus-visible + .radio { box-shadow: 0 0 0 3px var(--accent-soft); }
+.rc-text { flex: 1; display: grid; gap: 2px; min-width: 0; }
+.rc-text b { font-size: 14px; }
+.rc-text .note { color: var(--text-2); font-size: 12.5px; line-height: 1.35; }
+.ok-dot { flex: none; width: 20px; height: 20px; border-radius: 10px; background: #34c759 url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23fff' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 12.5 4 4 8-9'/%3E%3C/svg%3E") center / 12px no-repeat; }
+.status .spin { width: 12px; height: 12px; border-radius: 50%; border: 2px solid currentColor; border-right-color: transparent; display: inline-block; vertical-align: -2px; animation: turn .8s linear infinite; }
+
+/* How sorting works: the four statuses. */
+.statuses { list-style: none; margin: 0; padding: 0; border-radius: 12px; background: var(--fill); overflow: hidden; }
+.statuses li { display: flex; gap: 12px; align-items: flex-start; padding: 10px 14px; }
+.statuses li + li { border-top: .5px solid var(--hair); }
+.statuses b { display: block; font-size: 13.5px; }
+.statuses span { color: var(--text-2); font-size: 12.5px; line-height: 1.35; }
+.sdot { flex: none; width: 9px; height: 9px; border-radius: 5px; margin-top: 5px; }
+.s-red { background: #ff453a; } .s-orange { background: #ff9f0a; } .s-blue { background: #0a84ff; } .s-gray { background: #8e8e93; }
+
+/* Ready: the two everyday features, each with a small picture of the real control. */
+.feats { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.feat { padding: 14px; border-radius: 14px; background: var(--fill); display: grid; gap: 6px; align-content: start; }
+.feat .ic { width: 30px; height: 30px; border-radius: 8px; display: grid; place-items: center; color: #fff; }
+.feat .ic svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.feat b { font-size: 13.5px; }
+.feat > span { font-size: 12px; color: var(--text-2); line-height: 1.4; }
+.demo-chips { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 4px; }
+.demo-chips span { height: 22px; padding: 0 9px; border-radius: 11px; background: var(--card); font-size: 11.5px; font-weight: 500; display: inline-flex; align-items: center; }
+.demo-ask { margin-top: 4px; height: 30px; border-radius: 15px; background: var(--card); display: flex; align-items: center; gap: 6px; padding: 0 4px 0 12px; font-size: 12px; }
+.demo-ask span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.demo-ask i { font-style: normal; height: 22px; padding: 0 10px; border-radius: 11px; background: var(--accent); color: #fff; font-weight: 600; display: inline-flex; align-items: center; }
+@media (max-width: 520px) { .feats { grid-template-columns: 1fr; } }
+html.embed-narrow .feats { grid-template-columns: 1fr; }
 .actions .row { display: flex; gap: 8px; justify-content: center; flex-wrap: wrap; }
 .nav { display: flex; justify-content: space-between; align-items: center; width: 100%; margin-top: 14px; }
 .nav button.quiet { font-size: 13px; }
@@ -114,3 +157,4 @@ html.embed-narrow .card h1 { font-size: 26px; }
 html.embed-narrow .tips { grid-template-columns: 1fr; }
 .close-x { position: fixed; top: 14px; right: 14px; z-index: 5; width: 32px; height: 32px; padding: 0; border-radius: 50%; font-size: 20px; font-weight: 400; color: var(--text-2); background: var(--fill); }
 html.embed-wide .close-x { background: rgba(255, 255, 255, .7); color: #1d1d1f; backdrop-filter: blur(10px); }
+@keyframes turn { to { transform: rotate(360deg); } }

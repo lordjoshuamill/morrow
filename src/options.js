@@ -43,7 +43,7 @@ function toast(text) {
 
 // Keys the background page writes (sign-in, Google apps, your photo). Settings never writes stale
 // copies of them back over newer ones.
-const BACKGROUND_KEYS = ['account', 'aliases', 'profile', 'googleScopes', 'googleApps', 'imageSenders', 'paused'];
+const BACKGROUND_KEYS = ['account', 'aliases', 'profile', 'googleScopes', 'googleApps', 'imageSenders', 'paused', 'onboarded', 'tourDone', 'setupHidden', 'styleSkipped'];
 async function freshen() {
   const stored = (await chrome.storage.local.get('settings')).settings || {};
   for (const k of BACKGROUND_KEYS) if (k in stored) settings[k] = stored[k];
@@ -537,6 +537,13 @@ async function init() {
   const paused = $('#paused');
   paused.checked = settings.paused;
   paused.onchange = async () => { settings.paused = paused.checked; await send({ type: 'pause', paused: paused.checked }); toast(paused.checked ? 'Sorting paused' : 'Sorting resumed'); };
+  for (const key of ['loadImages', 'showLogos']) {
+    const box = $(`#${key}`);
+    if (!box) continue;
+    box.checked = settings[key] !== false;
+    box.onchange = () => { settings[key] = box.checked; save(); };
+  }
+  if ($('#replayTour')) $('#replayTour').onclick = () => (EMBED ? tell({ morrow: 'tour' }) : chrome.tabs.create({ url: chrome.runtime.getURL('panel.html?view=full#tour') }));
   const fu = $('#followUps');
   fu.checked = settings.followUps;
   fu.onchange = () => { settings.followUps = fu.checked; save(); };

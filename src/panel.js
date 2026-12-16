@@ -3,7 +3,7 @@ import { withDefaults, aiReady } from './lib/settings.js';
 import { isSmallModel } from './lib/providers/ollama.js';
 import { cleanText } from './lib/mime.js';
 import { hasRemoteImages, emailDocument } from './lib/emailhtml.js';
-import { avatarEl, displayName } from './lib/avatar.js';
+import { avatarEl, displayName, senderDomain, isCompanySender } from './lib/avatar.js';
 import { makeLogger, catchUncaught } from './lib/log.js';
 import { makeEl, relTime, statusOf, groupItems, boxItems, EXTRA_BOXES, emailView, answerView, STATUS_NAMES, DAY } from './lib/view.js';
 import { snoozeChoices } from './lib/snooze.js';
@@ -405,6 +405,7 @@ function renderOverview() {
   if (t === 'today') out.push(briefCard(groups, now, false));
   else if (t === 'all' && briefShowing() && !ui.query) out.push(briefCard(groups, now, true));
   if (state.import?.active) out.push(importBlock(state.import));
+  if (!FULL && t === 'all' && !ui.query) { const card = setupCard(); if (card) out.push(card); }
   if (t === 'today') {
     // The brief is the whole view.
   } else if (t === 'newsletters') {
@@ -479,9 +480,10 @@ function back() {
   ui.view = null;
   $('#detail').hidden = true;
   $('#detail').replaceChildren();
+  $('#compose')?.remove();
   $('#overview').hidden = false;
   $('#chat').hidden = !ready();
-  if (FULL) $('#reader-empty').hidden = false;
+  if (FULL) { $('#reader-empty').hidden = false; document.body.classList.remove('reading'); }
   else animateIn($('#overview'));
   renderOverview();
   const row = document.querySelector(`#main [data-id="${CSS.escape(id)}"]`);
@@ -496,6 +498,8 @@ async function openEmail(id) {
   ui.opened.add(id);
   if (FULL) {
     $('#reader-empty').hidden = true;
+    // On a narrow window the email takes the list's place, with a back button.
+    document.body.classList.add('reading');
     renderOverview();
   } else {
     $('#overview').hidden = true;
@@ -513,7 +517,7 @@ async function openEmail(id) {
   ui.view.loading = false;
   if (res?.ok) {
     ui.view.email = res.email;
-    ui.view.images = (ui.settings.imageSenders || []).includes(String(res.email.fromEmail || '').toLowerCase());
+    ui.view.images = ui.settings.loadImages || (ui.settings.imageSenders || []).includes(String(res.email.fromEmail || '').toLowerCase());
   }
   else ui.view.error = res?.error || 'Morrow could not load this email';
   renderEmailPart();
@@ -546,11 +550,18 @@ function renderDetail() {
       el('div', { class: 'glass' },
         el('a', { class: 'tb', href: threadLink(item.threadId, ui.settings.account), target: '_blank', rel: 'noopener', title: 'Open in Gmail', 'aria-label': 'Open in Gmail' }, tbIcon('gmail')))),
     el('div', { class: 'detail-head' },
-      avatarEl(document, { name: item.from || item.fromEmail, email: item.fromEmail, size: 40 }),
+      avatarEl(document, { name: item.from || item.fromEmail, email: item.fromEmail, size: 40, logo: logoFor(item) }),
       el('div', { class: 'who' }, el('b', {}, item.from || item.fromEmail || 'Unknown sender'), el('span', {}, item.fromEmail || '')),
       el('span', { class: 'when', title: when ? new Date(when).toLocaleString() : '' }, relTime(when))),
     el('h2', { class: 'detail-subject', tabindex: '-1' }, item.subject || '(no subject)'),
-    refs.meta, refs.actions, refs.summary, refs.email, refs.draft);
+    ...[refs.meta, refs.actions, refs.summary, refs.email, FULL ? null : refs.draft].filter(Boolean));
+  // In the full view the email gets the whole pane, and the draft sits in a reply window
+  // at the bottom, as in Gmail. It opens small, and r or a click opens it.
+  $('#compose')?.remove();
+  if (FULL) {
+    refs.compose = el('div', { class: `compose${ui.composeOpen ? '' : ' min'}${ui.composeBig ? ' big' : ''}`, id: 'compose' }, refs.draft);
+    $('.reader').append(refs.compose);
+  }
   renderDetailMeta();
   renderSummary();
   renderEmailPart();
@@ -786,13 +797,129 @@ function briefCard(groups, now, dismissable) {
       el('button', { type: 'button', class: 'link', onclick: () => { ui.tab = 'newsletters'; renderOverview(); } }, 'Newsletters')) : null);
 }
 
+// A company's logo for its mail, when the setting is on and the sender isn't one person.
+const logoFor = (item) => (ui.settings.showLogos && isCompanySender(item) ? senderDomain(item.fromEmail) : '');
+
+// ---------- Setup card and tour ----------
+
+async function patchSettings(change) {
+  const { settings } = await chrome.storage.local.get('settings');
+  await chrome.storage.local.set({ settings: { ...(settings || {}), ...change } });
+}
+
+// What a new user may have skipped during setup. The card stays small and goes away when it's done.
+function setupLeft() {
+  const { settings, state } = ui;
+  if (!settings.onboarded || settings.setupHidden || !ready()) return [];
+  return [
+    !settings.tourDone && { id: 'tour', text: 'Take the tour', run: startTour },
+    !settings.voice?.sample && { id: 'voice', text: 'Teach Morrow how you write', run: () => openSettings('voice') },
+    !state.import && { id: 'sort', text: 'Sort your older mail', run: () => openWelcome('sort') },
+    !Object.values(settings.googleApps || {}).some(Boolean) && { id: 'apps', text: 'Bring in Google apps', run: () => openSettings('apps') },
+  ].filter(Boolean);
+}
+const SETUP_TOTAL = 4;
+function setupCard() {
+  const left = setupLeft();
+  if (!left.length) return null;
+  const done = SETUP_TOTAL - left.length;
+  return el('section', { class: 'setup-card', id: 'setup-card', 'aria-label': 'Finish setting up' },
+    el('div', { class: 'sc-head' },
+      el('b', {}, 'Finish setting up'),
+      el('span', { class: 'muted small num' }, `${left.length} left`),
+      el('button', { type: 'button', class: 'sc-x', 'aria-label': 'Hide this card', title: 'Hide', onclick: () => patchSettings({ setupHidden: true }).then(() => toast('Hidden. You can replay the tour from Settings.')) }, '×')),
+    el('span', { class: 'sc-bar', 'aria-hidden': 'true' }, el('i', { style: `width:${Math.round((done / SETUP_TOTAL) * 100)}%` })),
+    el('div', { class: 'sc-rows' }, left.map((x) => el('button', { type: 'button', class: 'sc-row', 'data-setup': x.id, onclick: x.run }, el('span', { class: 'sc-dot', 'aria-hidden': 'true' }), el('span', {}, x.text)))));
+}
+
+// The tour: a spotlight on the real app, one part at a time.
+const tour = { i: 0, stops: [], node: null };
+function tourStops() {
+  const firstRow = document.querySelector('#main [data-row]');
+  const stops = [
+    { sel: '#main', title: 'Your inbox, sorted', text: 'Mail that needs you comes first, then To do, Waiting and FYI. Press j and k to move through it, and e to archive.' },
+    FULL && { sel: '#sidebar', title: 'Mailboxes', text: 'Jump to Needs reply, Drafts ready, Snoozed, Newsletters and your own labels.' },
+    firstRow && { node: firstRow, title: 'Open an email', text: 'You’ll see a short summary and the draft reply. Tap Shorter or Warmer, or say what to change. Morrow never sends anything.' },
+    { sel: '#ask-form', title: 'Ask or tell Morrow', text: 'Ask what needs you today, or say “archive all promotions”. Type @ to tag people, emails and files.' },
+    { sel: '#pause', title: 'Pause and Settings', text: `Pause stops sorting until you resume. Your photo opens Settings, where you can change your AI or replay this tour.${globalThis.chrome?.morrowDesktop ? ' Morrow also waits in your tray by the clock.' : ''}` },
+  ].filter(Boolean);
+  return stops.map((s) => ({ ...s, node: s.node || document.querySelector(s.sel) })).filter((s) => s.node && s.node.getClientRects().length);
+}
+function startTour() {
+  endTour(false);
+  tour.stops = tourStops();
+  if (!tour.stops.length) return;
+  tour.i = 0;
+  tour.node = el('div', { class: 'tour', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'tour-title' },
+    el('div', { class: 'tour-spot', 'aria-hidden': 'true' }),
+    el('div', { class: 'tour-pop' }));
+  document.body.append(tour.node);
+  addEventListener('resize', placeTour);
+  addEventListener('keydown', tourKeys, true);
+  showStop();
+}
+function showStop() {
+  const s = tour.stops[tour.i];
+  const last = tour.i === tour.stops.length - 1;
+  // Bring the part into view only when it's off screen, so the page doesn't jump.
+  const r = s.node.getBoundingClientRect();
+  if (r.height < innerHeight && (r.top < 0 || r.bottom > innerHeight)) s.node.scrollIntoView({ block: 'nearest' });
+  tour.node.querySelector('.tour-pop').replaceChildren(
+    el('span', { class: 'tour-count' }, `${tour.i + 1} of ${tour.stops.length}`),
+    el('b', { id: 'tour-title' }, s.title),
+    el('p', {}, s.text),
+    el('div', { class: 'tour-actions' },
+      el('button', { type: 'button', class: 'quiet', id: 'tour-skip', onclick: () => endTour(true) }, last ? '' : 'Skip tour'),
+      el('span', { class: 'tour-gap' }),
+      tour.i > 0 ? el('button', { type: 'button', id: 'tour-back', onclick: () => { tour.i--; showStop(); } }, 'Back') : null,
+      el('button', { type: 'button', class: 'primary', id: 'tour-next', onclick: () => { if (last) endTour(true); else { tour.i++; showStop(); } } }, last ? 'Done' : 'Next')));
+  placeTour();
+  tour.node.querySelector('#tour-next').focus({ preventScroll: true });
+}
+function placeTour() {
+  if (!tour.node) return;
+  const s = tour.stops[tour.i];
+  const r = s.node.getBoundingClientRect();
+  const W = innerWidth, H = innerHeight, pad = 6;
+  const spot = { left: Math.max(4, r.left - pad), top: Math.max(4, r.top - pad) };
+  spot.width = Math.min(W - 4, r.right + pad) - spot.left;
+  spot.height = Math.min(H - 4, r.bottom + pad) - spot.top;
+  Object.assign(tour.node.querySelector('.tour-spot').style, { left: `${spot.left}px`, top: `${spot.top}px`, width: `${spot.width}px`, height: `${spot.height}px` });
+  const pop = tour.node.querySelector('.tour-pop');
+  const pw = Math.min(300, W - 24), ph = pop.offsetHeight || 170, gap = 14;
+  const clampX = (x) => Math.max(12, Math.min(W - pw - 12, x));
+  const clampY = (y) => Math.max(12, Math.min(H - ph - 12, y));
+  let left, top;
+  if (W - (spot.left + spot.width) >= pw + gap + 12) { left = spot.left + spot.width + gap; top = clampY(spot.top); }
+  else if (spot.left >= pw + gap + 12) { left = spot.left - pw - gap; top = clampY(spot.top); }
+  else if (H - (spot.top + spot.height) >= ph + gap + 12) { left = clampX(spot.left); top = spot.top + spot.height + gap; }
+  else if (spot.top >= ph + gap + 12) { left = clampX(spot.left); top = spot.top - ph - gap; }
+  else { left = clampX((W - pw) / 2); top = H - ph - 16; }
+  Object.assign(pop.style, { left: `${left}px`, top: `${top}px`, width: `${pw}px` });
+}
+function tourKeys(e) {
+  if (!tour.node) return;
+  if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); endTour(true); }
+  else if (e.key === 'ArrowRight') { e.preventDefault(); e.stopPropagation(); tour.node.querySelector('#tour-next').click(); }
+  else if (e.key === 'ArrowLeft' && tour.i > 0) { e.preventDefault(); e.stopPropagation(); tour.i--; showStop(); }
+  else if (!['Tab', 'Enter', ' '].includes(e.key)) e.stopPropagation();
+}
+function endTour(done) {
+  if (!tour.node) return;
+  tour.node.remove();
+  tour.node = null;
+  removeEventListener('resize', placeTour);
+  removeEventListener('keydown', tourKeys, true);
+  if (done && !ui.settings.tourDone) patchSettings({ tourDone: true });
+}
+
 // ---------- Newsletters ----------
 
 function newslettersBlock(now) {
   const senders = newsletterSenders(items(), { now });
   if (!senders.length) return null;
   const card = (g) => el('li', { class: 'nl', 'data-sender': g.key },
-    avatarEl(document, { name: g.name, email: g.email, size: 32 }),
+    avatarEl(document, { name: g.name, email: g.email, size: 32, logo: ui.settings.showLogos ? senderDomain(g.email) : '' }),
     el('div', { class: 'nl-text' },
       el('span', { class: 'nl-name' }, g.name),
       el('span', { class: 'muted small num' }, `${plural(g.count, 'email')} in 30 days${g.inInbox ? `, ${g.inInbox} in your inbox` : ''}`)),
@@ -846,6 +973,7 @@ function htmlView(v) {
       remote && !v.images
         ? [el('span', { class: 'muted small' }, 'Pictures are off, so the sender can’t tell you opened this.'),
           el('button', { type: 'button', class: 'small', id: 'show-images', onclick: () => { v.images = true; renderEmailPart(); } }, 'Show images')]
+        : ui.settings.loadImages ? [el('span', { class: 'spacer' })]
         : [el('span', { class: 'muted small' }, remote ? (trusted ? 'Pictures always load from this sender.' : 'Pictures are on for this email.') : ''),
           remote && e.fromEmail ? el('button', { type: 'button', class: 'link', id: 'always-images', onclick: () => imageSender(e.fromEmail, !trusted) }, trusted ? 'Ask first next time' : 'Always for this sender') : null],
       el('button', { type: 'button', class: 'link', id: 'plain-text', onclick: () => { v.plain = true; renderEmailPart(); } }, 'Plain text')),
@@ -899,7 +1027,17 @@ function renderDraft() {
   if (!item) return;
   const busy = !!v.busy;
   const hasDraft = !!(item.draftId || item.draftText);
-  const kids = [el('div', { class: 'draft-head' }, el('h3', {}, 'Draft reply'), el('span', { class: `save-state ${v.saveState}`, id: 'save-state', 'aria-live': 'polite' }, saveLabel(v.busy === 'redraft' || v.busy === 'draft' ? 'writing' : v.saveState)))];
+  const saveState = el('span', { class: `save-state ${v.saveState}`, id: 'save-state', 'aria-live': 'polite' }, saveLabel(v.busy === 'redraft' || v.busy === 'draft' ? 'writing' : v.saveState));
+  const first = String(item.from || '').trim().split(/\s+/)[0] || 'the sender';
+  const kids = [FULL
+    ? el('div', { class: 'draft-head compose-head' },
+      el('button', { type: 'button', class: 'compose-title', id: 'compose-toggle', 'aria-expanded': String(!!ui.composeOpen), onclick: () => setCompose(!ui.composeOpen) },
+        el('h3', {}, `Reply to ${first}`),
+        el('span', { class: 'compose-sub muted small' }, hasDraft ? 'Draft ready' : busy ? 'Writing…' : 'No draft yet')),
+      saveState,
+      el('button', { type: 'button', class: 'compose-btn', id: 'compose-big', title: ui.composeBig ? 'Make smaller' : 'Make bigger', 'aria-label': ui.composeBig ? 'Make the reply window smaller' : 'Make the reply window bigger', onclick: () => setCompose(true, !ui.composeBig) }, ui.composeBig ? '⤡' : '⤢'),
+      el('button', { type: 'button', class: 'compose-btn', id: 'compose-min', title: ui.composeOpen ? 'Minimize' : 'Open', 'aria-label': ui.composeOpen ? 'Minimize the reply window' : 'Open the reply window', onclick: () => setCompose(!ui.composeOpen) }, ui.composeOpen ? '–' : '⌃'))
+    : el('div', { class: 'draft-head' }, el('h3', {}, 'Draft reply'), saveState)];
   if (hasDraft) {
     const text = el('textarea', { id: 'draft-text', rows: '7', 'aria-label': 'Draft reply text', spellcheck: 'true', disabled: busy || undefined });
     text.value = ui.edits.get(v.id) ?? item.draftText ?? '';
@@ -932,6 +1070,18 @@ function renderDraft() {
 }
 
 // ---------- @ tags and free times ----------
+
+// The reply window in the full view: open or small, and normal or big. It keeps its state as you
+// move between emails.
+function setCompose(open, big = ui.composeBig) {
+  ui.composeOpen = !!open;
+  ui.composeBig = !!big && !!open;
+  if (!ui.view || !refs.compose) return;
+  renderDraft();
+  refs.compose.className = `compose${ui.composeOpen ? '' : ' min'}${ui.composeBig ? ' big' : ''}`;
+  if (ui.composeOpen) ($('#draft-text') || $('#ask-morrow'))?.focus({ preventScroll: true });
+  else $('#compose-toggle')?.focus({ preventScroll: true });
+}
 
 const timesIcon = () => {
   const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
@@ -1318,6 +1468,12 @@ document.addEventListener('keydown', (e) => {
       closePop();
       return $('#snooze-btn')?.focus();
     }
+    // Esc in the reply window makes it small first, and keeps what you typed.
+    if (ui.view && ui.composeOpen && t.closest?.('#compose')) {
+      e.preventDefault();
+      stashEdit();
+      return setCompose(false);
+    }
     if (ui.view) {
       e.preventDefault();
       stashEdit();
@@ -1353,7 +1509,8 @@ document.addEventListener('keydown', (e) => {
       toggleSnooze(ui.view.id);
     } else if (e.key === 'r') {
       e.preventDefault();
-      $('#ask-morrow')?.focus();
+      if (FULL) setCompose(true);
+      else $('#ask-morrow')?.focus();
     }
     return;
   }
@@ -1480,6 +1637,7 @@ function renderSidebar(groups, now) {
     block('mailboxes', 'Mailboxes', [row('all'), row('needs_reply', statusColor('needs_reply')), row('todo', statusColor('todo')), row('waiting', statusColor('waiting')), row('fyi', statusColor('fyi')), row('promotion', statusColor('promotion'))]),
     block('morrow', 'Morrow', [row('today', 'var(--orange)'), row('drafts'), row('urgent', 'var(--red)'), row('snoozed', 'var(--indigo)'), row('newsletters'), row('done', 'var(--green)'), row('archived')]),
     block('labels', 'Smart labels', smart.map((l) => row(`label:${l.name}`, l.color))),
+    setupCard(),
   ].filter(Boolean));
   // The list's own header names the mailbox, as Apple Mail does.
   const t = ui.tab;
@@ -1628,10 +1786,10 @@ const BACK_ICON = () => {
 };
 
 // The welcome: over the app on first run, and from the setup card.
-function openWelcome() {
+function openWelcome(stepId = '') {
   if ($('#welcome-host')) return;
   const host = el('div', { id: 'welcome-host', class: 'welcome-host' },
-    el('iframe', { id: 'welcome-frame', class: 'welcome-frame', title: 'Welcome to Morrow', src: `welcome.html?embed=1&layout=${FULL ? 'wide' : 'narrow'}` }));
+    el('iframe', { id: 'welcome-frame', class: 'welcome-frame', title: 'Welcome to Morrow', src: `welcome.html?embed=1&layout=${FULL ? 'wide' : 'narrow'}${stepId ? `#${stepId}` : ''}` }));
   document.body.append(host);
   document.body.classList.add('in-welcome');
   $('#welcome-frame').focus();
@@ -1647,6 +1805,7 @@ addEventListener('message', (e) => {
   if (e.origin !== location.origin || !e.data || typeof e.data !== 'object') return;
   const d = e.data;
   if (d.morrow === 'close-welcome') closeWelcome();
+  else if (d.morrow === 'tour') { closeWelcome(); closeSettings(); setTimeout(startTour, 350); }
   else if (d.morrow === 'close-settings') closeSettings();
   else if (d.morrow === 'settings') openSettings(typeof d.section === 'string' ? d.section : '');
   else if (d.morrow === 'welcome') { closeSettings(); openWelcome(); }
@@ -1664,6 +1823,7 @@ const openFull = (hash = '') => openApp(hash);
 function followHash() {
   const h = decodeURIComponent(location.hash.slice(1));
   if (h === 'welcome') openWelcome();
+  else if (h === 'tour') { history.replaceState(null, '', location.pathname + location.search); setTimeout(startTour, 400); }
   else if (h.startsWith('settings')) openSettings(h.split('/')[1] || 'connect');
   else if (h.startsWith('box=')) {
     // The Windows tray's Start review opens one box, such as Needs Reply.

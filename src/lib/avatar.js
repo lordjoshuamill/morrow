@@ -1,5 +1,5 @@
-// A round avatar for the account: initials on a soft gradient picked from the address, so the
-// same account always gets the same colours. No photo is fetched, so nothing extra is shared.
+// A round avatar: initials on a soft gradient picked from the address, so the same sender always
+// gets the same colours. The account shows its Google photo, and companies show their logo.
 
 const PAIRS = [
   ['#5e5ce6', '#0a84ff'], ['#0a84ff', '#64d2ff'], ['#30d158', '#34c759'], ['#ff9f0a', '#ff375f'],
@@ -31,7 +31,31 @@ export function displayName(settings = {}) {
 }
 
 // With a Google photo the avatar shows it; if the photo can't load, the initials stay.
-export function avatarEl(doc, { name = '', email = '', size = 32, photo = '' } = {}) {
+// Big mail providers, where an address belongs to one person and the domain says nothing about them.
+const PERSONAL = /^(gmail|googlemail|yahoo|ymail|rocketmail|outlook|hotmail|live|msn|icloud|me|mac|aol|proton|protonmail|pm|gmx|mail|yandex|zoho|fastmail|hey|tutanota|tuta|qq|163|126|naver|rediffmail)\./i;
+const NOT_A_PERSON = /^(no-?reply|do-?not-?reply|donotreply|noreply|notifications?|notify|alerts?|news(letters?)?|digest|marketing|promo(tions)?|updates?|support|team|hello|hi|info|billing|receipts?|accounts?|security|admin|system|mailer|services?|orders?|invoices?|feedback|community|welcome|product|announcements?|messages?|reminders?|mail)([._+-]|$)/i;
+// Second-level names that sit under a country, as in zamtel.co.zm or bbc.co.uk.
+const SLD = /^(co|com|org|net|ac|gov|edu|ltd|plc|or|ne|go)$/i;
+
+// The company's own web address for a sender, such as aliexpress.com for em.aliexpress.com.
+export function senderDomain(email = '') {
+  const domain = String(email).toLowerCase().split('@')[1] || '';
+  if (!/^[a-z0-9.-]+\.[a-z]{2,}$/.test(domain) || PERSONAL.test(domain)) return '';
+  const parts = domain.split('.');
+  const keep = parts.length > 2 && parts[parts.length - 1].length === 2 && SLD.test(parts[parts.length - 2]) ? 3 : 2;
+  return parts.slice(-keep).join('.');
+}
+
+// A company sends this: an app, a shop, a bank or its systems, not one person writing.
+export function isCompanySender({ fromEmail = '', org = false, status = '' } = {}) {
+  if (!senderDomain(fromEmail)) return false;
+  return !!org || status === 'promotion' || NOT_A_PERSON.test(String(fromEmail).split('@')[0]);
+}
+
+// The company's logo, from Google's icon service, which answers 404 when it has none.
+export const logoUrl = (domain, size = 64) => `https://t3.gstatic.com/faviconV2?client=SOCIAL&type=FAVICON&fallback_opts=TYPE,SIZE,URL&size=${size >= 64 ? 128 : 64}&url=${encodeURIComponent(`https://${domain}`)}`;
+
+export function avatarEl(doc, { name = '', email = '', size = 32, photo = '', logo = '' } = {}) {
   const [a, b] = avatarColors(email || name);
   const span = doc.createElement('span');
   span.className = 'avatar';
@@ -45,6 +69,16 @@ export function avatarEl(doc, { name = '', email = '', size = 32, photo = '' } =
     // Ask Google for a sharp copy at this size.
     img.src = photo.replace(/=s\d+(-c)?$/, '') + `=s${size * 2}-c`;
     img.addEventListener('load', () => span.classList.add('has-photo'));
+    img.addEventListener('error', () => img.remove());
+    span.append(img);
+  } else if (logo) {
+    // A company's logo sits on white, like Apple Mail's brand icons. If it can't load, the initials stay.
+    const img = doc.createElement('img');
+    img.alt = '';
+    img.referrerPolicy = 'no-referrer';
+    img.className = 'logo';
+    img.src = logoUrl(logo, size);
+    img.addEventListener('load', () => { if (img.naturalWidth >= 16) span.classList.add('has-logo'); else img.remove(); });
     img.addEventListener('error', () => img.remove());
     span.append(img);
   }
