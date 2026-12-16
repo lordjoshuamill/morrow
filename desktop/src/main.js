@@ -58,7 +58,15 @@ async function getClient(interactive) {
   if (built?.clientId) return built;
   const saved = clientFile.get();
   if (saved?.clientId || !interactive) return saved;
-  const pick = await dialog.showOpenDialog(main && !main.isDestroyed() ? main : undefined, {
+  // Builds from GitHub carry the sign-in, so this only shows in a copy built without it.
+  const win = main && !main.isDestroyed() ? main : undefined;
+  const ask = await dialog.showMessageBox(win, {
+    type: 'info', title: 'Connect Gmail', buttons: ['Choose File…', 'Cancel'], defaultId: 0, cancelId: 1,
+    message: 'This copy of Morrow needs its Google sign-in file',
+    detail: 'Copies of Morrow from GitHub sign in on their own. This one was built without that, so choose the JSON file from the Morrow for Windows client in Google Cloud, under APIs & Services, Credentials. You only do this once.',
+  });
+  if (ask.response !== 0) return null;
+  const pick = await dialog.showOpenDialog(win, {
     title: 'Choose Morrow’s Google sign-in file',
     message: 'Pick the file you downloaded from Google Cloud for Morrow for Windows. Its name starts with client_secret.',
     buttonLabel: 'Use This File',

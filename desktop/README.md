@@ -15,7 +15,7 @@ npm install
 npm run dist
 ```
 
-Google sign-in uses the OAuth client "Morrow for Windows" (type Desktop app) in the Morrow Google Cloud project. The first time you connect Gmail, Morrow asks for the JSON file Google Cloud gives for that client, then keeps it encrypted for your Windows user. A build can carry it instead: set MORROW_DESKTOP_CLIENT_ID and MORROW_DESKTOP_CLIENT_SECRET when you run `npm run dist`. It is never stored in the repo.
+Google sign-in uses the OAuth client "Morrow for Windows" (type Desktop app) in the Morrow Google Cloud project. The Windows installer workflow builds it into the app from two repository secrets, `MORROW_DESKTOP_CLIENT_ID` and `MORROW_DESKTOP_CLIENT_SECRET`, so Connect Gmail opens the browser straight away. Google treats a desktop app's client secret as public, but it is still kept out of the repo. A copy built without those secrets asks once for the JSON file Google Cloud gives for that client, then keeps it encrypted for your Windows user.
 
 `npm run dist` writes `release/Morrow-Setup-<version>.exe`. The Windows installer workflow in GitHub Actions builds it on Windows and publishes it as release v<version> here; installed copies update themselves from that release.
 

@@ -18,8 +18,22 @@ jobs:
       - run: npm ci
       - run: npm ci
         working-directory: desktop
+      # Morrow for Windows' Google sign-in comes from two repository secrets, so Connect Gmail opens
+      # the browser straight away. Without them the app asks for the sign-in file instead.
       - run: node build.mjs
         working-directory: desktop
+        env:
+          MORROW_DESKTOP_CLIENT_ID: ${{ secrets.MORROW_DESKTOP_CLIENT_ID }}
+          MORROW_DESKTOP_CLIENT_SECRET: ${{ secrets.MORROW_DESKTOP_CLIENT_SECRET }}
+      # Says whether this build carries the Google sign-in, without showing any part of it. Main only
+      # publishes a release that carries it, so installed copies never lose the one-click sign-in.
+      - name: Check the Google sign-in
+        shell: bash
+        working-directory: desktop
+        run: |
+          if [ -f build/google-client.json ]; then echo "Google sign-in built in: yes"
+          elif [ "$GITHUB_REF" = "refs/heads/main" ]; then echo "::error::Add the repository secrets MORROW_DESKTOP_CLIENT_ID and MORROW_DESKTOP_CLIENT_SECRET, then run this workflow again."; exit 1
+          else echo "::warning::Google sign-in built in: no. Add the repository secrets MORROW_DESKTOP_CLIENT_ID and MORROW_DESKTOP_CLIENT_SECRET."; fi
       - run: npx electron-builder --win --x64 --config builder.json --publish never
         working-directory: desktop
       # Files with names that never change, so the README's download buttons always get the latest:
