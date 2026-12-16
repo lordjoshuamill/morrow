@@ -50,8 +50,10 @@ test('schemas: one status, a smart label or none, and a draft-only schema for fo
 
 test('normalizes model output defensively', () => {
   assert.deepEqual(normalizeDecision({ status: 'nope', smart_label: 'x', draft: 'Hi', priority: 'x' }, names), {
-    status: 'fyi', smartLabel: '', priority: 'normal', summary: '', draft: '', needsReply: false,
+    status: 'fyi', smartLabel: '', priority: 'normal', summary: '', draft: '', needsReply: false, fromPerson: true,
   });
+  // Mail a company sent is remembered as such, so its logo can show.
+  assert.equal(normalizeDecision({ status: 'needs_reply', from_person: false }, names).fromPerson, false);
   const ok = normalizeDecision({ status: 'needs_reply', smart_label: 'finance & invoices', draft: ' Hi ', priority: 'urgent', summary: 's' }, names);
   assert.equal(ok.needsReply, true);
   assert.equal(ok.draft, 'Hi');

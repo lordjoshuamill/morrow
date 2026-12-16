@@ -110,6 +110,7 @@ export function makeItem(email, d, now, extra = {}) {
     skipped: d.skipped || '',
     date: email.internalDate || now,
     at: now,
+    ...(d.automated || d.fromPerson === false ? { org: true } : {}),
     ...(email.listUnsubscribe && parseUnsubscribe(email.listUnsubscribe) ? { unsub: parseUnsubscribe(email.listUnsubscribe) } : {}),
     ...extra,
   };

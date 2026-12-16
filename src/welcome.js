@@ -1,5 +1,5 @@
 // The welcome flow for new users: one short step at a time, in the order a new user needs them.
-// Welcome, Connect Gmail, Choose your AI, Your voice, Google apps, Sort your inbox, then a short tour.
+// Welcome and Gmail, your AI, your voice, how sorting works, Google apps, then a tour of the real app.
 import { withDefaults, PROVIDERS, MODELS, onDesktop } from './lib/settings.js';
 import { listOllamaModelInfo, pickModel } from './lib/providers/ollama.js';
 import { chromeAIStatus } from './lib/providers/chromeai.js';
@@ -79,13 +79,14 @@ async function patch(change) {
 
 const STEPS = [
   { id: 'welcome', draw: welcomeStep },
-  { id: 'connect', draw: connectStep },
   { id: 'ai', draw: aiStep, enter: checkAI },
-  { id: 'voice', draw: voiceStep },
-  { id: 'apps', draw: appsStep },
+  { id: 'voice', draw: voiceStep, enter: autoLearn },
   { id: 'sort', draw: sortStep },
-  { id: 'tour', draw: tourStep, enter: () => patch({ onboarded: true }) },
+  { id: 'apps', draw: appsStep },
+  { id: 'ready', draw: readyStep, enter: () => patch({ onboarded: true }) },
 ];
+// Old addresses from earlier versions still land on the right step.
+const ALIASES = { connect: 'welcome', tour: 'ready' };
 
 function go(to, { back = false } = {}) {
   step = Math.max(0, Math.min(STEPS.length - 1, to));
@@ -98,16 +99,18 @@ function go(to, { back = false } = {}) {
 function render(anim = '') {
   $('#dots').replaceChildren(...STEPS.map((s, i) => el('i', { class: i === step ? 'on' : i < step ? 'done' : '', 'aria-current': i === step ? 'step' : null, title: `Step ${i + 1} of ${STEPS.length}` })));
   const card = $('#card');
-  card.className = 'card';
-  card.replaceChildren(...[STEPS[step].draw()].flat());
+  card.className = `card step-${STEPS[step].id}`;
+  card.replaceChildren(...[STEPS[step].draw()].flat().filter(Boolean));
   if (anim) { void card.offsetWidth; card.classList.add(anim); }
 }
 const redraw = () => render();
 
 // The bottom of each step: the main button, then Back and a quiet skip.
-function nav({ primary, primaryLabel = 'Continue', disabled = false, skip = null, extra = [] }) {
+function nav({ primary, primaryLabel = 'Continue', disabled = false, skip = null, extra = [], primaryHtml = null }) {
+  const main = el('button', { type: 'button', class: 'primary', id: 'next', disabled, onclick: primary || (() => go(step + 1)) }, primaryLabel);
+  if (primaryHtml) main.prepend(el('span', { class: 'g-logo', html: primaryHtml }));
   return el('div', { class: 'actions' },
-    el('button', { type: 'button', class: 'primary', id: 'next', disabled, onclick: primary || (() => go(step + 1)) }, primaryLabel),
+    main,
     extra,
     el('div', { class: 'nav' },
       step > 0 ? el('button', { type: 'button', class: 'quiet', id: 'back', onclick: () => go(step - 1, { back: true }) }, 'Back') : el('span', { class: 'spacer' }),
@@ -116,76 +119,60 @@ function nav({ primary, primaryLabel = 'Continue', disabled = false, skip = null
 const title = (text) => el('h1', { tabindex: '-1' }, text);
 const lead = (text) => el('p', { class: 'lead' }, text);
 const tile = (cls, svg) => el('div', { class: `icon-tile ${cls}`, html: svg });
+const G_LOGO = '<svg viewBox="0 0 48 48" aria-hidden="true"><path fill="#FFC107" d="M43.6 20.1H42V20H24v8h11.3C33.7 32.7 29.2 36 24 36c-6.6 0-12-5.4-12-12s5.4-12 12-12c3.1 0 5.8 1.2 7.9 3l5.7-5.7C34.1 6.1 29.3 4 24 4 12.9 4 4 12.9 4 24s8.9 20 20 20 20-8.9 20-20c0-1.3-.1-2.6-.4-3.9z"/><path fill="#FF3D00" d="m6.3 14.7 6.6 4.8C14.7 15.1 19 12 24 12c3.1 0 5.8 1.2 7.9 3l5.7-5.7C34.1 6.1 29.3 4 24 4 16.3 4 9.7 8.3 6.3 14.7z"/><path fill="#4CAF50" d="M24 44c5.2 0 9.9-2 13.4-5.2l-6.2-5.2C29.2 35.1 26.7 36 24 36c-5.2 0-9.6-3.3-11.3-7.9l-6.5 5C9.5 39.6 16.2 44 24 44z"/><path fill="#1976D2" d="M43.6 20.1H42V20H24v8h11.3c-.8 2.2-2.2 4.2-4.1 5.6l6.2 5.2C37 39.2 44 34 44 24c0-1.3-.1-2.6-.4-3.9z"/></svg>';
 
 // ---------- Steps ----------
 
+// One screen to say hello and connect Gmail, so the first click does the first real thing.
 function welcomeStep() {
-  const feature = (cls, svg, head, text) => el('li', {}, el('span', { class: `ic ${cls}`, html: svg }), el('div', {}, el('b', {}, head), el('span', {}, text)));
-  return [
-    el('img', { class: 'hero', src: 'icons/icon128.png', alt: '', width: '76', height: '76' }),
-    title(returning ? 'Welcome back' : 'Meet Morrow'),
-    lead(returning
-      ? `Morrow found your earlier connection for ${settings.account}, so there's less to set up this time.`
-      : 'Your Gmail, sorted by morning. Morrow reads new mail, sorts it by what needs you, and leaves replies in your drafts.'),
-    el('ul', { class: 'features' },
-      feature('t-blue', IC.sort, 'Sorted for you', 'Every email gets one status: Needs Reply, To Do, FYI or Promotion, plus smart labels you describe in your own words.'),
-      feature('t-violet', IC.draft, 'Drafts in your voice', 'Replies and follow-ups wait in Gmail for you to read, change and send.'),
-      feature('t-green', IC.shield, 'Free and private', 'It can run on your own computer at no cost, and it never sends anything.')),
-    nav({ primaryLabel: returning ? 'Continue' : 'Get started', primary: () => go(nextUndone(1)) }),
-  ];
-}
-
-function connectStep() {
   const done = !!settings.account;
   const name = displayName(settings);
   return [
-    tile('t-blue', IC.mail),
-    title(done ? 'Gmail is connected' : 'Connect Gmail'),
-    lead(done ? 'Morrow can now read, label and draft in this account.'
-      : onDesktop() ? 'Sign in with Google once, in your browser. The first time, Morrow asks for the sign-in file you downloaded from Google Cloud.'
-      : 'Sign in with Google once. Morrow asks only for what it needs.'),
-    el('div', { class: 'body' },
-      done
-        ? el('div', { class: 'account', id: 'account' }, avatarEl(document, { name, email: settings.account, size: 40, photo: settings.profile?.photo }), el('div', {}, el('b', {}, name || settings.account), el('span', { class: 'muted' }, settings.account)))
-        : el('ul', { class: 'checks' },
-          el('li', {}, 'Reads your mail to sort it'),
-          el('li', {}, 'Adds labels and saves drafts in Gmail'),
-          el('li', {}, 'Shows your name and photo on your avatar'),
-          el('li', { class: 'no' }, 'Can’t send email, ever'))),
+    el('img', { class: 'hero', src: 'icons/icon128.png', alt: '', width: '76', height: '76' }),
+    title(returning ? 'Welcome back' : 'Welcome to Morrow'),
+    lead(done
+      ? (returning ? `Morrow found your earlier connection, so there's less to set up this time.` : 'Gmail is connected. A few quick steps and Morrow is ready.')
+      : 'Your Gmail, sorted by morning, with replies waiting in your drafts. Setup takes about three minutes, and you’ll see what Morrow can do along the way.'),
     done
-      ? nav({ primary: () => go(nextUndone(step + 1)), extra: el('button', { type: 'button', class: 'quiet', id: 'reconnect', onclick: (e) => connect(e.currentTarget) }, 'Use another account') })
-      : nav({ primaryLabel: 'Connect Gmail', primary: (e) => connect(e.currentTarget) }),
+      ? el('div', { class: 'body' }, el('div', { class: 'account', id: 'account' }, avatarEl(document, { name, email: settings.account, size: 40, photo: settings.profile?.photo }), el('div', {}, el('b', {}, name || settings.account), el('span', { class: 'muted' }, settings.account))))
+      : null,
+    done
+      ? nav({ primary: () => go(nextUndone(1)), extra: el('button', { type: 'button', class: 'quiet', id: 'reconnect', onclick: (e) => connect(e.currentTarget) }, 'Use another account') })
+      : nav({ primaryLabel: detecting ? 'Checking…' : 'Continue with Google', disabled: detecting, primaryHtml: detecting ? null : G_LOGO, primary: (e) => connect(e.currentTarget) }),
+    done ? null : el('p', { class: 'fine' }, 'Your browser opens once so you can sign in with Google.'),
   ];
 }
 
 async function connect(button) {
   button.disabled = true;
-  const before = button.textContent;
-  button.textContent = 'Waiting for Google…';
+  const label = button.lastChild;
+  const before = label.textContent;
+  label.textContent = 'Waiting for Google…';
   const res = await send({ type: 'connect' });
   button.disabled = false;
-  button.textContent = before;
+  label.textContent = before;
   settings = withDefaults((await chrome.storage.local.get('settings')).settings);
   if (!res?.ok) return toast(res?.error || 'Google sign-in did not finish');
   toast('Gmail connected');
-  redraw();
+  go(nextUndone(1));
 }
 
 function aiStep() {
   const option = (id) => {
     const p = PROVIDERS[id];
-    return el('label', { class: 'choice' },
+    const ready = settings.provider === id && ai.ok && !ai.busy;
+    return el('label', { class: 'row-choice' },
       el('input', { type: 'radio', name: 'provider', value: id, checked: settings.provider === id, onchange: () => setProvider(id) }),
-      el('b', {}, p.name, id === 'ollama' ? ' (recommended)' : ''),
-      el('span', { class: 'badge' + (id === 'claude' ? '' : ' free') }, id === 'claude' ? 'Paid' : 'Free'),
-      el('span', { class: 'note' }, p.note));
+      el('span', { class: 'radio', 'aria-hidden': 'true' }),
+      el('span', { class: 'rc-text' }, el('b', {}, p.name), el('span', { class: 'note' }, `${id === 'claude' ? 'Paid' : 'Free'} · ${p.note}`)),
+      ready ? el('span', { class: 'ok-dot', 'aria-label': 'Ready' }) : null);
   };
   return [
     tile('t-violet', IC.spark),
-    title('Choose your AI'),
-    lead('This is what reads your mail and writes drafts. You can change it any time in Settings.'),
+    title('Pick your AI'),
+    lead('This is what reads your mail and writes drafts. Morrow checked this computer for you, and you can change it any time in Settings.'),
     el('div', { class: 'body' },
-      ['ollama', 'chrome', 'claude'].filter((id) => id !== 'chrome' || !onDesktop()).map(option),
+      el('div', { class: 'group-list' }, ['ollama', 'chrome', 'claude'].filter((id) => id !== 'chrome' || !onDesktop()).map(option)),
       settings.provider === 'claude'
         ? el('input', { class: 'key', type: 'password', id: 'anthropicKey', placeholder: 'Paste your Claude API key', autocomplete: 'off', value: settings.anthropicKey || '', onchange: async (e) => { await patch({ anthropicKey: e.target.value.trim() }); checkAI(); } })
         : null,
@@ -223,7 +210,7 @@ async function checkAI() {
       if (!models.length) r = { ok: false, text: 'Ollama is running but has no models yet. Get one in Settings, under AI, then check again.' };
       else {
         if (!models.some((m) => m.name === settings.ollamaModel)) await patch({ ollamaModel: pickModel(models) });
-        r = { ok: true, text: `Ollama is running. Morrow will use ${settings.ollamaModel}.` };
+        r = { ok: true, text: `Ollama is running on this computer. Morrow will use ${settings.ollamaModel}, and your mail stays here.` };
       }
     } catch (e) {
       r = e.code === 'not_running'
@@ -237,32 +224,78 @@ async function checkAI() {
   if (STEPS[step].id === 'ai') redraw();
 }
 
+// Your voice: Morrow starts reading your sent mail as soon as you arrive, so it's usually one click.
+const voice = { busy: false, count: 0, error: '' };
 function voiceStep() {
   const learned = !!settings.voice?.sample;
+  const text = voice.busy ? 'Reading your recent replies…'
+    : learned ? (voice.count ? `Learned from ${plural(voice.count, 'of your replies', 'of your replies')}. You can edit them in Settings.` : 'Your writing samples are saved. You can edit them in Settings.')
+      : voice.error || (settings.account ? '' : 'Connect Gmail first, so Morrow can read your sent mail.');
   return [
     tile('t-pink', IC.pen),
     title('Sound like you'),
-    lead('Morrow reads a few of your latest sent emails so its drafts sound like you. The samples stay on this computer, and you can edit them in Settings.'),
-    el('div', { class: 'body' }, el('p', { class: `status ${learned ? 'ok' : ''}`, id: 'voiceStatus' }, learned ? 'Your writing samples are saved.' : '')),
+    lead('Morrow reads a few of your recent replies so its drafts sound like you. They stay on this computer.'),
+    el('div', { class: 'body' }, el('p', { class: `status ${learned ? 'ok' : voice.error ? 'bad' : ''}`, id: 'voiceStatus' }, voice.busy ? [el('span', { class: 'spin' }), ' ', text] : text)),
     learned
       ? nav({})
-      : nav({ primaryLabel: 'Learn from my sent mail', disabled: !settings.account, primary: (e) => learn(e.currentTarget), skip: { run: async () => { await patch({ styleSkipped: true }); go(step + 1); } } }),
+      : nav({ primaryLabel: voice.busy ? 'Reading…' : 'Try again', disabled: voice.busy || !settings.account, primary: () => autoLearn(true), skip: { run: async () => { await patch({ styleSkipped: true }); go(step + 1); } } }),
   ];
 }
 
-async function learn(button) {
-  button.disabled = true;
-  button.textContent = 'Reading your sent mail…';
+async function autoLearn(force = false) {
+  if (voice.busy || settings.voice?.sample || !settings.account) return;
+  if (!force && (settings.styleSkipped || voice.error)) return;
+  Object.assign(voice, { busy: true, error: '' });
+  redraw();
   const res = await send({ type: 'learnStyle' });
-  if (!res?.ok) {
-    button.disabled = false;
-    button.textContent = 'Learn from my sent mail';
-    return toast(res?.error || 'Morrow could not read your sent mail');
+  voice.busy = false;
+  if (!res?.ok) voice.error = res?.error || 'Morrow could not read your sent mail. You can try again or skip.';
+  else if (!res.count) voice.error = 'There are no replies long enough to learn from yet. You can skip this for now.';
+  else {
+    voice.count = res.count;
+    await patch({ voice: { ...settings.voice, sample: res.sample }, styleSkipped: false });
   }
-  if (res.count) await patch({ voice: { ...settings.voice, sample: res.sample } });
-  toast(res.count ? `Learned from ${plural(res.count, 'email')}` : 'No replies long enough to learn from yet');
-  if (res.count) go(step + 1);
-  else redraw();
+  if (STEPS[step].id === 'voice') redraw();
+}
+
+// How sorting works: the four statuses, then the first sort starts right here.
+function sortStep() {
+  const imp = state.import;
+  const total = imp ? Math.max(imp.total || 0, imp.done || 0) : 0;
+  const pct = total ? Math.round((imp.done / total) * 100) : 0;
+  const days = String(settings.importDays || 30);
+  const status = (cls, name, text) => el('li', {}, el('i', { class: `sdot ${cls}`, 'aria-hidden': 'true' }), el('div', {}, el('b', {}, name), el('span', {}, text)));
+  return [
+    tile('t-green', IC.sort),
+    title('How Morrow sorts'),
+    lead('Every email gets one status, so you can see at a glance what needs you.'),
+    el('div', { class: 'body' },
+      el('ul', { class: 'statuses' },
+        status('s-red', 'Needs Reply', 'Someone is waiting on you. Mail from people gets a draft.'),
+        status('s-orange', 'To Do', 'Something to act on, like a bill or a form.'),
+        status('s-blue', 'FYI', 'Worth knowing, nothing to do.'),
+        status('s-gray', 'Promotion', 'Offers and newsletters, kept out of the way.')),
+      imp
+        ? [el('div', { class: 'meter', role: 'progressbar', 'aria-label': 'Sorting progress', 'aria-valuenow': String(pct), 'aria-valuemin': '0', 'aria-valuemax': '100' }, el('i', { style: `width:${pct}%` })),
+          el('p', { class: 'status', id: 'sortStatus' }, !imp.active ? `Sorted ${plural(imp.done, 'email')} from the last ${imp.days} days.` : settings.paused ? `Paused at ${imp.done} of about ${total}.` : `Sorting your inbox: ${imp.done} of about ${total}. It keeps going while you carry on.`)]
+        : el('div', { class: 'seg', role: 'radiogroup', 'aria-label': 'How far back to sort' },
+          [['7', 'Last 7 days'], ['30', 'Last 30 days'], ['90', 'Last 90 days']].map(([v, label]) =>
+            el('label', {}, el('input', { type: 'radio', name: 'days', value: v, checked: days === v, onchange: () => patch({ importDays: Number(v) }) }), el('span', {}, label))))),
+    imp ? nav({}) : nav({ primaryLabel: 'Sort my inbox', disabled: !settings.account, primary: (e) => startSort(e.currentTarget), skip: { label: 'Only new mail' } }),
+  ];
+}
+
+async function startSort(button) {
+  button.disabled = true;
+  const days = Number(document.querySelector('input[name=days]:checked')?.value || settings.importDays || 30);
+  await patch({ importDays: days });
+  const res = await send({ type: 'startImport', days });
+  if (!res?.ok && res?.error) {
+    button.disabled = false;
+    return toast(res.error);
+  }
+  state = (await chrome.storage.local.get('state')).state || state;
+  go(step + 1);
 }
 
 function appsStep() {
@@ -277,7 +310,7 @@ function appsStep() {
   return [
     tile('t-teal', IC.grid),
     title('Bring in Google apps'),
-    lead('Optional. Calendar lets drafts offer your free times, and Contacts and Drive let you @ mention people and files. Each is read-only.'),
+    lead('Optional. Calendar lets drafts offer your free times. Contacts and Drive let you type @ to tag people and files. Each one is read-only.'),
     el('div', { class: 'body' }, el('div', { class: 'apps' }, APP_KEYS.map(row))),
     nav({ skip: APP_KEYS.some((k) => settings.googleApps?.[k]) ? null : { label: 'Not now' } }),
   ];
@@ -294,67 +327,36 @@ async function toggleApp(key, on) {
   redraw();
 }
 
-function sortStep() {
-  const imp = state.import;
-  const total = imp ? Math.max(imp.total || 0, imp.done || 0) : 0;
-  const pct = total ? Math.round((imp.done / total) * 100) : 0;
-  const days = String(settings.importDays || 30);
+// Ready: the two things you'll use every day, then a short tour of the real app.
+function readyStep() {
+  const feat = (cls, svg, head, text, demo) => el('div', { class: 'feat' }, el('span', { class: `ic ${cls}`, html: svg }), el('b', {}, head), el('span', {}, text), demo);
+  const chips = el('div', { class: 'demo-chips', 'aria-hidden': 'true' }, ['Shorter', 'Warmer', 'Say no politely'].map((t) => el('span', {}, t)));
+  const ask = el('div', { class: 'demo-ask', 'aria-hidden': 'true' }, el('span', {}, 'What needs me today?'), el('i', {}, 'Ask'));
+  const where = onDesktop()
+    ? 'Morrow lives in your tray by the clock and keeps sorting with Chrome closed.'
+    : EMBED ? 'Morrow checks for new mail every few minutes while Chrome is open.' : 'Pin Morrow from the puzzle icon in Chrome’s toolbar, so one click opens it.';
   return [
-    tile('t-orange', IC.inbox),
-    title('Sort your inbox'),
-    lead('Morrow can sort the mail already in your inbox, newest first, about 20 a minute. Mail older than a week gets labels but no drafts.'),
-    el('div', { class: 'body' },
-      imp
-        ? [el('div', { class: 'meter', role: 'progressbar', 'aria-label': 'Sorting progress', 'aria-valuenow': String(pct), 'aria-valuemin': '0', 'aria-valuemax': '100' }, el('i', { style: `width:${pct}%` })),
-          el('p', { class: 'status', id: 'sortStatus' }, !imp.active ? `Sorted ${plural(imp.done, 'email')} from the last ${imp.days} days.` : settings.paused ? `Paused at ${imp.done} of about ${total}.` : `Sorting: ${imp.done} of about ${total}. You can carry on, it keeps going.`),
-          imp.active ? el('div', { class: 'seg' }, el('button', { type: 'button', id: 'sortPause', onclick: async () => { await send({ type: 'pause', paused: !settings.paused }); settings = withDefaults((await chrome.storage.local.get('settings')).settings); redraw(); } }, settings.paused ? 'Resume sorting' : 'Pause sorting')) : null]
-        : el('div', { class: 'seg', role: 'radiogroup', 'aria-label': 'How far back' },
-          [['7', 'Last 7 days'], ['30', 'Last 30 days'], ['90', 'Last 90 days']].map(([v, label]) =>
-            el('label', {}, el('input', { type: 'radio', name: 'days', value: v, checked: days === v, onchange: () => patch({ importDays: Number(v) }) }), el('span', {}, label))))),
-    imp ? nav({}) : nav({ primaryLabel: 'Start sorting', disabled: !settings.account, primary: (e) => startSort(e.currentTarget), skip: { label: 'Only new mail' } }),
-  ];
-}
-
-async function startSort(button) {
-  button.disabled = true;
-  const days = Number(document.querySelector('input[name=days]:checked')?.value || settings.importDays || 30);
-  await patch({ importDays: days });
-  const res = await send({ type: 'startImport', days });
-  if (!res?.ok && res?.error) {
-    button.disabled = false;
-    return toast(res.error);
-  }
-  state = (await chrome.storage.local.get('state')).state || state;
-  redraw();
-}
-
-function tourStep() {
-  const tip = (cls, svg, head, text) => el('div', { class: 'tip' }, el('span', { class: `ic ${cls}`, html: svg }), el('b', {}, head), el('span', {}, text));
-  const keys = el('span', {}, el('kbd', {}, 'j'), ' ', el('kbd', {}, 'k'), ' move, ', el('kbd', {}, 'e'), ' archives, ', el('kbd', {}, '/'), ' searches, ', el('kbd', {}, 'r'), ' asks.');
-  return [
-    tile('t-green', IC.check),
+    tile('t-blue', IC.check),
     title('You’re all set'),
-    lead(onDesktop()
-      ? 'Morrow keeps sorting in the background, even with Chrome closed. Here’s how to get around.'
-      : 'Morrow checks for new mail every few minutes while Chrome is open. Here’s how to get around.'),
+    lead(where),
     el('div', { class: 'body' },
-      el('div', { class: 'tips' },
-        ...(onDesktop()
-          ? [tip('t-blue', IC.inbox, 'In your tray', 'Click Morrow’s icon by the clock to see what needs you next. Right-click it to pause or quit.'),
-            tip('t-violet', IC.check, 'Always up to date', 'Morrow opens quietly when you sign in to Windows, and updates itself with one click.')]
-          : [tip('t-blue', IC.pin, 'Pin Morrow', 'Click the puzzle icon in Chrome’s toolbar and pin Morrow. One click opens the side panel.'),
-            tip('t-violet', IC.expand, 'Full view', 'The arrows button opens Morrow in a tab, with mailboxes like Apple Mail.')]),
-        tip('t-pink', IC.at, 'Ask with @', 'Ask “what needs me today?”, and type @ to tag a person, email, label, file or free times.'),
-        el('div', { class: 'tip' }, el('span', { class: 'ic t-orange', html: IC.keys }), el('b', {}, 'Keyboard'), keys))),
+      el('div', { class: 'feats' },
+        feat('t-pink', IC.draft, 'Drafts in your voice', 'Replies wait in Gmail. Tap Shorter or Warmer, or say what to change.', chips),
+        feat('t-violet', IC.at, 'Ask or tell Morrow', 'Ask what needs you, or say “archive all promotions”. Type @ to tag people and files.', ask))),
     el('div', { class: 'actions' },
+      el('button', { type: 'button', class: 'primary', id: 'startTour', onclick: startTour }, 'Take the tour'),
       EMBED
-        ? el('button', { type: 'button', class: 'primary', id: 'startUsing', onclick: () => tell({ morrow: 'close-welcome' }) }, 'Start using Morrow')
-        : el('button', { type: 'button', class: 'primary', id: 'openPanel', onclick: openPanel }, 'Open the side panel'),
-      el('div', { class: 'row' },
-        (!EMBED || NARROW) && !onDesktop() ? el('button', { type: 'button', id: 'openFull', onclick: () => (EMBED ? tell({ morrow: 'full' }) : chrome.tabs.create({ url: chrome.runtime.getURL('panel.html?view=full') })) }, 'Open full view') : null,
-        el('button', { type: 'button', id: 'openSettings', onclick: () => (EMBED ? tell({ morrow: 'settings', section: 'connect' }) : chrome.runtime.openOptionsPage()) }, 'Settings')),
-      el('div', { class: 'nav' }, el('button', { type: 'button', class: 'quiet', onclick: () => go(step - 1, { back: true }) }, 'Back'), el('span', { class: 'spacer' }))),
+        ? el('button', { type: 'button', class: 'quiet', id: 'startUsing', onclick: () => tell({ morrow: 'close-welcome' }) }, 'Skip the tour and start')
+        : el('button', { type: 'button', class: 'quiet', id: 'openPanel', onclick: openPanel }, 'Open the side panel'),
+      el('div', { class: 'nav' }, el('button', { type: 'button', class: 'quiet', id: 'back', onclick: () => go(step - 1, { back: true }) }, 'Back'), el('span', { class: 'spacer' }))),
   ];
+}
+
+// The tour runs on the real app, so it opens there.
+function startTour() {
+  if (EMBED) return tell({ morrow: 'tour' });
+  if (onDesktop()) return;
+  chrome.tabs.create({ url: chrome.runtime.getURL('panel.html?view=full#tour') });
 }
 
 function openPanel() {
@@ -373,7 +375,8 @@ async function start() {
   settings = withDefaults(got.settings);
   state = got.state || {};
   chrome.windows?.getCurrent?.().then((w) => { windowId = w.id; }).catch(() => {});
-  const fromHash = STEPS.findIndex((s) => `#${s.id}` === location.hash);
+  const hashId = ALIASES[location.hash.slice(1)] || location.hash.slice(1);
+  const fromHash = STEPS.findIndex((s) => s.id === hashId);
   go(fromHash >= 0 ? fromHash : settings.onboarded ? STEPS.length - 1 : 0);
   log.info('Welcome opened');
   // Look for an earlier connection while the first screen shows, so nothing is asked twice.
@@ -386,13 +389,13 @@ async function start() {
       returning = true;
       toast(`Welcome back. ${settings.account} is already connected.`);
     }
-    if (STEPS[step].id === 'welcome' || STEPS[step].id === 'connect') redraw();
+    if (STEPS[step].id === 'welcome') redraw();
   }
 }
 
 // Steps already done, so Get started skips straight to what's left.
 function stepDone(id) {
-  if (id === 'connect') return !!settings.account;
+  if (id === 'welcome') return !!settings.account;
   if (id === 'voice') return !!settings.voice?.sample || !!settings.styleSkipped;
   if (id === 'apps') return APP_KEYS.some((k) => settings.googleApps?.[k]);
   if (id === 'sort') return !!state.import;
@@ -409,7 +412,7 @@ chrome.storage.onChanged.addListener((c, area) => {
     state = c.state.newValue || {};
     if (STEPS[step].id === 'sort') redraw();
   }
-  if (c.settings && STEPS[step].id === 'connect') {
+  if (c.settings && STEPS[step].id === 'welcome') {
     settings = withDefaults(c.settings.newValue);
     redraw();
   }

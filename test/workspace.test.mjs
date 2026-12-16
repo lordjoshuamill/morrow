@@ -360,6 +360,33 @@ test('profile photo: asked for on sign-in, fetched once granted, initials stay a
 test('Settings never writes a stale copy of the background-owned keys back', async () => {
   const fs = await import('node:fs');
   const opt = fs.readFileSync(new URL('../src/options.js', import.meta.url), 'utf8');
-  assert.match(opt, /BACKGROUND_KEYS = \['account', 'aliases', 'profile', 'googleScopes', 'googleApps', 'imageSenders', 'paused'\]/);
+  assert.match(opt, /BACKGROUND_KEYS = \['account', 'aliases', 'profile', 'googleScopes', 'googleApps', 'imageSenders', 'paused', 'onboarded', 'tourDone', 'setupHidden', 'styleSkipped'\]/);
+  // Your voice is edited in Settings, so it is never taken back from storage.
+  assert.doesNotMatch(opt, /BACKGROUND_KEYS = [^\n]*'voice'/);
   assert.match(opt, /await freshen\(\);\n    await chrome\.storage\.local\.set\(\{ settings \}\)/);
+});
+
+test('company senders get their logo, people and big mail providers keep initials', async () => {
+  const { senderDomain, isCompanySender, logoUrl } = await import('../src/lib/avatar.js');
+  assert.equal(senderDomain('deals@em.aliexpress.com'), 'aliexpress.com');
+  assert.equal(senderDomain('billing@updates.zamtel.co.zm'), 'zamtel.co.zm');
+  assert.equal(senderDomain('friend@gmail.com'), '');
+  assert.equal(senderDomain('me@outlook.com'), '');
+  assert.equal(senderDomain('nonsense'), '');
+  assert.equal(isCompanySender({ fromEmail: 'noreply@github.com' }), true);
+  assert.equal(isCompanySender({ fromEmail: 'andrew.mulenga@biennale.org' }), false);
+  assert.equal(isCompanySender({ fromEmail: 'andrew.mulenga@biennale.org', org: true }), true);
+  assert.equal(isCompanySender({ fromEmail: 'news@gmail.com', org: true }), false);
+  assert.equal(isCompanySender({ fromEmail: 'jo@shop.example', status: 'promotion' }), true);
+  assert.match(logoUrl('aliexpress.com', 40), /^https:\/\/t3\.gstatic\.com\/faviconV2\?.*url=https%3A%2F%2Faliexpress\.com$/);
+});
+
+test('pictures load and logos show unless turned off', async () => {
+  const { withDefaults } = await import('../src/lib/settings.js');
+  const d = withDefaults({});
+  assert.equal(d.loadImages, true);
+  assert.equal(d.showLogos, true);
+  assert.equal(d.tourDone, false);
+  const off = withDefaults({ loadImages: false, showLogos: false, tourDone: true, setupHidden: true });
+  assert.deepEqual([off.loadImages, off.showLogos, off.tourDone, off.setupHidden], [false, false, true, true]);
 });
