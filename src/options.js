@@ -532,6 +532,7 @@ async function init() {
   bindText('instructions', () => settings.instructions.join('\n'), (v) => { settings.instructions = v.split('\n').map((x) => x.trim()).filter(Boolean); });
 
   $('#connectBtn').onclick = (e) => connect(e.currentTarget);
+  $('#replayWelcome').onclick = () => (EMBED ? tell({ morrow: 'welcome', step: 'welcome' }) : chrome.tabs.create({ url: chrome.runtime.getURL('panel.html?view=full#welcome') }));
   $('#signOutBtn').onclick = async (e) => {
     const btn = e.currentTarget;
     const others = (settings.accounts || []).some((a) => a.email.toLowerCase() !== settings.account.toLowerCase());
@@ -544,6 +545,8 @@ async function init() {
     state = (await chrome.storage.local.get('state')).state || {};
     await renderAccount();
     toast(res.account ? `Signed out. ${res.account} is open now.` : 'Signed out');
+    // Signed out of the last account: the welcome story starts again from chapter 1.
+    if (!res.account) tell({ morrow: 'welcome', step: 'welcome' });
   };
   $('#signInBtn').onclick = (e) => connect(e.currentTarget);
   $('#learnBtn').onclick = (e) => learn(e.currentTarget);

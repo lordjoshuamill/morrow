@@ -1844,6 +1844,8 @@ async function load() {
   const { settings: raw, state = {} } = await chrome.storage.local.get(['settings', 'state']);
   ui.settings = withDefaults(raw);
   ui.state = state;
+  // The account card in Settings' left column follows a sign-in, a switch or a sign-out.
+  if (FULL && ui.place === 'settings') renderSettingsRail();
   for (const id of state.opened || []) ui.opened.add(id);
   ui.status = (await send({ type: 'status' })) || {};
   rerender();
@@ -1890,7 +1892,7 @@ function renderPage() {
     $('#tools').hidden = true;
     $('#chat').hidden = true;
     $('#main').replaceChildren($('#setup').content.cloneNode(true));
-    $('#main').querySelector('[data-open-settings]').onclick = () => openWelcome();
+    $('#main').querySelector('[data-open-settings]').onclick = () => { closeSettings(); openWelcome('welcome'); };
     drawStrip({}, 0);
     return;
   }
@@ -2291,7 +2293,7 @@ addEventListener('message', (e) => {
   else if (d.morrow === 'tour') { closeWelcome(); closeSettings(); setTimeout(startTour, 350); }
   else if (d.morrow === 'close-settings') closeSettings();
   else if (d.morrow === 'settings') openSettings(typeof d.section === 'string' ? d.section : '');
-  else if (d.morrow === 'welcome') { closeSettings(); openWelcome(); }
+  else if (d.morrow === 'welcome') { closeSettings(); openWelcome(typeof d.step === 'string' ? d.step : ''); }
   else if (d.morrow === 'full') openFull();
   else if (d.morrow === 'section' && typeof d.id === 'string' && ui.place === 'settings' && d.id !== ui.settingsSection) {
     ui.settingsSection = d.id;
