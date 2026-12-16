@@ -82,21 +82,23 @@ export function makeAuth({ client, store, openExternal, fetchImpl = fetch, now =
   return {
     // chrome.identity.launchWebAuthFlow, for the desktop.
     async launchWebAuthFlow({ url, interactive }) {
-      if (!client?.clientId) throw new Error('This build of Morrow has no Google sign-in set up');
+      // client can be a function, so the app can ask for its Google sign-in file the first time.
+      const c = typeof client === 'function' ? await client(interactive) : client;
+      if (!c?.clientId) throw new Error(interactive ? 'Morrow needs its Google sign-in file to connect Gmail' : 'interaction_required');
       const { scopes, loginHint } = readRequest(url);
       const saved = await store.get();
       if (!interactive) {
         if (!saved?.refreshToken || !hasAll(saved.scopes || [], scopes)) throw new Error('interaction_required');
-        const t = await tokenCall(fetchImpl, { client_id: client.clientId, client_secret: client.clientSecret, grant_type: 'refresh_token', refresh_token: saved.refreshToken });
+        const t = await tokenCall(fetchImpl, { client_id: c.clientId, client_secret: c.clientSecret, grant_type: 'refresh_token', refresh_token: saved.refreshToken });
         return asRedirect({ ...t, scope: t.scope || saved.scopes.join(' ') });
       }
       const { verifier, challenge } = pkce();
       const state = crypto.randomBytes(16).toString('hex');
       const wait = waitForCode({ state });
       const redirectUri = await wait.ready;
-      await openExternal(codeUrl({ clientId: client.clientId, redirectUri, scopes, loginHint, challenge, state }));
+      await openExternal(codeUrl({ clientId: c.clientId, redirectUri, scopes, loginHint, challenge, state }));
       const code = await wait.code;
-      const t = await tokenCall(fetchImpl, { client_id: client.clientId, client_secret: client.clientSecret, grant_type: 'authorization_code', code, code_verifier: verifier, redirect_uri: redirectUri });
+      const t = await tokenCall(fetchImpl, { client_id: c.clientId, client_secret: c.clientSecret, grant_type: 'authorization_code', code, code_verifier: verifier, redirect_uri: redirectUri });
       const granted = (t.scope || scopes.join(' ')).split(/\s+/).filter(Boolean);
       await store.set({ refreshToken: t.refresh_token || saved?.refreshToken || '', scopes: granted, at: now() });
       return asRedirect({ ...t, scope: granted.join(' ') });
@@ -107,4 +109,14 @@ export function makeAuth({ client, store, openExternal, fetchImpl = fetch, now =
       if (saved?.refreshToken) await fetchImpl(`https://oauth2.googleapis.com/revoke?token=${encodeURIComponent(saved.refreshToken)}`, { method: 'POST' }).catch(() => {});
     },
   };
+}
+
+// Reads the file Google Cloud gives for a Desktop app client (client_secret_….json).
+export function readClientFile(text) {
+  const j = JSON.parse(text);
+  const c = j.installed || j;
+  const clientId = c.client_id || c.clientId;
+  const clientSecret = c.client_secret || c.clientSecret;
+  if (!/\.apps\.googleusercontent\.com$/.test(clientId || '') || !clientSecret) throw new Error("That isn't a Google sign-in file for a Desktop app");
+  return { clientId, clientSecret };
 }

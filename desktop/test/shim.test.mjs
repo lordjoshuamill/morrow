@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { makeArea, makeAlarms, makeEvent, deliver, makeChrome } from '../src/chrome-main.js';
-import { readRequest, asRedirect, codeUrl, pkce, makeAuth } from '../src/oauth.js';
+import { readRequest, asRedirect, codeUrl, pkce, makeAuth, readClientFile } from '../src/oauth.js';
 import { parseRedirect, buildAuthUrl, SCOPE, PROFILE_SCOPE } from '../../src/lib/auth.js';
 
 test('storage keeps copies, answers every get shape, and reports changes', async () => {
@@ -84,7 +84,14 @@ test('quiet refresh uses the saved token, and asks for a click when a new Google
   await assert.rejects(quiet([SCOPE]), /interaction_required/);
 });
 
-test('a build with no Google sign-in says so', async () => {
-  const a = makeAuth({ client: null, store: { get: async () => null, set: async () => {} }, openExternal: async () => {} });
-  await assert.rejects(a.launchWebAuthFlow({ url: 'https://accounts.google.com/?scope=x', interactive: true }), /no Google sign-in/);
+test('with no sign-in file, connecting says so and quiet sign-in just waits for a click', async () => {
+  const a = makeAuth({ client: async () => null, store: { get: async () => null, set: async () => {} }, openExternal: async () => {} });
+  await assert.rejects(a.launchWebAuthFlow({ url: 'https://accounts.google.com/?scope=x', interactive: true }), /sign-in file/);
+  await assert.rejects(a.launchWebAuthFlow({ url: 'https://accounts.google.com/?scope=x', interactive: false }), /interaction_required/);
+});
+
+test('reads the Desktop app file Google Cloud gives, and refuses anything else', () => {
+  const ok = readClientFile(JSON.stringify({ installed: { client_id: '1-abc.apps.googleusercontent.com', client_secret: 'shh', redirect_uris: ['http://localhost'] } }));
+  assert.deepEqual(ok, { clientId: '1-abc.apps.googleusercontent.com', clientSecret: 'shh' });
+  assert.throws(() => readClientFile(JSON.stringify({ web: { client_id: 'x' } })), /Desktop app/);
 });

@@ -1,11 +1,11 @@
 // Morrow for Windows: the extension's worker and pages in a desktop app that lives in the tray,
 // so Morrow keeps sorting with Chrome closed. Closing the window hides it; Quit is in the tray menu.
-import { app, BrowserWindow, Tray, Menu, nativeImage, ipcMain, protocol, net, shell, Notification, safeStorage, screen } from 'electron';
+import { app, BrowserWindow, Tray, Menu, ipcMain, protocol, net, shell, Notification, safeStorage, screen, dialog } from 'electron';
 import path from 'node:path';
 import fs from 'node:fs';
 import { pathToFileURL, fileURLToPath } from 'node:url';
 import { makeChrome, deliver } from './chrome-main.js';
-import { makeAuth } from './oauth.js';
+import { makeAuth, readClientFile } from './oauth.js';
 import { offscreen } from './offscreen.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -44,8 +44,31 @@ const tokenStore = {
     fs.writeFileSync(f, safeStorage.isEncryptionAvailable() ? safeStorage.encryptString(text) : Buffer.from(text));
   },
 };
-const client = readJson(path.join(here, 'google-client.json'), null);
-const auth = makeAuth({ client, store: tokenStore, openExternal: (u) => shell.openExternal(u) });
+// Morrow's Google sign-in for Windows. A build can carry it; otherwise Morrow asks once for the
+// file Google Cloud gives for the Desktop app client, and keeps it encrypted for this user only.
+const sealed = (name) => ({
+  get() { try { const b = fs.readFileSync(userFile(name)); return JSON.parse(safeStorage.isEncryptionAvailable() ? safeStorage.decryptString(b) : b.toString('utf8')); } catch { return null; } },
+  set(v) { const t = JSON.stringify(v); fs.writeFileSync(userFile(name), safeStorage.isEncryptionAvailable() ? safeStorage.encryptString(t) : Buffer.from(t)); },
+});
+const clientFile = sealed('google-client.bin');
+async function getClient(interactive) {
+  const built = readJson(path.join(here, 'google-client.json'), null);
+  if (built?.clientId) return built;
+  const saved = clientFile.get();
+  if (saved?.clientId || !interactive) return saved;
+  const pick = await dialog.showOpenDialog(main && !main.isDestroyed() ? main : undefined, {
+    title: 'Choose Morrow’s Google sign-in file',
+    message: 'Pick the file you downloaded from Google Cloud for Morrow for Windows. Its name starts with client_secret.',
+    buttonLabel: 'Use This File',
+    properties: ['openFile'],
+    filters: [{ name: 'Google sign-in file', extensions: ['json'] }],
+  });
+  if (pick.canceled || !pick.filePaths[0]) return null;
+  const c = readClientFile(fs.readFileSync(pick.filePaths[0], 'utf8'));
+  clientFile.set(c);
+  return c;
+}
+const auth = makeAuth({ client: getClient, store: tokenStore, openExternal: (u) => shell.openExternal(u) });
 
 // Send to every page and every frame in it, so Settings in its frame hears storage changes too.
 function toFrames(channel, payload) {
