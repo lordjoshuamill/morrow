@@ -480,6 +480,7 @@ function back() {
   ui.view = null;
   $('#detail').hidden = true;
   $('#detail').replaceChildren();
+  $('#compose')?.remove();
   $('#overview').hidden = false;
   $('#chat').hidden = !ready();
   if (FULL) { $('#reader-empty').hidden = false; document.body.classList.remove('reading'); }
@@ -553,7 +554,14 @@ function renderDetail() {
       el('div', { class: 'who' }, el('b', {}, item.from || item.fromEmail || 'Unknown sender'), el('span', {}, item.fromEmail || '')),
       el('span', { class: 'when', title: when ? new Date(when).toLocaleString() : '' }, relTime(when))),
     el('h2', { class: 'detail-subject', tabindex: '-1' }, item.subject || '(no subject)'),
-    refs.meta, refs.actions, refs.summary, refs.email, refs.draft);
+    ...[refs.meta, refs.actions, refs.summary, refs.email, FULL ? null : refs.draft].filter(Boolean));
+  // In the full view the email gets the whole pane, and the draft sits in a reply window
+  // at the bottom, as in Gmail. It opens small, and r or a click opens it.
+  $('#compose')?.remove();
+  if (FULL) {
+    refs.compose = el('div', { class: `compose${ui.composeOpen ? '' : ' min'}${ui.composeBig ? ' big' : ''}`, id: 'compose' }, refs.draft);
+    $('.reader').append(refs.compose);
+  }
   renderDetailMeta();
   renderSummary();
   renderEmailPart();
@@ -1019,7 +1027,17 @@ function renderDraft() {
   if (!item) return;
   const busy = !!v.busy;
   const hasDraft = !!(item.draftId || item.draftText);
-  const kids = [el('div', { class: 'draft-head' }, el('h3', {}, 'Draft reply'), el('span', { class: `save-state ${v.saveState}`, id: 'save-state', 'aria-live': 'polite' }, saveLabel(v.busy === 'redraft' || v.busy === 'draft' ? 'writing' : v.saveState)))];
+  const saveState = el('span', { class: `save-state ${v.saveState}`, id: 'save-state', 'aria-live': 'polite' }, saveLabel(v.busy === 'redraft' || v.busy === 'draft' ? 'writing' : v.saveState));
+  const first = String(item.from || '').trim().split(/\s+/)[0] || 'the sender';
+  const kids = [FULL
+    ? el('div', { class: 'draft-head compose-head' },
+      el('button', { type: 'button', class: 'compose-title', id: 'compose-toggle', 'aria-expanded': String(!!ui.composeOpen), onclick: () => setCompose(!ui.composeOpen) },
+        el('h3', {}, `Reply to ${first}`),
+        el('span', { class: 'compose-sub muted small' }, hasDraft ? 'Draft ready' : busy ? 'Writing…' : 'No draft yet')),
+      saveState,
+      el('button', { type: 'button', class: 'compose-btn', id: 'compose-big', title: ui.composeBig ? 'Make smaller' : 'Make bigger', 'aria-label': ui.composeBig ? 'Make the reply window smaller' : 'Make the reply window bigger', onclick: () => setCompose(true, !ui.composeBig) }, ui.composeBig ? '⤡' : '⤢'),
+      el('button', { type: 'button', class: 'compose-btn', id: 'compose-min', title: ui.composeOpen ? 'Minimize' : 'Open', 'aria-label': ui.composeOpen ? 'Minimize the reply window' : 'Open the reply window', onclick: () => setCompose(!ui.composeOpen) }, ui.composeOpen ? '–' : '⌃'))
+    : el('div', { class: 'draft-head' }, el('h3', {}, 'Draft reply'), saveState)];
   if (hasDraft) {
     const text = el('textarea', { id: 'draft-text', rows: '7', 'aria-label': 'Draft reply text', spellcheck: 'true', disabled: busy || undefined });
     text.value = ui.edits.get(v.id) ?? item.draftText ?? '';
@@ -1052,6 +1070,18 @@ function renderDraft() {
 }
 
 // ---------- @ tags and free times ----------
+
+// The reply window in the full view: open or small, and normal or big. It keeps its state as you
+// move between emails.
+function setCompose(open, big = ui.composeBig) {
+  ui.composeOpen = !!open;
+  ui.composeBig = !!big && !!open;
+  if (!ui.view || !refs.compose) return;
+  renderDraft();
+  refs.compose.className = `compose${ui.composeOpen ? '' : ' min'}${ui.composeBig ? ' big' : ''}`;
+  if (ui.composeOpen) ($('#draft-text') || $('#ask-morrow'))?.focus({ preventScroll: true });
+  else $('#compose-toggle')?.focus({ preventScroll: true });
+}
 
 const timesIcon = () => {
   const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
@@ -1438,6 +1468,12 @@ document.addEventListener('keydown', (e) => {
       closePop();
       return $('#snooze-btn')?.focus();
     }
+    // Esc in the reply window makes it small first, and keeps what you typed.
+    if (ui.view && ui.composeOpen && t.closest?.('#compose')) {
+      e.preventDefault();
+      stashEdit();
+      return setCompose(false);
+    }
     if (ui.view) {
       e.preventDefault();
       stashEdit();
@@ -1473,7 +1509,8 @@ document.addEventListener('keydown', (e) => {
       toggleSnooze(ui.view.id);
     } else if (e.key === 'r') {
       e.preventDefault();
-      $('#ask-morrow')?.focus();
+      if (FULL) setCompose(true);
+      else $('#ask-morrow')?.focus();
     }
     return;
   }
