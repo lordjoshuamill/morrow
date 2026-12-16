@@ -1,4 +1,5 @@
-// The tray flyout: what needs you next, and a way into Morrow. It reads the same storage as the app.
+// The tray flyout: what needs you next, a way into Morrow, and the whole menu, Quit included.
+// Left and right click both open it, so there's only ever one pop-up. It reads the same storage as the app.
 import { updateText, runUpdateAction } from '../../src/lib/updatetext.js';
 
 const $ = (s) => document.querySelector(s);
@@ -41,7 +42,15 @@ async function render() {
   $('#listLabel').hidden = !next.length;
   $('#empty').hidden = !!next.length || !settings.account;
   $('#review').disabled = !next.length;
+  const p = $('#pause');
+  p.setAttribute('aria-pressed', String(!!settings.paused));
+  p.title = settings.paused ? 'Resume sorting' : 'Pause sorting';
+  p.setAttribute('aria-label', p.title);
+  p.innerHTML = settings.paused ? PLAY : PAUSE;
+  $('#sortNow').disabled = !settings.account || !!settings.paused;
 }
+const PAUSE = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6v12M15 6v12"/></svg>';
+const PLAY = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.5v13l10-6.5z"/></svg>';
 
 // Shows a found update: Download, its progress, then Restart to Update.
 async function showUpdate(u) {
@@ -57,13 +66,28 @@ async function showUpdate(u) {
   $('#updateBtn').textContent = t.label || '';
   $('#updateBtn').onclick = () => runUpdateAction(t.action);
 }
-morrowDesktop.onUpdate(showUpdate);
-morrowDesktop.onShown(() => showUpdate());
+
+// The menu: Check for updates says what it found, right in its own row.
+async function showCheck(u) {
+  u ||= await morrowDesktop.updateInfo();
+  const s = u?.status;
+  $('#checkText').textContent = s === 'checking' ? 'Checking for updates…' : s === 'latest' ? 'Morrow is up to date' : s === 'error' ? 'Couldn’t check. Try again' : 'Check for updates';
+  $('#checkUpdates').disabled = s === 'checking';
+}
+morrowDesktop.onUpdate((u) => { showUpdate(u); showCheck(u); });
+morrowDesktop.onShown(() => { showUpdate(); showCheck(); morrowDesktop.loginItem().then((on) => { $('#loginItem').checked = !!on; }); });
 showUpdate();
 
 $('#review').onclick = () => morrowDesktop.open('#review');
 $('#open').onclick = () => morrowDesktop.open('');
-$('#more').onclick = () => morrowDesktop.menu();
+$('#settings').onclick = () => morrowDesktop.open('#settings');
+$('#checkUpdates').onclick = () => morrowDesktop.checkUpdates().then(() => showCheck());
+$('#loginItem').onchange = (e) => morrowDesktop.setLoginItem(e.target.checked);
+$('#quit').onclick = () => morrowDesktop.quit();
+$('#sortNow').onclick = () => morrowDesktop.sortNow();
+$('#pause').onclick = () => morrowDesktop.setPaused($('#pause').getAttribute('aria-pressed') !== 'true');
+morrowDesktop.loginItem().then((on) => { $('#loginItem').checked = !!on; });
+showCheck();
 addEventListener('keydown', (e) => { if (e.key === 'Escape') morrowDesktop.hide(); });
 chrome.storage.onChanged.addListener((changes, area) => { if (area === 'local' && (changes.state || changes.settings)) render(); });
 morrowDesktop.onShown(render);

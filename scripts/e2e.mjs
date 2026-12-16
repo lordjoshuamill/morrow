@@ -741,6 +741,31 @@ const checks = {
   'state saved': state.processed.length >= 5 && state.items.length >= 5 && !!state.waiting.t3,
   'no page errors': errors.length === 0,
 };
+// All mail: the newest inbox mail in time order, with mail Morrow hasn't sorted, which can be given a status.
+store.push({ id: 'mz1', threadId: 'tz1', labelIds: ['INBOX', 'UNREAD'], internalDate: String(Date.now() + 60_000), snippet: 'Fresh off the press',
+  payload: { mimeType: 'text/plain', headers: [{ name: 'From', value: 'Rita <rita@friends.example>' }, { name: 'To', value: 'Me <me@example.com>' }, { name: 'Subject', value: 'Brand new and unsorted' }], body: { data: b64('Fresh off the press') } } });
+const fullPage = await ctx.newPage();
+await fullPage.setViewportSize({ width: 1280, height: 860 });
+await fullPage.goto(`chrome-extension://${new URL(sw.url()).host}/panel.html?view=full`);
+await fullPage.waitForSelector('#cat-everything');
+await fullPage.click('#cat-everything');
+await fullPage.waitForSelector('#main [data-id="mz1"]', { timeout: 10000 }).catch(() => {});
+const allMail = await fullPage.evaluate(() => {
+  const rows = [...document.querySelectorAll('#main .group li')];
+  return { first: rows[0]?.querySelector('[data-id]')?.dataset.id, unsortedTag: rows[0]?.querySelector('.tag.unsorted')?.textContent || '', statusTags: document.querySelectorAll('#main .tag.st').length, title: document.querySelector('#main .group-name')?.textContent };
+});
+await fullPage.click('#main [data-id="mz1"]');
+await fullPage.waitForSelector('#move-btn');
+const unsortedReader = await fullPage.evaluate(() => ({ chip: document.querySelector('.detail-meta .chip-label')?.textContent || '', compose: !!document.querySelector('#compose') }));
+await fullPage.click('#move-btn');
+await fullPage.keyboard.press('2');
+await fullPage.waitForFunction(() => document.querySelector('.detail-meta .chip-label')?.textContent === 'To do', null, { timeout: 10000 }).catch(() => {});
+const adopted = { item: await sw.evaluate(() => chrome.storage.local.get('state').then((s) => s.state.items.find((i) => i.id === 'mz1'))), labels: [...store.find((m) => m.id === 'mz1').labelIds] };
+await fullPage.close();
+checks['all mail: newest first, unsorted mail shows and can be given a status'] = allMail.title === 'Newest' && allMail.first === 'mz1' && allMail.unsortedTag === 'Not sorted yet' && allMail.statusTags > 0
+  && unsortedReader.chip === 'Not sorted yet' && !unsortedReader.compose && adopted.item?.status === 'todo' && adopted.labels.length > 2;
+if (!checks['all mail: newest first, unsorted mail shows and can be given a status']) console.log('ALLMAIL', JSON.stringify({ allMail, unsortedReader, adopted }));
+
 // Several accounts: adding a second keeps the first one's mail aside, and switching brings it back.
 const itemsBefore = (await sw.evaluate(() => chrome.storage.local.get('state').then((s) => s.state?.items?.length || 0)));
 profileEmail = 'work@example.com';

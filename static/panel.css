@@ -881,3 +881,25 @@ details.group > summary:focus-visible h2 { box-shadow: 0 0 0 3px var(--accent-so
 .full.in-settings .set-ic { background: none !important; color: var(--text-2); }
 .full.in-settings .mb.on .set-ic { color: var(--text); }
 .full.in-settings .rail:focus-within .mb.on, .full.in-settings .mb.on { background: var(--fill-2); color: var(--text); }
+/* These redraw with every check, so an entrance animation on them would replay as a blink. */
+.mb-rows, .setup-card { animation: none; }
+
+/* The Morrow menu under the logo. */
+.full .brand { cursor: pointer; padding: 4px 4px 4px 4px; margin: -4px 0 -4px -4px; border-radius: 8px; flex-shrink: 0; }
+.full .brand:hover { background: var(--fill); }
+.full .brand::after { content: ""; flex: none; width: 5px; height: 5px; margin: 0 2px 0 4px; border-right: 1.5px solid var(--text-3); border-bottom: 1.5px solid var(--text-3); transform: rotate(45deg) translateY(-2px); }
+.full .rail .top { position: relative; }
+.app-menu { top: 44px; left: 0; width: 216px; z-index: 30; }
+.app-menu hr { border: 0; height: 0.5px; background: var(--hair); margin: 4px 6px; }
+.menu-item .pop-label { display: inline-flex; align-items: center; gap: 10px; }
+.mi-ic { display: inline-grid; place-items: center; width: 16px; height: 16px; color: var(--text-2); }
+.mi-ic svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.menu-item.danger:hover:not(:disabled), .menu-item.danger:focus-visible { background: var(--red-soft); color: var(--red); }
+.menu-item.danger:hover .mi-ic { color: var(--red); }
+.pop-item:disabled { opacity: .45; }
+html.desktop body.full .top .brand { -webkit-app-region: no-drag; }
+
+/* All mail: each email says where Morrow put it, or that it hasn't sorted it yet. */
+.item-tags .tag.st { display: inline-flex; align-items: center; gap: 5px; }
+.item-tags .tag.st .dot { width: 6px; height: 6px; border-radius: 50%; }
+.item-tags .tag.unsorted, .chip-label.unsorted { color: var(--text-3); border-style: dashed; }

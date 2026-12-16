@@ -9,23 +9,33 @@
 <body>
   <div class="fly" role="dialog" aria-label="Morrow">
     <header>
-      <img src="icons/icon128.png" width="32" height="32" alt="" />
+      <img src="icons/icon128.png" width="30" height="30" alt="" />
       <div class="t"><b>Morrow</b><small id="line">Loading…</small></div>
-      <button type="button" class="more" id="more" aria-label="More">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1.8" /><circle cx="12" cy="12" r="1.8" /><circle cx="19" cy="12" r="1.8" /></svg>
+      <button type="button" class="ib" id="sortNow" title="Sort new mail now" aria-label="Sort new mail now">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 5.7" /><path d="M20 5v6h-6" /></svg>
+      </button>
+      <button type="button" class="ib" id="pause" title="Pause sorting" aria-label="Pause sorting" aria-pressed="false">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6v12M15 6v12" /></svg>
       </button>
     </header>
     <div class="update" id="update" hidden>
       <div class="t"><b id="updateTitle"></b><small id="updateDetail"></small><span class="bar" id="updateBar" hidden><i></i></span></div>
       <button type="button" class="primary" id="updateBtn" hidden></button>
     </div>
-    <div class="label" id="listLabel">UP NEXT</div>
+    <div class="label" id="listLabel">Up next</div>
     <div class="group" id="list"></div>
     <p class="empty" id="empty" hidden>Nothing needs you right now.</p>
     <footer>
       <button type="button" class="primary" id="review">Start review</button>
       <button type="button" id="open">Open Morrow</button>
     </footer>
+    <nav class="menu" aria-label="Morrow menu">
+      <button type="button" class="mi" id="settings"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3" /><path d="M12 2v3M12 19v3M4.2 4.2l2.1 2.1M17.7 17.7l2.1 2.1M2 12h3M19 12h3M4.2 19.8l2.1-2.1M17.7 6.3l2.1-2.1" /></svg><span>Settings</span><kbd>,</kbd></button>
+      <button type="button" class="mi" id="checkUpdates"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11" /><path d="m7 10 5 5 5-5" /><path d="M5 20h14" /></svg><span id="checkText">Check for updates</span></button>
+      <label class="mi"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="13" rx="2" /><path d="M8 21h8M12 17v4" /></svg><span>Start with Windows</span><input type="checkbox" id="loginItem" /></label>
+      <hr />
+      <button type="button" class="mi quit" id="quit"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v9" /><path d="M6.3 7.3a8 8 0 1 0 11.4 0" /></svg><span>Quit Morrow</span></button>
+    </nav>
   </div>
   <script type="module" src="tray.js"></script>
 </body>

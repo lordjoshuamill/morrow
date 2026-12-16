@@ -1,7 +1,9 @@
 import { withDraftCheck } from './lib/draftcheck.js';
 import { openApp } from './lib/app.js';
-import { withDefaults, MODELS, aiReady, clientIdOf, checkMinutes } from './lib/settings.js';
-import { runCycle, freshState } from './lib/run.js';
+import { withDefaults, MODELS, aiReady, clientIdOf, checkMinutes, STATUSES } from './lib/settings.js';
+import { runCycle, freshState, restoreFromLabels, upsertItem, makeItem } from './lib/run.js';
+import { parseMessage } from './lib/mime.js';
+import { relabel, statusLabelName } from './lib/labels.js';
 import { startImport, importStep } from './lib/importer.js';
 import { redraft, draftReply, saveDraft, learnStyle } from './lib/drafts.js';
 import { readEmail, markOpened, setStatus, archive, unarchive, markDone, summarize, ask, removeDraft } from './lib/inbox.js';
@@ -384,6 +386,15 @@ function sortNow() {
         await local.set({ settings: { ...(await getSettings()), aliases: settings.aliases } });
       }
       await wakeNow(state);
+      if (!state.restoredLabels) {
+        // Once: bring back recent emails that sorting older mail pushed out of the list.
+        const back = await restoreFromLabels({ gmail: makeGmail(), settings, state }).catch((e) => { log.warn(`Restoring sorted mail failed: ${e.message || e}`); return -1; });
+        if (back >= 0) {
+          state.restoredLabels = Date.now();
+          await setState(state);
+          if (back) log.info(`Brought back ${back} sorted emails`);
+        }
+      }
       const started = Date.now();
       const out = await runCycle({ gmail: makeGmail(), decide: makeDecider(settings), settings, state, myEmail: myEmailOf(settings), onProgress: saver, shouldStop: async () => !settings.paused && (await isPaused()) });
       state = out.state;
@@ -582,6 +593,44 @@ async function openEmail(id) {
   return { ok: true, email };
 }
 
+// The newest mail in the inbox, sorted or not, for All mail. Kept for a minute and a half so
+// switching categories doesn't ask Gmail again.
+let recentCache = { key: '', at: 0, rows: [] };
+async function recentInbox(force = false) {
+  const settings = await getSettings();
+  if (!settings.account) return { ok: false, error: 'Connect Gmail in Settings' };
+  const key = settings.account;
+  if (!force && recentCache.key === key && Date.now() - recentCache.at < 90_000) return { ok: true, rows: recentCache.rows };
+  const gmail = makeGmail();
+  const ids = await gmail.listMessageIds('', 40, { labelIds: ['INBOX'] });
+  const rows = [];
+  for (const { id } of ids) {
+    try {
+      const e = parseMessage(await gmail.getMessage(id, 'metadata'));
+      rows.push({ id: e.id, threadId: e.threadId, from: e.fromName, fromEmail: e.fromEmail, subject: e.subject, summary: (e.snippet || '').slice(0, 140), date: e.internalDate, unread: e.labelIds.includes('UNREAD') });
+    } catch { /* One email that can't be read shouldn't hide the rest. */ }
+  }
+  recentCache = { key, at: Date.now(), rows };
+  return { ok: true, rows };
+}
+
+// Give an email Morrow hasn't sorted a status the user picked, as if Morrow had sorted it.
+async function adoptEmail(id, status) {
+  return exclusive(async () => {
+    const settings = await getSettings();
+    if (!STATUSES.includes(status)) return { ok: false, error: 'Unknown status' };
+    const gmail = makeGmail();
+    const state = await getState();
+    const e = parseMessage(await gmail.getMessage(id, 'metadata'));
+    await relabel(gmail, state, 'message', id, [statusLabelName(settings, status)]);
+    const item = upsertItem(state, makeItem(e, { status, summary: '' }, Date.now(), { byHand: true }));
+    if (!state.processed.includes(id)) state.processed.push(id);
+    await setState(state);
+    log.info('Sorted one email by hand');
+    return { ok: true, item };
+  });
+}
+
 async function digest() {
   const state = await getState();
   const since = Date.now() - 24 * 3600 * 1000;
@@ -705,6 +754,10 @@ chrome.runtime.onMessage.addListener((msg, _sender, reply) => {
         return panelDraft(redraft, { id: msg.id, instruction: String(msg.instruction || '').slice(0, 500), previous: typeof msg.previous === 'string' ? msg.previous : undefined });
       case 'draftReply':
         return panelDraft(draftReply, { id: msg.id });
+      case 'recentInbox':
+        return recentInbox(!!msg.force);
+      case 'adopt':
+        return adoptEmail(String(msg.id || ''), msg.status);
       case 'openEmail':
         return openEmail(String(msg.id || ''));
       case 'saveDraft':

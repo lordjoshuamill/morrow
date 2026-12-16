@@ -4,7 +4,7 @@ import { parseMessage } from './mime.js';
 import { matchRule, ruleDecision } from './rules.js';
 import { buildReplyRaw } from './reply.js';
 import { GmailAuthError } from './gmail.js';
-import { relabel, statusLabelName } from './labels.js';
+import { relabel, statusLabelName, labelId } from './labels.js';
 import { usesCap } from './settings.js';
 import { manualDrafts, followUps } from './threads.js';
 import { automatedDecision } from './automated.js';
@@ -16,7 +16,7 @@ export const DAY = 24 * 3600 * 1000;
 // Older mail is labeled but never drafted: a reply that late would read oddly.
 export const DRAFT_MAX_AGE = 7 * DAY;
 const KEEP_IDS = 6000;
-const KEEP_ITEMS = 400;
+export const KEEP_ITEMS = 600;
 const KEEP_THREADS = 2000;
 const MAX_ATTEMPTS = 2;
 
@@ -214,9 +214,25 @@ export async function sortOne(ctx, id, { onError } = {}) {
   }
 }
 
+// The emails Morrow keeps on this computer: everything that still needs you, then the newest.
+// Sorting older mail adds old emails one by one, so trimming by the order they arrived in
+// would push the newest mail out of the list.
+const whenOf = (i) => i.date || i.at || 0;
+const stillOpen = (i) => !i.archived && !i.done && ['needs_reply', 'todo'].includes(i.status);
+export function keepItems(items, max = KEEP_ITEMS) {
+  const sorted = [...items].sort((a, b) => whenOf(b) - whenOf(a));
+  if (sorted.length <= max) return sorted;
+  const keep = new Set(sorted.filter(stillOpen).slice(0, max));
+  for (const i of sorted) {
+    if (keep.size >= max) break;
+    keep.add(i);
+  }
+  return sorted.filter((i) => keep.has(i));
+}
+
 export function tidy(state) {
   state.processed = state.processed.slice(-KEEP_IDS);
-  state.items = state.items.slice(0, KEEP_ITEMS);
+  state.items = keepItems(state.items);
   state.replyHandled = state.replyHandled.slice(-KEEP_THREADS);
   state.drafted = trimMap(state.drafted, KEEP_THREADS, () => 0);
   state.followedUp = trimMap(state.followedUp, KEEP_THREADS);
@@ -282,4 +298,31 @@ export async function runCycle({ gmail, decide, settings, state, now = Date.now(
     capReached: space === 0 || fresh.length > space,
     paused,
   };
+}
+
+// Brings back recent emails Morrow sorted but no longer lists. Before 0.25.1, sorting older mail
+// could push the newest emails out of the list; their status labels are still on them in Gmail,
+// so they come back from the labels alone, without asking the AI again.
+export async function restoreFromLabels({ gmail, settings, state, now = Date.now(), days = 21, perStatus = 150 }) {
+  const have = new Set(state.items.map((i) => i.id));
+  let added = 0;
+  for (const status of ['needs_reply', 'todo', 'fyi', 'promotion']) {
+    const name = statusLabelName(settings, status);
+    if (!name) continue;
+    const label = await labelId(gmail, state, name, false, false).catch(() => '');
+    if (!label) continue;
+    const ids = await gmail.listMessageIds(`newer_than:${days}d`, perStatus, { labelIds: [label] }).catch(() => []);
+    for (const { id } of ids) {
+      if (have.has(id)) continue;
+      const msg = await gmail.getMessage(id, 'metadata').catch(() => null);
+      if (!msg) continue;
+      const email = parseMessage(msg);
+      if (!(email.labelIds || []).includes('INBOX')) continue;
+      upsertItem(state, makeItem(email, { status }, now, { restored: true }));
+      have.add(id);
+      added += 1;
+    }
+  }
+  state.items = keepItems(state.items);
+  return added;
 }
