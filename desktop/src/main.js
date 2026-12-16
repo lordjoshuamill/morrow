@@ -7,8 +7,8 @@ import { pathToFileURL, fileURLToPath } from 'node:url';
 import { makeChrome, deliver } from './chrome-main.js';
 import { makeAuth, readClientFile } from './oauth.js';
 import { offscreen } from './offscreen.js';
-import { makeUpdater, swapScript } from './update.js';
-import { spawn } from 'node:child_process';
+import electronUpdater from 'electron-updater';
+const { autoUpdater } = electronUpdater;
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.join(here, 'app');
@@ -72,22 +72,23 @@ async function getClient(interactive) {
 }
 const auth = makeAuth({ client: getClient, store: tokenStore, openExternal: (u) => shell.openExternal(u) });
 
-const updater = makeUpdater({
-  current: app.getVersion(),
-  save: async (version, buf) => { const f = userFile(path.join('updates', `app-${version}.asar`)); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, buf); return f; },
-  onReady: (u) => { toFrames('morrow:update', { version: u.version, notes: u.notes }); refreshTray(); },
-  log: (m) => console.log(m),
+// Updates: the installer's own updater checks the public morrow-releases repo, downloads a newer
+// installer in the background and checks it, then the tray offers Restart to Update.
+let ready = null;
+autoUpdater.autoDownload = true;
+autoUpdater.autoInstallOnAppQuit = true;
+autoUpdater.logger = { info: () => {}, warn: (m) => console.warn(String(m)), error: (m) => console.warn(String(m)), debug: () => {} };
+autoUpdater.on('update-downloaded', (info) => {
+  const notes = typeof info.releaseNotes === 'string' ? info.releaseNotes.replace(/<[^>]+>/g, '').trim().slice(0, 600) : '';
+  ready = { version: info.version, notes };
+  toFrames('morrow:update', ready);
 });
+const updater = { ready: () => ready, check: () => autoUpdater.checkForUpdates().catch((e) => console.warn(`Update check failed: ${e.message}`)) };
 
-// Quit, swap in the new version and open again. Only for the packed app on Windows.
 function restartToUpdate() {
-  const u = updater.ready();
-  if (!u || process.platform !== 'win32' || !app.isPackaged) return;
-  const to = path.join(process.resourcesPath, 'app.asar');
-  const script = swapScript({ pid: process.pid, from: u.path, to, exe: process.execPath });
-  spawn('powershell.exe', ['-NoProfile', '-WindowStyle', 'Hidden', '-Command', script], { detached: true, stdio: 'ignore', windowsHide: true }).unref();
+  if (!ready) return;
   quitting = true;
-  app.quit();
+  autoUpdater.quitAndInstall(true, true);
 }
 
 // Send to every page and every frame in it, so Settings in its frame hears storage changes too.

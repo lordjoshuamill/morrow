@@ -1,0 +1,32 @@
+# Builds Morrow-Setup.exe on Windows, since the installer has to be made on Windows itself.
+# The installer and its update files are kept as a build artifact; publishing to morrow-releases is a separate step.
+name: Windows installer
+on:
+  push:
+    paths: ['desktop/**', 'src/**', 'static/**', '.github/workflows/windows.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci
+      - run: npm ci
+        working-directory: desktop
+      - run: node build.mjs
+        working-directory: desktop
+      - run: npx electron-builder --win --x64 --config builder.json --publish never
+        working-directory: desktop
+      - uses: actions/upload-artifact@v4
+        with:
+          name: morrow-windows
+          path: |
+            desktop/release/*.exe
+            desktop/release/*.blockmap
+            desktop/release/latest.yml
+          retention-days: 14

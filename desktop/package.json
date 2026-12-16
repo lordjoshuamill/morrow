@@ -4,12 +4,14 @@
   "type": "module",
   "scripts": {
     "build": "node build.mjs",
-    "dist": "node build.mjs && node package-win.mjs",
+    "dist": "node build.mjs && electron-builder --win --x64 --config builder.json --publish never",
     "test": "node --test test/*.test.mjs && node build.mjs --dev && xvfb-run -a node test/smoke.mjs"
   },
   "devDependencies": {
     "electron": "^38.8.6",
-    "electron-builder": "^26.18.0",
-    "resedit": "^2.0.3"
+    "electron-builder": "^26.18.0"
+  },
+  "dependencies": {
+    "electron-updater": "^6.8.11"
   }
 }
