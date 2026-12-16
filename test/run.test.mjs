@@ -210,3 +210,16 @@ test('a thread with a draft Morrow cannot find writes no second one', async () =
   assert.equal(gmail.calls.drafts.length, 0);
   assert.equal(state.items.find((i) => i.id === '1').draftId, '');
 });
+
+test('no draft for an email the user already answered, even when sorted again from scratch', async () => {
+  const gmail = fakeGmail([
+    mail('1', { subject: 'Can you see the drive?', threadId: 'T', date: NOW - 7200e3 }),
+    mail('2', { from: 'Me <me@x.com>', subject: 'Re: Can you see the drive?', threadId: 'T', labels: ['SENT'], date: NOW - 3600e3 }),
+  ]);
+  // Each fresh install sorts the inbox again with empty state; none of them drafts.
+  for (let i = 0; i < 3; i++) {
+    const { state } = await run(gmail, async () => reply('Yes, I can see it.'));
+    assert.equal(state.items.find((x) => x.id === '1')?.draftId || '', '');
+  }
+  assert.equal(gmail.calls.drafts.length, 0);
+});

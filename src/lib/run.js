@@ -90,13 +90,17 @@ export async function createReply(gmail, email, body, to = email.from) {
 
 const isDraftMessage = (m) => (m.labelIds || []).includes('DRAFT');
 
-// One draft per thread. Before writing a reply, look in Gmail first: the user, or another copy of
+// One draft per thread, and none once the user has answered. Before writing a reply, look in Gmail first: the user, or another copy of
 // Morrow on the same Gmail (the Chrome extension and the Windows app, say), may have left one.
 // Morrow's own unedited draft for an earlier email in the thread is rewritten for the newest one.
 // Returns { draftId, draftText }, with an empty draftId when a draft is there that Morrow can't use.
 export async function placeReply(gmail, state, email, body) {
   const thread = await Promise.resolve().then(() => gmail.getThread(email.threadId, 'minimal')).catch(() => null);
-  if (!(thread?.messages || []).some(isDraftMessage)) return { draftId: await createReply(gmail, email, body), draftText: body };
+  const messages = thread?.messages || [];
+  // Already answered: the user wrote in the thread after this email, so it needs no draft.
+  const after = (m) => Number(m.internalDate || 0) > Number(email.internalDate || 0);
+  if (messages.some((m) => !isDraftMessage(m) && after(m) && (m.labelIds || []).includes('SENT'))) return { draftId: '', draftText: '', answered: true };
+  if (!messages.some(isDraftMessage)) return { draftId: await createReply(gmail, email, body), draftText: body };
   const ownId = state.drafted[email.threadId];
   const owner = ownId ? state.items.find((i) => i.draftId === ownId) : null;
   const handOver = (draftId, draftText) => {
