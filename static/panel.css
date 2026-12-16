@@ -825,3 +825,37 @@ body.in-review .toast { bottom: 84px; }
   .seg.on, .seg.on:hover:not(:disabled) { background: var(--card-2); box-shadow: inset 0 0 0 0.5px var(--hair); }
   button.primary, .button.primary { box-shadow: inset 0 1px 0 rgba(255,255,255,.12); }
 }
+
+/* 0.24: components after Linear. The list and the email sit on one inset canvas beside the
+   sidebar, sections are quiet bars you can fold, pills have hairline edges, and menus show
+   the key for each line. */
+:root { --rail-bg: #ececef; --canvas-edge: var(--hair); }
+@media (prefers-color-scheme: dark) { :root { --rail-bg: #0b0b0d; } }
+@media (min-width: 881px) {
+  body.full { background: var(--rail-bg); }
+  .full .rail { background: var(--rail-bg); border-right: 0; }
+  .full .rail .rail-foot { background: var(--rail-bg); }
+  .full #overview { margin: 8px 0; border: 0.5px solid var(--canvas-edge); border-radius: 12px 0 0 12px; background: var(--bg); }
+  .full .reader { margin: 8px 8px 8px 0; border: 0.5px solid var(--canvas-edge); border-left: 0; border-radius: 0 12px 12px 0; }
+  .full .settings-host { height: calc(100vh - 16px); margin: 8px 8px 8px 0; border: 0.5px solid var(--canvas-edge); border-radius: 12px; overflow: hidden; background: var(--bg); }
+}
+@media (min-width: 881px) and (prefers-color-scheme: light) { .full .reader { background: var(--bg); } }
+
+.group h2 { text-transform: none; letter-spacing: -0.005em; font-size: 12.5px; color: var(--text); gap: 8px; justify-content: flex-start; padding: 7px 10px; margin: 0 0 6px; border-radius: 8px; background: var(--fill); }
+.group h2 .num { margin-left: 2px; color: var(--text-3); }
+.group-dot { width: 8px; height: 8px; border-radius: 50%; flex: none; background: var(--text-3); }
+details.group > summary h2::before { order: 3; margin: 0 2px 0 auto; opacity: 0; transition: transform .2s var(--spring), opacity .15s; }
+details.group > summary:hover h2::before, details.group:not([open]) > summary h2::before { opacity: .6; }
+details.group > summary h2 .num { margin-left: 2px; }
+details.group:not([open]) { margin-bottom: -6px; }
+details.group > summary:focus-visible h2 { box-shadow: 0 0 0 3px var(--accent-soft); }
+
+.tag, .chip-label { background: transparent; box-shadow: inset 0 0 0 0.5px var(--line-strong); }
+.chip-label.urgent { box-shadow: none; }
+
+.pop { border-radius: 11px; padding: 5px; box-shadow: var(--shadow), inset 0 0 0 0.5px var(--hair); }
+.pop-item { height: 30px; border-radius: 6px; font-size: 13px; }
+.pop-item:hover:not(:disabled), .pop-item:focus-visible { background: var(--fill-2); color: var(--text); }
+.pop-item:hover .muted, .pop-item:focus-visible .muted { color: var(--text-2); }
+.pop-item kbd { font: 500 10.5px/1 var(--font); min-width: 18px; padding: 3px 5px; border-radius: 4px; text-align: center; color: var(--text-3); box-shadow: inset 0 0 0 0.5px var(--line-strong); }
+.pop-title { text-transform: none; letter-spacing: 0; font-size: 11.5px; font-weight: 500; }
