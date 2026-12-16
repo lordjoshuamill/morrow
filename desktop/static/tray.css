@@ -31,3 +31,6 @@ header img { border-radius: 7px; }
 .empty { text-align: center; color: var(--text-2); font-size: 13px; padding: 18px 0 8px; }
 footer { display: flex; gap: 8px; }
 footer button { flex: 1; }
+.update { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-radius: 10px; background: var(--accent-soft); }
+.update[hidden] { display: none; }
+.update b { font-size: 13px; }

@@ -7,6 +7,8 @@ import { pathToFileURL, fileURLToPath } from 'node:url';
 import { makeChrome, deliver } from './chrome-main.js';
 import { makeAuth, readClientFile } from './oauth.js';
 import { offscreen } from './offscreen.js';
+import { makeUpdater, swapScript } from './update.js';
+import { spawn } from 'node:child_process';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.join(here, 'app');
@@ -69,6 +71,24 @@ async function getClient(interactive) {
   return c;
 }
 const auth = makeAuth({ client: getClient, store: tokenStore, openExternal: (u) => shell.openExternal(u) });
+
+const updater = makeUpdater({
+  current: app.getVersion(),
+  save: async (version, buf) => { const f = userFile(path.join('updates', `app-${version}.asar`)); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, buf); return f; },
+  onReady: (u) => { toFrames('morrow:update', { version: u.version, notes: u.notes }); refreshTray(); },
+  log: (m) => console.log(m),
+});
+
+// Quit, swap in the new version and open again. Only for the packed app on Windows.
+function restartToUpdate() {
+  const u = updater.ready();
+  if (!u || process.platform !== 'win32' || !app.isPackaged) return;
+  const to = path.join(process.resourcesPath, 'app.asar');
+  const script = swapScript({ pid: process.pid, from: u.path, to, exe: process.execPath });
+  spawn('powershell.exe', ['-NoProfile', '-WindowStyle', 'Hidden', '-Command', script], { detached: true, stdio: 'ignore', windowsHide: true }).unref();
+  quitting = true;
+  app.quit();
+}
 
 // Send to every page and every frame in it, so Settings in its frame hears storage changes too.
 function toFrames(channel, payload) {
@@ -168,8 +188,10 @@ async function trayMenu() {
   const state = (await chrome.storage.local.get('state')).state || {};
   const need = (state.items || []).filter((i) => !i.archived && !i.done && ['needs_reply', 'todo'].includes(i.status)).length;
   const status = !s.account ? 'Not connected to Gmail' : s.paused ? 'Sorting is paused' : `Morrow is sorting · ${need} need you`;
+  const up = updater.ready();
   return Menu.buildFromTemplate([
     { label: status, enabled: false },
+    ...(up ? [{ label: `Restart to Update to ${up.version}`, click: restartToUpdate }] : []),
     { type: 'separator' },
     { label: 'Start Review', click: () => openApp('#box=needs_reply') },
     { label: 'Open Morrow', click: () => showMain() },
@@ -203,6 +225,8 @@ function ipc() {
   ipcMain.handle('morrow:desktop', async (_e, { op, hash, url }) => {
     if (op === 'open') { flyout?.hide(); openApp(hash || ''); }
     else if (op === 'hideFlyout') flyout?.hide();
+    else if (op === 'update') restartToUpdate();
+    else if (op === 'updateInfo') { const u = updater.ready(); return u ? { version: u.version, notes: u.notes } : null; }
     else if (op === 'menu') tray.popUpContextMenu(await trayMenu());
     else if (op === 'loginItem') return app.getLoginItemSettings().openAtLogin;
     else if (op === 'external' && /^https:\/\//.test(String(url || ''))) shell.openExternal(url);
@@ -232,4 +256,8 @@ app.whenReady().then(async () => {
   if (first) chrome.runtime.onInstalled.dispatch({ reason: 'install' });
   else chrome.runtime.onStartup.dispatch();
   if (!hidden && !first) showMain();
+  if (app.isPackaged) {
+    setTimeout(() => updater.check(), 60 * 1000);
+    setInterval(() => updater.check(), 6 * 3600 * 1000);
+  }
 });

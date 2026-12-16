@@ -2,7 +2,7 @@
 // Pages get no Node access: only these calls, and only to Morrow's own main process.
 const { contextBridge, ipcRenderer, webFrame } = require('electron');
 
-const CHANNELS = ['morrow:message', 'morrow:storage-changed', 'morrow:badge', 'morrow:shown'];
+const CHANNELS = ['morrow:message', 'morrow:storage-changed', 'morrow:badge', 'morrow:shown', 'morrow:update'];
 const sync = ipcRenderer.sendSync('morrow:sync');
 
 // The bridge passes plain data only. Listeners live in the page's own world (below), so a listener
@@ -32,6 +32,8 @@ function install() {
   const onChanged = event();
   const badge = event();
   const shown = event();
+  const update = event();
+  b.on('morrow:update', (u) => { update.fire(u); });
   b.on('morrow:message', (msg) => { onMessage.fire(msg, {}, () => {}); });
   b.on('morrow:storage-changed', (d) => { onChanged.fire(d.changes, d.area); });
   b.on('morrow:badge', (t) => { badge.fire(t); });
@@ -70,6 +72,9 @@ function install() {
     badge: () => b.sync.badge,
     onBadge: badge.addListener,
     onShown: shown.addListener,
+    onUpdate: update.addListener,
+    updateInfo: () => b.invoke('morrow:desktop', { op: 'updateInfo' }),
+    restartToUpdate: () => b.invoke('morrow:desktop', { op: 'update' }),
   };
 }
 if (contextBridge.executeInMainWorld) contextBridge.executeInMainWorld({ func: install });

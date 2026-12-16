@@ -5,6 +5,7 @@ import { readFileSync, writeFileSync, rmSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import * as ResEdit from 'resedit';
+import { createHash } from 'node:crypto';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const { version } = JSON.parse(readFileSync(path.join(here, 'build', 'package.json'), 'utf8'));
@@ -25,6 +26,13 @@ vi.setStringValues({ lang: 1033, codepage: 1200 }, { ProductName: 'Morrow', File
 vi.outputToResourceEntries(res.entries);
 res.outputResource(exe);
 writeFileSync(exePath, Buffer.from(exe.generate()));
+
+// The update file: just Morrow's own code, with its fingerprint for the release notes.
+const asar = path.join(dir, 'resources', 'app.asar');
+const updateFile = path.join(here, 'release', `app-${version}.asar`);
+writeFileSync(updateFile, readFileSync(asar));
+const sha = createHash('sha256').update(readFileSync(updateFile)).digest('hex');
+writeFileSync(path.join(here, 'release', `app-${version}.sha256`), sha + '\n');
 
 const zip = path.join(here, 'release', `Morrow-Windows-${version}.zip`);
 execSync(`cd "${path.join(here, 'release')}" && rm -rf Morrow && mv win-unpacked Morrow && zip -qr -9 "${zip}" Morrow`);

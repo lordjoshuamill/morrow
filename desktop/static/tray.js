@@ -41,6 +41,16 @@ async function render() {
   $('#review').disabled = !next.length;
 }
 
+async function showUpdate(u) {
+  u ||= await morrowDesktop.updateInfo();
+  $('#update').hidden = !u;
+  if (u) $('#updateTitle').textContent = `Morrow ${u.version} is ready`;
+}
+$('#updateBtn').onclick = () => morrowDesktop.restartToUpdate();
+morrowDesktop.onUpdate(showUpdate);
+morrowDesktop.onShown(() => showUpdate());
+showUpdate();
+
 $('#review').onclick = () => morrowDesktop.open('#box=needs_reply');
 $('#open').onclick = () => morrowDesktop.open('');
 $('#more').onclick = () => morrowDesktop.menu();
