@@ -64,7 +64,7 @@ const QUICK = [
   ['Say no politely', 'Say no politely and kindly.'],
   ['Ask for more time', 'Ask politely for a little more time before giving a full answer.'],
 ];
-const SUGGEST = ['What needs me today?', 'Summarize today', 'Anything about money?'];
+const SUGGEST = ['What needs me today?', 'Archive all promotions', 'Summarize today', 'Anything about money?'];
 
 // What the panel knows. The saved state comes from storage; the rest lives only while the panel is open.
 const ui = {
@@ -1084,15 +1084,77 @@ async function saveDraft() {
 function renderChat() {
   const log = $('#chat-log');
   const all = ui.state.items || [];
-  log.replaceChildren(...ui.chat.map((t) => el('div', { class: 'turn' },
+  // Only a turn that is new slides in; redrawing the chat after an action doesn't replay it.
+  log.replaceChildren(...ui.chat.map((t) => el('div', { class: t.shown ? 'turn still' : 'turn' },
     el('p', { class: 'q' }, ...(t.tags || []).map((x) => el('span', { class: `tag-chip in-q k-${x.kind}` }, el('span', { class: 'tag-at', 'aria-hidden': 'true' }, '@'), el('span', { class: 'tag-text' }, x.label))), t.q),
     t.pending ? el('p', { class: 'muted thinking' }, el('span', { class: 'spin', 'aria-hidden': 'true' }), 'Looking through your inbox…')
       : t.error ? el('p', { class: 'chat-error' }, t.error)
-        : answerView(document, t.a, t.ids.map((id) => all.find((i) => i.id === id)).filter(Boolean), openEmail))));
+        : answerView(document, t.a, t.ids.map((id) => all.find((i) => i.id === id)).filter(Boolean), openEmail),
+    t.action ? actionCard(t, all) : null)));
+  for (const t of ui.chat) if (!t.pending) t.shown = true;
   if (ui.chat.length) log.append(el('button', { type: 'button', class: 'link clear', onclick: () => { ui.chat = []; renderChat(); } }, 'Clear'));
   log.hidden = !ui.chat.length;
   $('#chat-suggest').replaceChildren(...(ui.chat.length ? [] : SUGGEST.map((q) => el('button', { type: 'button', class: 'chip', onclick: () => askInbox(q) }, q))));
   log.scrollTop = log.scrollHeight;
+}
+
+// A command from Ask: Morrow shows what it will do and waits for Confirm. Nothing here sends mail.
+const ACTION_WORDS = {
+  remove_draft: (n) => [`Remove ${plural(n, 'draft')}`, `Removed ${plural(n, 'draft')}`],
+  archive: (n) => [`Archive ${plural(n, 'email')}`, `Archived ${plural(n, 'email')}`],
+  mark_done: (n) => [`Mark ${plural(n, 'email')} done`, `Marked ${plural(n, 'email')} done`],
+  move: (n, s) => [`Move ${plural(n, 'email')} to ${STATUS_NAMES[s] || s}`, `Moved ${plural(n, 'email')} to ${STATUS_NAMES[s] || s}`],
+};
+
+function actionCard(turn, all) {
+  const a = turn.action;
+  const items = a.ids.map((id) => all.find((i) => i.id === id)).filter(Boolean);
+  const [verb] = ACTION_WORDS[a.type](items.length, a.status);
+  const shown = items.slice(0, 6);
+  const list = el('ul', { class: 'act-list' },
+    ...shown.map((i) => el('li', {}, el('span', { class: 'ref-who' }, i.from || 'Unknown sender'), el('span', { class: 'ref-subject' }, i.subject || '(no subject)'))),
+    items.length > shown.length ? el('li', { class: 'muted' }, `and ${items.length - shown.length} more`) : null);
+  const st = a.state || 'ask';
+  let foot;
+  if (st === 'ask') {
+    foot = el('div', { class: 'act-buttons' },
+      el('button', { type: 'button', class: 'primary', onclick: () => runAskAction(turn, false) }, 'Confirm'),
+      el('button', { type: 'button', class: 'link', onclick: () => { a.state = 'cancelled'; renderChat(); } }, 'Cancel'));
+  } else if (st === 'running') {
+    foot = el('p', { class: 'muted thinking' }, el('span', { class: 'spin', 'aria-hidden': 'true' }), 'Working on it…');
+  } else if (st === 'done') {
+    foot = el('div', { class: 'act-buttons' }, el('p', { class: 'act-result' }, a.result),
+      a.type !== 'remove_draft' && a.done ? el('button', { type: 'button', class: 'link', onclick: () => runAskAction(turn, true) }, 'Undo') : null);
+  } else {
+    foot = el('p', { class: st === 'error' ? 'chat-error' : 'muted' }, a.result || 'Cancelled. Nothing changed.');
+  }
+  const note = a.type === 'remove_draft' && st === 'ask' ? el('p', { class: 'muted act-note' }, 'Drafts you edited stay. A removed draft can’t be brought back, but Morrow can write a new one.') : null;
+  const still = a.drawn;
+  a.drawn = true;
+  return el('div', { class: `act-card act-${st}${still ? ' still' : ''}` }, el('p', { class: 'act-title' }, verb), st === 'ask' || st === 'running' ? list : null, note, foot);
+}
+
+async function runAskAction(turn, undo) {
+  const a = turn.action;
+  if (a.state === 'running') return;
+  a.state = 'running';
+  renderChat();
+  const res = await send({ type: 'runAction', undo, action: { type: a.type, ids: a.ids, status: a.status, prev: a.prev } });
+  if (!res?.ok) {
+    a.state = 'error';
+    a.result = res?.error || 'Morrow couldn’t do that. Nothing changed.';
+  } else if (undo) {
+    a.state = 'undone';
+    a.result = 'Undone. Everything is back where it was.';
+  } else {
+    a.state = 'done';
+    a.done = res.done;
+    a.prev = res.prev;
+    const [, past] = ACTION_WORDS[a.type](res.done, a.status);
+    a.result = res.kept ? `${past}. Kept ${plural(res.kept, 'draft')} you edited.` : `${past}.`;
+  }
+  renderChat();
+  await load();
 }
 
 async function askInbox(question) {
@@ -1108,7 +1170,7 @@ async function askInbox(question) {
   renderChat();
   const res = await send({ type: 'ask', question: q, history, ...(tokens.length ? { tags: serializeTokens(tokens) } : {}) });
   turn.pending = false;
-  if (res?.ok) Object.assign(turn, { a: res.answer, ids: res.itemIds || [] });
+  if (res?.ok) Object.assign(turn, { a: res.answer, ids: res.itemIds || [], action: res.action ? { ...res.action, state: 'ask' } : null });
   else turn.error = res?.error || 'Morrow could not answer that';
   renderChat();
 }

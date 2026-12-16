@@ -472,3 +472,16 @@ body.full.in-settings #overview, body.full.in-settings .reader { display: none !
 #pause svg path { stroke-width: 2.2; }
 #pause.on { color: var(--accent); background: var(--accent-soft); }
 #pause.on svg path { fill: currentColor; stroke-linejoin: round; }
+
+/* A command from Ask: what Morrow will do, waiting for Confirm. */
+.act-card { justify-self: start; width: min(100%, 360px); display: grid; gap: 8px; background: var(--card); padding: 11px 13px; border-radius: 14px;
+  box-shadow: inset 0 0 0 0.5px var(--hair), 0 1px 3px rgba(0,0,0,0.06); animation: rise .3s var(--ease) both; }
+.act-title { font-weight: 600; font-size: 13px; }
+.act-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 3px; font-size: 12px; }
+.act-list li { display: grid; grid-template-columns: auto 1fr; gap: 8px; min-width: 0; }
+.act-note { font-size: 12px; }
+.act-buttons { display: flex; align-items: center; gap: 12px; }
+.act-buttons .primary { height: 30px; padding: 0 14px; border-radius: 8px; font-size: 13px; }
+.act-result { font-size: 13px; color: var(--green, #30d158); flex: 1; }
+.act-cancelled, .act-undone { opacity: .75; }
+.turn.still, .act-card.still { animation: none; }
