@@ -536,10 +536,19 @@ function renderDetail() {
   refs.summary = el('section', { class: 'summary-card', 'aria-label': 'Summary' });
   refs.email = el('section', { class: 'email-wrap', 'aria-label': 'Email text', 'aria-busy': 'true' });
   refs.draft = el('section', { class: 'draft', 'aria-label': 'Draft reply' });
+  refs.tools = el('div', { class: 'glass tools', role: 'toolbar', 'aria-label': 'Email actions' });
+  const when = item.date || item.at;
   d.replaceChildren(
     el('div', { class: 'detail-nav' },
       el('button', { type: 'button', class: 'quiet back', onclick: back, 'aria-label': 'Back to inbox', title: 'Back (Esc)' }, el('span', { 'aria-hidden': 'true' }, '←'), 'Inbox'),
-      el('a', { class: 'button small', href: threadLink(item.threadId, ui.settings.account), target: '_blank', rel: 'noopener' }, 'Open in Gmail')),
+      refs.tools,
+      el('span', { class: 'nav-gap' }),
+      el('div', { class: 'glass' },
+        el('a', { class: 'tb', href: threadLink(item.threadId, ui.settings.account), target: '_blank', rel: 'noopener', title: 'Open in Gmail (o)', 'aria-label': 'Open in Gmail', html: TB_ICONS.gmail }))),
+    el('div', { class: 'detail-head' },
+      avatarEl(document, { name: item.from || item.fromEmail, email: item.fromEmail, size: 40 }),
+      el('div', { class: 'who' }, el('b', {}, item.from || item.fromEmail || 'Unknown sender'), el('span', {}, item.fromEmail || '')),
+      el('span', { class: 'when', title: when ? new Date(when).toLocaleString() : '' }, relTime(when))),
     el('h2', { class: 'detail-subject', tabindex: '-1' }, item.subject || '(no subject)'),
     refs.meta, refs.actions, refs.summary, refs.email, refs.draft);
   renderDetailMeta();
@@ -552,35 +561,67 @@ function chip(text, color, cls = '') {
   return el('span', { class: `chip-label ${cls}` }, color ? el('i', { class: 'dot', style: `background:${color}`, 'aria-hidden': 'true' }) : null, text);
 }
 
+// Toolbar icons, drawn like SF Symbols: thin strokes, round ends.
+const TB_ICONS = {
+  archive: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="5" rx="1.5"/><path d="M5 9v9a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V9M10 13h4"/></svg>',
+  done: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="m8 12.5 2.6 2.6L16 9.5"/></svg>',
+  snooze: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 1.5M5 4 2.5 6.5M19 4l2.5 2.5"/></svg>',
+  move: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>',
+  gmail: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4h6v6M20 4l-9 9"/><path d="M18 14v4a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4"/></svg>',
+};
+
 function renderDetailMeta() {
   const item = itemById(ui.view.id);
   if (!item) return;
   const status = statusOf(item);
-  const when = item.date || item.at;
   refs.meta.replaceChildren(...[
     chip(STATUS_NAMES[status] || 'Sorted', colorOf(status), 'status'),
     item.smartLabel ? chip(item.smartLabel, '', 'smart') : null,
     item.priority === 'urgent' ? chip('Urgent', '', 'urgent') : null,
-    el('span', { class: 'muted small when', title: when ? new Date(when).toLocaleString() : '' }, relTime(when)),
+    el('button', { type: 'button', class: 'link', id: 'person-rule', onclick: () => personSheet(item) }, 'Rule for this sender'),
   ].filter(Boolean));
-  const statusBtns = STATUS_CHOICES.map((s) =>
-    el('button', { type: 'button', class: `seg${status === s ? ' on' : ''}`, 'aria-pressed': String(status === s), onclick: () => setStatus(item.id, s) },
-      el('i', { class: 'dot', style: `background:${colorOf(s)}`, 'aria-hidden': 'true' }), STATUS_NAMES[s]));
+  const tb = (icon, label, attrs) => el('button', { type: 'button', class: 'tb', title: label, 'aria-label': label.replace(/ \(.\)$/, ''), html: TB_ICONS[icon], ...attrs });
+  refs.tools.replaceChildren(...[
+    tb('archive', 'Archive (e)', { onclick: () => archive(item.id) }),
+    status === 'needs_reply' || status === 'todo' ? tb('done', 'Mark done (d)', { onclick: () => markDone(item.id) }) : null,
+    el('span', { class: 'pop-wrap' }, tb('snooze', item.snoozedUntil ? 'Change snooze (s)' : 'Snooze (s)', { id: 'snooze-btn', 'aria-haspopup': 'true', 'aria-expanded': 'false', onclick: (e) => { e.stopPropagation(); toggleSnooze(item.id); } })),
+    el('span', { class: 'pop-wrap' }, tb('move', 'Move to… (m)', { id: 'move-btn', 'aria-haspopup': 'true', 'aria-expanded': 'false', onclick: (e) => { e.stopPropagation(); toggleMove(item.id); } })),
+  ].filter(Boolean));
   refs.actions.replaceChildren(...[
     item.snoozedUntil
       ? el('div', { class: 'snooze-banner' },
         el('span', {}, `Snoozed until ${wakeWords(item.snoozedUntil).replace(/^Today, /, 'today at ')}. It comes back to your inbox, unread.`),
         el('button', { type: 'button', class: 'small', onclick: () => unsnoozeItem(item.id) }, 'Unsnooze'))
       : null,
-    el('div', { class: 'segs', role: 'group', 'aria-label': 'Status' }, statusBtns),
-    el('div', { class: 'row-btns' },
-      el('button', { type: 'button', class: 'small', onclick: () => archive(item.id), title: 'Archive (e)' }, 'Archive'),
-      el('span', { class: 'pop-wrap' },
-        el('button', { type: 'button', class: 'small', id: 'snooze-btn', 'aria-haspopup': 'true', 'aria-expanded': 'false', onclick: (e) => { e.stopPropagation(); toggleSnooze(item.id); }, title: 'Snooze (s)' }, item.snoozedUntil ? 'Change snooze' : 'Snooze')),
-      status === 'needs_reply' || status === 'todo' ? el('button', { type: 'button', class: 'small', onclick: () => markDone(item.id) }, 'Mark done') : null),
-    el('div', { class: 'detail-links' },
-      el('button', { type: 'button', class: 'link', id: 'person-rule', onclick: () => personSheet(item) }, 'Rule for this sender')),
   ].filter(Boolean));
+}
+
+// The Move menu: one status for the email, with a tick on the one it has now.
+function toggleMove(id) {
+  const btn = $('#move-btn');
+  if (!btn) return;
+  if (document.querySelector('.pop')) return closePop();
+  const item = itemById(id);
+  const status = statusOf(item);
+  const pop = el('div', { class: 'pop move-pop', role: 'menu', 'aria-label': 'Move to' },
+    el('p', { class: 'pop-title' }, 'Move to'),
+    ...STATUS_CHOICES.map((st) => el('button', { type: 'button', role: 'menuitemradio', class: `pop-item seg${status === st ? ' on' : ''}`, 'aria-pressed': String(status === st), 'aria-checked': String(status === st),
+      onclick: () => { closePop(); setStatus(id, st); } },
+      el('span', { class: 'pop-label' }, el('i', { class: 'dot', style: `background:${colorOf(st)}`, 'aria-hidden': 'true' }), STATUS_NAMES[st]),
+      status === st ? el('span', { class: 'tick', 'aria-hidden': 'true' }, '✓') : null)),
+    el('p', { class: 'pop-note' }, 'Morrow moves the Gmail label too.'));
+  pop.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') { e.stopPropagation(); closePop(); btn.focus(); }
+    if (['ArrowDown', 'ArrowUp'].includes(e.key) && e.target.matches('.pop-item')) {
+      e.preventDefault();
+      e.stopPropagation();
+      const all = [...pop.querySelectorAll('.pop-item')];
+      all[(all.indexOf(e.target) + (e.key === 'ArrowDown' ? 1 : all.length - 1)) % all.length].focus();
+    }
+  });
+  btn.after(pop);
+  btn.setAttribute('aria-expanded', 'true');
+  pop.querySelector('.pop-item.on, .pop-item')?.focus();
 }
 
 // ---------- Snooze menu ----------
@@ -588,6 +629,7 @@ function renderDetailMeta() {
 function closePop() {
   document.querySelectorAll('.pop').forEach((n) => n.remove());
   $('#snooze-btn')?.setAttribute('aria-expanded', 'false');
+  $('#move-btn')?.setAttribute('aria-expanded', 'false');
 }
 document.addEventListener('click', (e) => { if (!e.target.closest?.('.pop')) closePop(); });
 
