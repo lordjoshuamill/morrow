@@ -72,7 +72,7 @@ async function getClient(interactive) {
 }
 const auth = makeAuth({ client: getClient, store: tokenStore, openExternal: (u) => shell.openExternal(u) });
 
-// Updates: the installer's own updater checks the public morrow-releases repo, downloads a newer
+// Updates: the installer's own updater checks this public repo's releases, downloads a newer
 // installer in the background and checks it, then the tray offers Restart to Update.
 let ready = null;
 autoUpdater.autoDownload = true;

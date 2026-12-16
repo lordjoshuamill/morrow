@@ -1,6 +1,5 @@
 # Builds Morrow-Setup.exe on Windows, since the installer has to be made on Windows itself.
-# The installer and its update files go on a pre-release in this private repo, for testing and for
-# copying to the public morrow-releases repo that the app updates from.
+# The installer and its update files are published as a release here, and Morrow for Windows updates from it.
 name: Windows installer
 on:
   push:
@@ -21,22 +20,9 @@ jobs:
         working-directory: desktop
       - run: node build.mjs
         working-directory: desktop
-      - run: npx electron-builder --win --x64 --config builder.json --publish never
-        working-directory: desktop
-      - uses: actions/upload-artifact@v4
-        with:
-          name: morrow-windows
-          path: |
-            desktop/release/*.exe
-            desktop/release/*.blockmap
-            desktop/release/latest.yml
-          retention-days: 14
-      - name: Save the installer on a pre-release in this repo
-        shell: bash
+      # Builds the installer and publishes it as release v<version> on this repo, which the app
+      # updates from. A version that is already released is left as it is.
+      - run: npx electron-builder --win --x64 --config builder.json --publish always
         working-directory: desktop
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          v=$(node -p "require('./build/package.json').version")
-          tag="desktop-v$v-${GITHUB_SHA::7}"
-          gh release create "$tag" release/*.exe release/*.blockmap release/latest.yml --prerelease --target "$GITHUB_SHA" --title "Morrow for Windows $v (${GITHUB_SHA::7})" --notes "Built from ${GITHUB_SHA::7}."
