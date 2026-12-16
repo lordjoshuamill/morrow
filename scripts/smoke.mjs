@@ -273,6 +273,14 @@ for (const scheme of ['light', 'dark']) {
   await p.waitForSelector('.set-account');
   const railOn = await p.textContent('#sidebar .mb.on');
   if (shots) { await p.waitForTimeout(800); await p.screenshot({ path: `${shots}/settings-full.png` }); }
+  if (shots) {
+    await p.goto(`chrome-extension://${id}/panel.html?view=full#settings/connect`);
+    await p.waitForSelector('.set-account');
+    await p.waitForTimeout(800);
+    await p.screenshot({ path: `${shots}/settings-gmail.png` });
+    await p.goto(`chrome-extension://${id}/panel.html?view=full#settings/labels`);
+    await p.waitForSelector('.set-account');
+  }
   await p.click('.set-back');
   const backToMail = await p.waitForSelector('#sidebar .mb[data-box]', { timeout: 4000 }).then(() => true, () => false);
   console.log('settings in app: rows', rows, 'closed', closed, 'rail', railOn?.trim(), 'back to mail', backToMail);

@@ -469,14 +469,22 @@ async function toggleApp(key, on) {
 async function renderAccount() {
   const done = !!settings.account;
   const name = displayName(settings);
-  $('#accountLine').textContent = done ? `Connected as ${settings.account}` : 'Not connected';
+  $('#accountLine').textContent = done ? name || settings.account : 'Not connected';
+  $('#accountSub').textContent = done ? settings.account : 'Connect Gmail so Morrow can start sorting.';
+  $('#gmailFacts').hidden = !done;
+  $('#signInAgain').hidden = !(done && state.needsAuth);
+  const checked = state.lastRun ? new Date(state.lastRun).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : '';
+  $('#gmailStatus').replaceChildren(
+    el('span', { class: 'dot', style: `background: var(${state.needsAuth ? '--orange' : '--green'})` }),
+    state.needsAuth ? 'Needs you to sign in again' : `Connected${checked ? ` · checked ${checked}` : ''}`);
   $('#accountName').textContent = done ? name || settings.account : 'Not connected';
   $('#accountEmail').textContent = done ? settings.account : 'Connect Gmail to start';
   $('#accountDot').classList.toggle('on', done && !state.needsAuth);
   $('#accountDot').title = !done ? 'Not connected' : state.needsAuth ? 'Needs you to sign in again' : 'Connected';
   $('#accountAvatar').replaceChildren(avatarEl(document, { name, email: settings.account, size: 40, photo: settings.profile?.photo }));
   $('#accountAvatarBig').replaceChildren(avatarEl(document, { name, email: settings.account, size: 44, photo: settings.profile?.photo }));
-  $('#connectBtn').textContent = done ? 'Reconnect' : 'Connect Gmail';
+  $('#connectBtn').textContent = done ? 'Switch Account…' : 'Connect Gmail';
+  $('#connectBtn').classList.toggle('primary', !done);
   if (state?.spentToday) $('#spent').textContent = `Spent today: about ${formatUSD(state.spentToday)} on ${plural(state.usedToday, 'email')}.`;
   $('#importLine').textContent = importText(state.import);
 }
@@ -499,6 +507,7 @@ async function init() {
   bindText('instructions', () => settings.instructions.join('\n'), (v) => { settings.instructions = v.split('\n').map((x) => x.trim()).filter(Boolean); });
 
   $('#connectBtn').onclick = (e) => connect(e.currentTarget);
+  $('#signInBtn').onclick = (e) => connect(e.currentTarget);
   $('#learnBtn').onclick = (e) => learn(e.currentTarget);
   $('#importBtn').onclick = (e) => startImport($('#importDays').value, e.currentTarget);
 

@@ -1084,6 +1084,7 @@ async function saveDraft() {
 function renderChat() {
   const log = $('#chat-log');
   const all = ui.state.items || [];
+  $('#ask-form').classList.toggle('thinking', ui.chat.some((t) => t.pending || t.action?.state === 'running'));
   // Only a turn that is new slides in; redrawing the chat after an action doesn't replay it.
   log.replaceChildren(...ui.chat.map((t) => el('div', { class: t.shown ? 'turn still' : 'turn' },
     el('p', { class: 'q' }, ...(t.tags || []).map((x) => el('span', { class: `tag-chip in-q k-${x.kind}` }, el('span', { class: 'tag-at', 'aria-hidden': 'true' }, '@'), el('span', { class: 'tag-text' }, x.label))), t.q),

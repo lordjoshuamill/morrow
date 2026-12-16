@@ -88,7 +88,7 @@ body { min-height: 100vh; display: grid; justify-items: center; align-items: sta
 @media (max-width: 520px) { .tips { grid-template-columns: 1fr; } .card { padding: 32px 22px 22px; } }
 
 .actions { margin-top: 30px; display: grid; gap: 8px; justify-items: center; }
-.actions .primary { height: 44px; min-width: 220px; font-size: 15px; border-radius: 12px; }
+.actions .primary { height: 44px; min-width: 220px; font-size: 15px; border-radius: 22px; }
 .actions .row { display: flex; gap: 8px; justify-content: center; flex-wrap: wrap; }
 .nav { display: flex; justify-content: space-between; align-items: center; width: 100%; margin-top: 14px; }
 .nav button.quiet { font-size: 13px; }
