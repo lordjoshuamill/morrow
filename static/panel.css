@@ -495,6 +495,7 @@ body.full.in-settings #overview, body.full.in-settings .reader { display: none !
 /* ---------- 0.18: the email view, laid out like Apple Mail ---------- */
 /* A toolbar of icon buttons on glass capsules: Archive, Done, Snooze and Move together, Gmail on its own. */
 .detail-nav { gap: 8px; justify-content: flex-start; }
+.detail-nav > .back { flex: none; padding-right: 6px; }
 .nav-gap { flex: 1; }
 .glass { display: inline-flex; align-items: center; gap: 2px; padding: 3px; border-radius: 999px; background: color-mix(in srgb, var(--card) 72%, transparent);
   -webkit-backdrop-filter: saturate(180%) blur(20px); backdrop-filter: saturate(180%) blur(20px); box-shadow: 0 0 0 0.5px var(--line-strong), 0 1px 3px rgba(0,0,0,0.05); }
@@ -805,4 +806,22 @@ body.in-review .toast { bottom: 84px; }
 @media (max-width: 640px) {
   .full .update-card { grid-template-columns: 1fr; justify-items: center; padding: 8px 0; cursor: pointer; }
   .full .update-card .uc-text, .full .update-card .uc-actions { display: none; }
+}
+
+/* 0.23: dark mode, done with care. The columns step up in shade from the mail list out, icons go
+   quiet so colour means something, and the chosen tab glows softly instead of shouting. */
+@media (prefers-color-scheme: dark) {
+  .full .rail { background: #0d0d0f; }
+  .full .reader { background: #141417; }
+  .mb-ic { color: var(--text-2) !important; }
+  .mb.on .mb-ic { color: var(--accent) !important; }
+  .mb.on { background: var(--fill-2); color: #fff; }
+  .mb.on .mb-ic { color: var(--accent); }
+  .rail:focus-within .mb.on { background: var(--accent-soft); color: #fff; }
+  .rail:focus-within .mb.on .mb-ic { color: var(--accent) !important; }
+  .rail:focus-within .mb.on .mb-count { color: var(--text) !important; }
+  .cat { background: var(--fill); }
+  .cat.on, .cat.on:hover:not(:disabled) { background: var(--accent-soft); color: #9cc3ff; box-shadow: inset 0 0 0 0.5px rgba(61,139,253,.35); }
+  .seg.on, .seg.on:hover:not(:disabled) { background: var(--card-2); box-shadow: inset 0 0 0 0.5px var(--hair); }
+  button.primary, .button.primary { box-shadow: inset 0 1px 0 rgba(255,255,255,.12); }
 }
