@@ -285,3 +285,49 @@ button.danger-fill:hover:not(:disabled) { background: var(--red); filter: bright
 .account-row { display: flex; align-items: center; gap: 12px; }
 .account-row .gt { flex: 1; min-width: 0; display: grid; gap: 1px; }
 .account-row .gt small { color: var(--text-2); }
+
+/* 0.25: Settings after Linear. One page per section, a large title and a line under it, then the
+   settings themselves as rows in one bordered card: the words on the left, the control on the
+   right, a hairline between rows. Sub-headings start a new card. */
+html.paged .page { padding: 48px 40px 120px; }
+html.paged main { gap: 0; max-width: 640px; margin: 0 auto; width: 100%; }
+html.paged main > section { display: none; }
+html.paged main > section.current { display: grid; gap: 0; padding: 0; border-radius: 0; background: none; box-shadow: none; animation: fade .2s var(--ease) both; }
+html.paged main > .setup-card { margin-bottom: 24px; }
+html.paged main > section.current > h2 { font-size: 26px; font-weight: 650; letter-spacing: -0.03em; margin: 0 0 6px; }
+html.paged main > section.current > .lead { margin: 0 0 22px; font-size: 13.5px; line-height: 1.5; }
+html.paged main > section.current > h3 { font-size: 13.5px; font-weight: 600; margin: 30px 0 10px; color: var(--text); }
+html.paged main > section.current > h2 + :not(.lead, h3) { margin-top: 16px; }
+/* The rows. */
+html.paged main > section.current > :not(h2, h3, .lead, script, template, [hidden]) {
+  justify-self: stretch; margin: 0; padding: 14px 16px; background: var(--card);
+  border: 0.5px solid var(--line-strong); border-top-color: var(--hair); border-radius: 0; }
+html.paged main > section.current > :is(h2, h3, .lead) + :not(h2, h3, .lead) { border-top-color: var(--line-strong); border-top-left-radius: 10px; border-top-right-radius: 10px; }
+html.paged main > section.current > :not(h2, h3, .lead):has(+ h3),
+html.paged main > section.current > :not(h2, h3, .lead):last-child,
+html.paged main > section.current > :not(h2, h3, .lead):has(+ [hidden]:last-child) { border-bottom-left-radius: 10px; border-bottom-right-radius: 10px; }
+html.paged main > section.current > :not(h2, h3, .lead) + :not(h2, h3, .lead) { border-top: 0.5px solid var(--hair); }
+/* Inside a row: words left, control right. */
+html.paged label.field:has(> input:not([type=checkbox]), > select) { grid-template-columns: minmax(0, 1fr) minmax(200px, 300px); align-items: center; column-gap: 20px; font-weight: 500; font-size: 13.5px; }
+html.paged label.field > small { grid-column: 1; }
+html.paged .check:not(:has(.box)) { flex-direction: row-reverse; justify-content: space-between; font-size: 13.5px; }
+html.paged .grid2 { gap: 20px; }
+html.paged .group { background: transparent; border-radius: 0; margin: -14px -16px; }
+html.paged .grow { padding: 12px 16px; }
+html.paged .grow + .grow::before { left: 16px; }
+html.paged .gt b { font-size: 13.5px; }
+html.paged input:not([type=checkbox]), html.paged select, html.paged textarea { font-size: 13px; border-radius: 7px; }
+html.paged button { height: 30px; font-size: 13px; border-radius: 7px; }
+html.paged .seg { border-radius: 8px; }
+html.paged .update-box, html.paged .clean-list { background: transparent; }
+@media (prefers-color-scheme: dark) {
+  html.paged main > section.current > :not(h2, h3, .lead, script, template, [hidden]) { background: var(--bg-solid); }
+}
+html.paged .grid2 { grid-template-columns: 1fr; gap: 14px; }
+html.paged .narrow { max-width: none; }
+html.paged .check:not(:has(.box)):has(input:not([type=checkbox])) { flex-direction: row; justify-content: flex-start; flex-wrap: wrap; }
+html.paged main > section.current > .seg { display: flex; justify-content: flex-start; padding: 10px 12px; }
+html.paged main > section.current > button { text-align: left; justify-content: flex-start; color: var(--accent); background: var(--card); font-weight: 500; height: auto; }
+@media (prefers-color-scheme: dark) { html.paged main > section.current > button { background: var(--bg-solid); } }
+html.paged main > section.current > button:hover:not(:disabled) { background: var(--fill); }
+html.paged .pill input:checked + span { background: var(--fill-2); box-shadow: inset 0 0 0 0.5px var(--line-strong); }

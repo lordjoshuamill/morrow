@@ -911,15 +911,19 @@ function bindEmbed() {
     addEventListener('hashchange', show);
     show();
   } else {
-    // Tell the app which section is in view, so its left column follows along.
-    let last = '';
-    const report = () => {
-      const on = document.querySelector('nav a.on');
-      const id = on?.getAttribute('href')?.slice(1) || '';
-      if (id && id !== last) { last = id; tell({ morrow: 'section', id }); }
+    // Full view: one section per page, like Linear's settings. The app's left column picks it.
+    // Which sections this build shows, read before paging hides all but one.
+    const sections = [...document.querySelectorAll('main > section[id]')].filter((n) => n.id !== 'setup' && !n.hidden && getComputedStyle(n).display !== 'none');
+    const show = () => {
+      const id = location.hash.slice(1);
+      const section = sections.find((n) => n.id === id) || sections[0];
+      document.documentElement.classList.add('paged');
+      sections.forEach((n) => n.classList.toggle('current', n === section));
+      scrollTo(0, 0);
+      if (section) tell({ morrow: 'section', id: section.id });
     };
-    addEventListener('scroll', report, { passive: true });
-    addEventListener('hashchange', () => setTimeout(report, 50));
+    addEventListener('hashchange', show);
+    show();
   }
 }
 init().then(afterInit, (e) => { log.error('Settings failed to load', e?.stack || String(e)); afterInit(); });
