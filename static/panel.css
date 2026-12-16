@@ -859,3 +859,9 @@ details.group > summary:focus-visible h2 { box-shadow: 0 0 0 3px var(--accent-so
 .pop-item:hover .muted, .pop-item:focus-visible .muted { color: var(--text-2); }
 .pop-item kbd { font: 500 10.5px/1 var(--font); min-width: 18px; padding: 3px 5px; border-radius: 4px; text-align: center; color: var(--text-3); box-shadow: inset 0 0 0 0.5px var(--line-strong); }
 .pop-title { text-transform: none; letter-spacing: 0; font-size: 11.5px; font-weight: 500; }
+
+/* 0.24.1: sorting and refreshing stay calm. The progress line keeps its space even when hidden,
+   so the list never jumps when a check starts or ends, and it fades in and out softly. */
+.loading-bar[hidden] { display: block; visibility: hidden; opacity: 0; }
+.loading-bar { transition: opacity .4s var(--ease), visibility .4s; opacity: .75; }
+.loading-bar:not([hidden]) { animation: none; }

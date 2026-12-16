@@ -456,7 +456,7 @@ function renderOverview() {
         : EMPTY[t] || EMPTY.label;
     out.push(el('section', { class: 'empty' }, el('h2', {}, title), el('p', { class: 'muted' }, text)));
   }
-  main.replaceChildren(...out);
+  swapIn(main, out);
   if (FULL) { if (ui.place === 'settings') renderSettingsRail(); else renderSidebar(allGroups, now); }
   if (focusedId) {
     const back = [...main.querySelectorAll('[data-row]')].find((n) => (n.dataset.id || n.getAttribute('href')) === focusedId);
@@ -1125,12 +1125,12 @@ function renderReview() {
     item.summary ? el('p', { class: 'rv-summary' }, item.summary) : null,
     el('div', { class: `rv-main${rv.showEmail ? ' with-email' : ''}` }, rvEmailPart(item), rvDraftPart(item)));
   const upNext = rv.queue.slice(rv.i + 1).map(itemById).filter((i) => i && (rv.handled.has(i.id) ? false : stillOpen(i))).slice(0, 3);
-  box.replaceChildren(head, bar,
+  swapIn(box, [head, bar,
     el('div', { class: 'rv-scroll' }, card,
       upNext.length ? el('section', { class: 'rv-next', 'aria-label': 'Up next' },
         el('p', { class: 'eyebrow' }, 'Up next'),
         el('ul', {}, upNext.map((n) => el('li', {}, el('b', {}, n.from || n.fromEmail || 'Unknown'), el('span', { class: 'muted' }, n.subject || '(no subject)'))))) : null),
-    rvFoot(item));
+    rvFoot(item)]);
 }
 
 // The email itself, as text. It loads only when asked for, so moving on stays quick.
@@ -1489,13 +1489,13 @@ function renderUpNext() {
   const rows = rowsInList().filter((n) => n.dataset.id && itemById(n.dataset.id));
   const at = rows.findIndex((n) => n.dataset.id === ui.view.id);
   const next = at >= 0 ? itemById(rows[at + 1]?.dataset.id) : null;
-  refs.next.replaceChildren(next
+  swapIn(refs.next, [next
     ? el('button', { type: 'button', class: 'up-next', id: 'up-next', onclick: () => { stashEdit(); openEmail(next.id); } },
       el('span', { class: 'eyebrow' }, 'Up next'),
       avatarEl(document, { name: next.from || next.fromEmail, email: next.fromEmail, size: 28, photo: photoFor(next), logo: logoFor(next) }),
       el('span', { class: 'up-next-text' }, el('b', {}, next.from || next.fromEmail || 'Unknown sender'), el('span', { class: 'muted' }, next.subject || '(no subject)')),
       el('kbd', { 'aria-hidden': 'true' }, 'J'))
-    : el('p', { class: 'up-next-end muted small' }, at >= 0 ? 'That’s the last email in this list.' : ''));
+    : el('p', { class: 'up-next-end muted small' }, at >= 0 ? 'That’s the last email in this list.' : '')]);
 }
 
 function renderDraft() {
@@ -2177,10 +2177,38 @@ function drawAvatar() {
   const { settings } = ui;
   const name = displayName(settings);
   const b = $('#settings');
-  if (settings.account) b.replaceChildren(avatarEl(document, { name, email: settings.account, size: FULL ? 28 : 30, photo: settings.profile?.photo }));
+  if (settings.account) swapIn(b, [avatarEl(document, { name, email: settings.account, size: FULL ? 28 : 30, photo: settings.profile?.photo })]);
   else b.innerHTML = GEAR;
   b.classList.toggle('has-avatar', !!settings.account);
   b.title = settings.account ? `${name || settings.account}: Settings` : 'Settings';
+}
+
+// Redraws part of the page without a flash. Background checks redraw often while Morrow sorts,
+// so any row or picture that would look exactly the same keeps its old node: pictures stay
+// painted instead of loading again, and nothing blinks. Only what changed is new.
+const KEEP = 'li, .avatar';
+function swapIn(parent, kids) {
+  const old = new Map();
+  for (const n of parent.querySelectorAll(KEEP)) {
+    const k = n.outerHTML;
+    if (!old.has(k)) old.set(k, []);
+    old.get(k).push(n);
+  }
+  const frag = document.createDocumentFragment();
+  frag.append(...kids.filter((k) => k != null && k !== false));
+  if (old.size) {
+    const kept = [];
+    for (const n of [...frag.querySelectorAll(KEEP)]) {
+      if (!frag.contains(n)) continue; // Inside a row that was already kept.
+      const list = old.get(n.outerHTML);
+      const o = list?.find((c) => !kept.some((k) => k.contains(c)));
+      if (!o) continue;
+      list.splice(list.indexOf(o), 1);
+      kept.push(o);
+      n.replaceWith(o);
+    }
+  }
+  parent.replaceChildren(frag);
 }
 
 // Replays a short entrance on a part of the page, for changes the person asked for.
@@ -2276,7 +2304,7 @@ function closeSettings() {
 function renderSettingsRail() {
   const { settings } = ui;
   const name = displayName(settings);
-  $('#sidebar').replaceChildren(
+  swapIn($('#sidebar'), [
     el('button', { type: 'button', class: 'mb set-back', onclick: closeSettings }, BACK_ICON(), el('span', { class: 'mb-name' }, 'Mail')),
     el('button', { type: 'button', class: `set-account${ui.settingsSection === 'connect' ? ' on' : ''}`, onclick: () => goSection('connect') },
       avatarEl(document, { name, email: settings.account, size: 36, photo: settings.profile?.photo }),
@@ -2284,7 +2312,7 @@ function renderSettingsRail() {
     el('section', { class: 'mb-section' }, el('div', { class: 'mb-head static' }, 'Settings'),
       el('div', { class: 'mb-rows' }, SETTINGS_SECTIONS.map(([id, label, color, paths]) =>
         el('button', { type: 'button', class: `mb${ui.settingsSection === id ? ' on' : ''}`, 'aria-current': ui.settingsSection === id ? 'true' : undefined, onclick: () => goSection(id) },
-          sectionIcon(color, paths), el('span', { class: 'mb-name' }, label))))));
+          sectionIcon(color, paths), el('span', { class: 'mb-name' }, label)))))]);
   $('#list-head')?.replaceChildren();
 }
 
