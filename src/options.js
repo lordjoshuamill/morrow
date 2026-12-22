@@ -1292,7 +1292,7 @@ function bindEmbed() {
         const row = el('a', { class: 'home-row', href: a.getAttribute('href') }, a.querySelector('.nav-ic').cloneNode(true), el('span', {}, a.textContent.trim()), el('span', { class: 'chev', 'aria-hidden': 'true' }));
         return row;
       })),
-      el('p', { class: 'promise muted' }, 'Morrow labels mail and writes drafts. It never sends anything.'));
+      el('p', { class: 'promise muted' }, 'Morrow labels mail and writes drafts. It sends only when you press Send.'));
     $('main').before(home);
     const show = () => {
       const id = location.hash.slice(1);

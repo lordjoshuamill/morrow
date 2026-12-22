@@ -1,7 +1,7 @@
 // Drafts the user asks for from the side panel, and learning their style from sent mail.
 import { parseMessage, trimQuoted } from './mime.js';
 import { countUse, createReply, placeReply, normalizeState } from './run.js';
-import { buildReplyRaw } from './reply.js';
+import { buildReplyRaw, parseRecipients, formatRecipients } from './reply.js';
 import { learningOn, recordDraftFix } from './smart.js';
 
 export const MAX_DRAFT = 4000;
@@ -33,7 +33,7 @@ export async function redraft({ gmail, decide, state, id, instruction = '', prev
   }
   const draftId = await createReply(gmail, email, d.draft);
   // The AI wrote this one, so it is Morrow's draft again, not the user's.
-  Object.assign(item, { draftId, draftText: d.draft.slice(0, MAX_DRAFT), redraftedAt: now, userEdited: false });
+  Object.assign(item, { draftId, draftText: d.draft.slice(0, MAX_DRAFT), draftCc: '', redraftedAt: now, userEdited: false });
   state.drafted[item.threadId] = draftId;
   return { state, item };
 }
@@ -41,13 +41,14 @@ export async function redraft({ gmail, decide, state, id, instruction = '', prev
 // "Save to Gmail" in the panel's draft editor. Morrow's own draft is updated in place; a draft
 // Morrow didn't make is never touched, so a new one is made instead. The reply goes to the sender.
 // The saved text is the user's own version: Start over keeps it.
-export async function saveDraft({ gmail, state, settings, id, text, now = Date.now() }) {
+export async function saveDraft({ gmail, state, settings, id, text, cc = '', now = Date.now() }) {
   state = normalizeState(state);
   const item = findItem(state, id);
   const body = String(text ?? '').replace(/\r\n/g, '\n').slice(0, MAX_DRAFT);
   if (!body.trim()) throw new Error('The draft is empty');
   const email = parseMessage(await gmail.getMessage(id));
-  const raw = buildReplyRaw({ to: email.from, subject: email.subject, inReplyTo: email.messageId, references: email.references, body });
+  const ccLine = formatRecipients(parseRecipients(cc));
+  const raw = buildReplyRaw({ to: email.from, cc: ccLine, subject: email.subject, inReplyTo: email.messageId, references: email.references, body });
   let draftId = '';
   const mine = item.draftId && state.drafted[item.threadId] === item.draftId;
   if (mine) {
@@ -59,12 +60,18 @@ export async function saveDraft({ gmail, state, settings, id, text, now = Date.n
     }
   }
   if (!draftId) draftId = (await gmail.createDraft(raw, email.threadId)).id;
+  noteSaved({ state, settings, item, draftId, body, cc: ccLine, now });
+  return { state, item };
+}
+
+// The user's own words are now the thread's draft: remember that. Changes state in place.
+export function noteSaved({ state, settings, item, draftId, body, cc = '', now = Date.now() }) {
+  const mine = item.draftId && state.drafted[item.threadId] === item.draftId;
   // The first time the user rewrites Morrow's own draft, keep both versions as a lesson.
   if (mine && !item.userEdited && learningOn(settings)) recordDraftFix(state, item, item.draftText, body, now);
-  Object.assign(item, { draftId, draftText: body, userEdited: true, savedAt: now });
+  Object.assign(item, { draftId, draftText: body, draftCc: cc, userEdited: true, savedAt: now });
   state.drafted[item.threadId] = draftId;
   if (!state.replyHandled.includes(item.threadId)) state.replyHandled.push(item.threadId);
-  return { state, item };
 }
 
 // "Draft reply" on a To Do or FYI item.
@@ -79,7 +86,7 @@ export async function draftReply({ gmail, decide, state, id, now = Date.now() })
   // One draft per thread: a draft already in it is shown, not joined by a second.
   const { draftId, draftText } = await placeReply(gmail, state, email, d.draft.slice(0, MAX_DRAFT));
   if (!draftId) throw new Error('This conversation already has a draft in Gmail');
-  Object.assign(item, { draftId, draftText, draftedAt: now });
+  Object.assign(item, { draftId, draftText, draftCc: '', draftedAt: now });
   state.drafted[item.threadId] = draftId;
   if (!state.replyHandled.includes(item.threadId)) state.replyHandled.push(item.threadId);
   return { state, item };

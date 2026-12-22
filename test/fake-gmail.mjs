@@ -1,4 +1,4 @@
-// An in-memory Gmail for tests. It has no send method, like the real client.
+// An in-memory Gmail for tests. Like the real client, it can send only when made with canSend.
 import { toBase64Url } from '../src/lib/reply.js';
 
 export const NOW = new Date('2026-12-14T10:00:00').getTime();
@@ -13,16 +13,18 @@ export function mail(id, { from = 'Ada <ada@x.com>', to = 'Me <me@x.com>', cc = 
   return { id, threadId, labelIds: [...labels], internalDate: String(date), snippet: body, payload: { mimeType: 'text/plain', headers, body: { data: toBase64Url(body) } } };
 }
 
+// The headers of a raw message Morrow built, as Gmail gives them back.
+const headersOf = (raw) => Buffer.from(raw.replace(/-/g, '+').replace(/_/g, '/'), 'base64').toString('utf8').split('\r\n\r\n')[0].split('\r\n').map((l) => ({ name: l.slice(0, l.indexOf(':')), value: l.slice(l.indexOf(':') + 1).trim() }));
 // The text of a raw reply Morrow built.
 const bodyOf = (raw) => {
   const text = Buffer.from(raw.replace(/-/g, '+').replace(/_/g, '/'), 'base64').toString('utf8').split('\r\n\r\n').slice(1).join('');
   return Buffer.from(text.replace(/\r\n/g, ''), 'base64').toString('utf8').replace(/\r\n/g, '\n');
 };
 
-export function fakeGmail(messages = [], { labels = [{ id: 'INBOX', name: 'INBOX' }], now = NOW } = {}) {
+export function fakeGmail(messages = [], { labels = [{ id: 'INBOX', name: 'INBOX' }], now = NOW, canSend = false } = {}) {
   const store = [...messages];
   const allLabels = [...labels];
-  const calls = { modify: [], threadModify: [], drafts: [], updated: [], created: [], deleted: [], lists: [] };
+  const calls = { modify: [], threadModify: [], drafts: [], updated: [], created: [], deleted: [], lists: [], sent: [] };
   let n = 0;
   const byDateDesc = (a, b) => Number(b.internalDate) - Number(a.internalDate);
   const matches = (m, q, labelIds) => {
@@ -79,20 +81,23 @@ export function fakeGmail(messages = [], { labels = [{ id: 'INBOX', name: 'INBOX
     },
     // The draft's text, decoded from the raw message Morrow built (or changed by a test, to stand for an edit).
     draftText: {},
+    draftHeaders: {},
     getDraft: async (id) => {
       if (!(id in gmail.draftText)) throw Object.assign(new Error('Gmail 404'), { status: 404 });
-      return { id, message: { id: `dm-${id}`, labelIds: ['DRAFT'], payload: { mimeType: 'text/plain', headers: [], body: { data: toBase64Url(gmail.draftText[id]) } } } };
+      return { id, message: { id: `dm-${id}`, labelIds: ['DRAFT'], payload: { mimeType: 'text/plain', headers: gmail.draftHeaders[id] || [], body: { data: toBase64Url(gmail.draftText[id]) } } } };
     },
     updateDraft: async (id, raw, threadId) => {
       calls.updated.push({ id, raw, threadId });
       if (!(id in gmail.draftText)) throw Object.assign(new Error('Gmail 404'), { status: 404 });
       gmail.draftText[id] = bodyOf(raw);
+      gmail.draftHeaders[id] = headersOf(raw);
       return { id };
     },
     createDraft: async (raw, threadId) => {
       const id = `d${calls.drafts.length + 1}-${threadId}`;
       calls.drafts.push({ id, raw, threadId });
       gmail.draftText[id] = bodyOf(raw);
+      gmail.draftHeaders[id] = headersOf(raw);
       store.push({ id: `dm-${id}`, threadId, labelIds: ['DRAFT'], internalDate: String(now), payload: { headers: [] } });
       return { id };
     },
@@ -104,6 +109,12 @@ export function fakeGmail(messages = [], { labels = [{ id: 'INBOX', name: 'INBOX
       if (i >= 0) store.splice(i, 1);
       return null;
     },
+  };
+  if (canSend) gmail.sendDraft = async (id) => {
+    if (!(id in gmail.draftText)) throw Object.assign(new Error('Gmail 404: Requested entity was not found.'), { status: 404 });
+    calls.sent.push({ id, text: gmail.draftText[id], headers: Object.fromEntries((gmail.draftHeaders[id] || []).map((h) => [h.name, h.value])) });
+    delete gmail.draftText[id];
+    return { id: `s-${id}`, threadId: calls.drafts.find((d) => d.id === id)?.threadId || 't-new' };
   };
   return gmail;
 }

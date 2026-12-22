@@ -30,12 +30,18 @@ const ctx = await chromium.launchPersistentContext(mkdtempSync(join(tmpdir(), 'm
 });
 // The emails the panel opens, fresh "from Gmail". Only what the screenshots need.
 const b64 = (x) => Buffer.from(x).toString('base64url');
+const sends = [];
 const mails = {
   4: { from: 'Hosting <billing@example.com>', subject: 'Renewal invoice due Friday', body: 'Your yearly renewal is due on Friday.' },
   2: { from: 'Thandiwe Banda <thandiwe@example.com>', subject: 'Gallery walk-through on Thursday?', body: 'Could you come by the gallery on Thursday at 10 for a quick walk-through? I\'d love your eye on the lighting in the back room. Friday morning works too.\n\nThanks,\nThandiwe\n\nOn Mon, Dec 7, 2026 you wrote:\n> Happy to help with the layout.' },
 };
 await ctx.route('https://gmail.googleapis.com/**', (route) => {
-  if (route.request().method() === 'POST' && new URL(route.request().url()).pathname.endsWith('/drafts')) return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ id: 'own', message: { id: 'own-m', threadId: 'd' } }) });
+  const path = new URL(route.request().url()).pathname;
+  if (route.request().method() === 'POST' && path.endsWith('/drafts/send')) {
+    sends.push(JSON.parse(route.request().postData()).id);
+    return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ id: 'sent1', threadId: 'd' }) });
+  }
+  if (route.request().method() === 'POST' && path.endsWith('/drafts')) return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ id: 'own', message: { id: 'own-m', threadId: 'd' } }) });
   const id = new URL(route.request().url()).pathname.split('/').pop();
   const m = mails[id];
   if (!m) return route.fulfill({ status: 404, body: 'nope' });
@@ -90,7 +96,7 @@ await frameAt('Your inbox, sorted as it arrives.', 'Every email gets one status:
 await page.screenshot({ path: 'store/screenshot-1-morning.png' });
 
 // The email view: the text, a summary, the draft to edit, and Ask Morrow to rewrite it.
-let f = await frameAt('Read, edit and redo replies without leaving the panel.', 'Drafts are written in your voice and saved in the thread. Tap Shorter or Warmer, or just say what to change. Morrow never sends anything.');
+let f = await frameAt('Read, edit and redo replies without leaving the panel.', 'Drafts are written in your voice and saved in the thread. Tap Shorter or Warmer, or just say what to change. Nothing goes out until you press Send.');
 await f.locator('#main [data-id="2"]').click();
 await f.locator('.email-body').waitFor();
 await f.locator('.ask-morrow .chip').first().waitFor();
@@ -235,9 +241,11 @@ await page.setViewportSize({ width: 440, height: 280 });
 await page.goto(`chrome-extension://${id}/store-tile.html`);
 await page.waitForTimeout(400);
 await page.screenshot({ path: 'store/promo-small-440x280.png' });
-// Not a picture but a check: an email with no draft still has a Reply button, a box to write in,
-// and a way to the thread in Gmail once the draft is saved.
+// Not pictures but checks: an email with no draft has a Reply button and a box to write in, Undo
+// stops a send, Send sends once, and so does a new email. Nothing goes out any other way.
 for (const [w, h, view] of [[1440, 900, '?view=full'], [400, 820, '']]) {
+  const reset = await sw.evaluate(() => chrome.storage.local.get('state'));
+  const before = sends.length;
   await page.setViewportSize({ width: w, height: h });
   await page.goto(`chrome-extension://${id}/panel.html${view}`);
   await page.waitForTimeout(900);
@@ -245,11 +253,28 @@ for (const [w, h, view] of [[1440, 900, '?view=full'], [400, 820, '']]) {
   await page.click('#reply-btn');
   await page.waitForFunction(() => document.activeElement?.id === 'draft-text', null, { timeout: 8000 });
   await page.locator('#draft-text').fill('Thanks, I will pay it today.');
-  await page.click('#save-draft');
-  await page.locator('#send-in-gmail').waitFor({ timeout: 15000 });
-  if ((await page.inputValue('#draft-text')) !== 'Thanks, I will pay it today.') throw new Error('The saved reply is not in the box');
-  const st = (await sw.evaluate(() => chrome.storage.local.get('state'))).state;
-  await sw.evaluate((state) => chrome.storage.local.set({ state: { ...state, items: state.items.map((i) => (i.id === '4' ? { ...i, draftId: '', draftText: '' } : i)), drafted: {} } }), st);
+  await page.click('#send-draft');
+  await page.click('.toast-undo');
+  await page.waitForFunction(() => { const t = document.querySelector('#draft-text'); return t && !t.disabled && t.value === 'Thanks, I will pay it today.'; }, null, { timeout: 15000 });
+  await page.waitForTimeout(6000);
+  if (sends.length !== before) throw new Error('Undo did not stop the send');
+  await page.click('#send-draft');
+  await page.waitForFunction(() => /^Sent to/.test(document.querySelector('#toast')?.textContent || ''), null, { timeout: 20000 });
+  if (sends.length !== before + 1) throw new Error(`Send sent ${sends.length - before} times`);
+  if (await page.inputValue('#draft-text')) throw new Error('The sent reply is still in the box');
+  if (!view) await page.click('.detail-nav .back');
+  await page.click('#new-email');
+  await page.locator('#nm-to').fill('not an address');
+  await page.locator('#nm-text').fill('Hello there');
+  await page.click('#nm-send');
+  if (!/not an email address/.test(await page.textContent('#nm-error'))) throw new Error('A bad address was not caught');
+  await page.locator('#nm-to').fill('Ada <ada@example.com>');
+  await page.screenshot({ path: `docs/new-email${view ? '' : '-panel'}.png` });
+  await page.click('#nm-send');
+  await page.waitForFunction(() => document.querySelector('#toast')?.textContent === 'Sent', null, { timeout: 20000 });
+  if (sends.length !== before + 2) throw new Error('The new email was not sent once');
+  await page.waitForTimeout(500);
+  await sw.evaluate((s) => chrome.storage.local.set(s), reset);
 }
 await ctx.close();
 console.log('Saved store screenshots');

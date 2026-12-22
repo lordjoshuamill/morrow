@@ -20,18 +20,7 @@ test('permissions stay narrow', () => {
   assert.ok(!manifest.content_scripts);
 });
 
-test('no code path sends mail', () => {
-  for (const f of readdirSync(new URL('../src/', import.meta.url), { recursive: true })) {
-    if (!String(f).endsWith('.js')) continue;
-    const src = readFileSync(new URL(`../src/${f}`, import.meta.url), 'utf8');
-    assert.doesNotMatch(src, /messages\/send|drafts\/send|\/send['"`]/, f);
-  }
-});
-
-test('the Gmail client has no way to send', async () => {
-  const { makeGmail } = await import('../src/lib/gmail.js');
-  const g = makeGmail(async () => 't');
-  assert.ok(!Object.keys(g).some((k) => /send/i.test(k)));
+test('Morrow’s own sign-in is built in', () => {
   assert.equal(BUILT_IN_CLIENT_ID.endsWith('.apps.googleusercontent.com'), true);
 });
 

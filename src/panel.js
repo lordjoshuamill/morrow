@@ -2,7 +2,8 @@ import { openApp } from './lib/app.js';
 import { withDefaults, aiReady, onDesktop } from './lib/settings.js';
 import { updateText, runUpdateAction } from './lib/updatetext.js';
 import { isSmallModel } from './lib/providers/ollama.js';
-import { cleanText } from './lib/mime.js';
+import { cleanText, splitAddresses } from './lib/mime.js';
+import { parseRecipients } from './lib/reply.js';
 import { hasRemoteImages, emailDocument } from './lib/emailhtml.js';
 import { avatarEl, displayName, senderDomain, isCompanySender } from './lib/avatar.js';
 import { makeLogger, catchUncaught } from './lib/log.js';
@@ -148,7 +149,7 @@ function showNotice(text, button, kind = 'error') {
 }
 
 let toastTimer = 0;
-function toast(text, undo, { close = false } = {}) {
+function toast(text, undo, { close = false, stay = false } = {}) {
   const t = $('#toast');
   clearTimeout(toastTimer);
   const kids = [el('span', {}, text)];
@@ -158,7 +159,7 @@ function toast(text, undo, { close = false } = {}) {
   if (close) kids.push(el('button', { type: 'button', class: 'toast-close', title: 'Dismiss', 'aria-label': 'Dismiss', onclick: hideToast }, '×'));
   t.replaceChildren(...kids);
   t.hidden = false;
-  toastTimer = setTimeout(hideToast, 6000);
+  if (!stay) toastTimer = setTimeout(hideToast, 6000);
 }
 function hideToast() {
   clearTimeout(toastTimer);
@@ -685,7 +686,7 @@ async function openEmail(id) {
     $('#chat').hidden = true;
   }
   $('#detail').hidden = false;
-  hideToast();
+  if (!ui.sending) hideToast(); // Undo for an email on its way stays in reach.
   renderDetail();
   animateIn($('#detail'));
   if (FULL) $('.reader').scrollTop = 0;
@@ -700,6 +701,8 @@ async function openEmail(id) {
   }
   else ui.view.error = res?.error || 'Morrow could not load this email';
   renderEmailPart();
+  // Who else is on the email is known now, for Reply all.
+  if (refs.draft && !itemById(id)?.unsorted) renderDraft();
 }
 
 function stashEdit() {
@@ -783,7 +786,7 @@ function renderDetailMeta() {
     return;
   }
   morph(refs.meta, [
-    chip(STATUS_NAMES[status] || 'Sorted', colorOf(status), 'status'),
+    item.repliedAt && ui.state.waiting?.[item.threadId] ? chip('Replied', colorOf('waiting'), 'status') : chip(STATUS_NAMES[status] || 'Sorted', colorOf(status), 'status'),
     item.smartLabel ? chip(item.smartLabel, '', 'smart') : null,
     item.priority === 'urgent' ? chip('Urgent', '', 'urgent') : null,
     el('button', { type: 'button', class: 'link', id: 'person-rule', onclick: () => personSheet(itemById(item.id) || item) }, 'Rule for this sender'),
@@ -1091,7 +1094,7 @@ function tourStops() {
   const stops = [
     { sel: '#main', title: 'Your inbox, sorted', text: 'Mail that needs you comes first, then To do, Waiting and FYI. Press j and k to move through it, and e to archive.' },
     FULL && { sel: '#sidebar', title: 'Mailboxes', text: 'Jump to Needs reply, Drafts ready, Snoozed, Newsletters and your own labels.' },
-    firstRow && { node: firstRow, title: 'Open an email', text: 'You’ll see a short summary. Reply opens the draft: edit it, tap Shorter or Warmer, or say what to change. Morrow never sends anything.' },
+    firstRow && { node: firstRow, title: 'Open an email', text: 'You’ll see a short summary. Reply opens the draft: edit it, tap Shorter or Warmer, or say what to change. Nothing goes out until you press Send.' },
     { sel: '#review-btn', title: 'Review one by one', text: 'Go through what needs you one email at a time: keep the draft, mark it done, archive or snooze, each with one key. Press v to start, and ? inside for every key.' },
     { sel: '#ask-form', title: 'Ask or tell Morrow', text: 'Ask what needs you today, or say “archive all promotions”. Type @ to tag people, emails and files.' },
     { sel: '#pause', title: 'Pause and Settings', text: `Pause stops sorting until you resume. ${FULL ? 'Settings sits at the bottom of the left column' : 'Your photo opens Settings'}, or press the comma key, to change your AI or replay this tour.${globalThis.chrome?.morrowDesktop ? ' Morrow also waits in your tray by the clock.' : ''}` },
@@ -1251,7 +1254,7 @@ function renderReview() {
   if (!item) {
     const handled = [...rv.handled.values()];
     const n = (what) => handled.filter((h) => h === what).length;
-    const parts = [n('done') && `${n('done')} done`, n('archived') && `${n('archived')} archived`, n('snoozed') && `${n('snoozed')} snoozed`, n('moved') && `${n('moved')} moved`].filter(Boolean);
+    const parts = [n('sent') && `${n('sent')} answered`, n('done') && `${n('done')} done`, n('archived') && `${n('archived')} archived`, n('snoozed') && `${n('snoozed')} snoozed`, n('moved') && `${n('moved')} moved`].filter(Boolean);
     morph(box, [head, bar, el('div', { class: 'rv-end' },
       el('img', { class: 'app-mark', src: 'icons/icon128.png', width: '56', height: '56', alt: '' }),
       el('h3', {}, rv.queue.length ? 'You’re all caught up' : 'Nothing needs you'),
@@ -1275,7 +1278,7 @@ function renderReview() {
         chip(STATUS_NAMES[status] || status, colorOf(status)),
         el('span', { class: 'muted small', title: when ? new Date(when).toLocaleString() : '' }, relTime(when)))),
     el('h3', { class: 'rv-subject' }, item.subject || '(no subject)'),
-    handled ? el('p', { class: 'rv-handled' }, `${{ done: 'Marked done', archived: 'Archived', snoozed: 'Snoozed', moved: 'Moved' }[handled]}. Press Z to undo.`) : null,
+    handled ? el('p', { class: 'rv-handled' }, `${{ done: 'Marked done', archived: 'Archived', snoozed: 'Snoozed', moved: 'Moved', sent: 'Reply sent' }[handled]}.${handled === 'sent' ? '' : ' Press Z to undo.'}`) : null,
     item.summary ? el('p', { class: 'rv-summary' }, item.summary) : null,
     el('div', { class: `rv-main${rv.showEmail ? ' with-email' : ''}` }, rvEmailPart(item), rvDraftPart(item)));
   const upNext = rv.queue.slice(rv.i + 1).map(itemById).filter((i) => i && (rv.handled.has(i.id) ? false : stillOpen(i))).slice(0, 3);
@@ -1341,7 +1344,7 @@ function rvDraftPart(item) {
     ? QUICK.map(([label, instruction]) => el('button', { type: 'button', class: 'chip', disabled: busy || undefined, onclick: () => rvRewrite(instruction) }, label))
     : el('button', { type: 'button', class: 'chip', disabled: busy || undefined, onclick: () => rvWrite('') }, busy ? 'Writing…' : 'Write a reply'));
   const parts = [el('div', { class: 'rv-draft-head' }, el('p', { class: 'eyebrow' }, 'Draft reply'),
-    el('span', { class: 'muted small', id: 'rv-save' }, busy ? 'Writing…' : rv.busy === '' && rv.dirty ? 'Not saved yet' : hasDraft ? 'In Gmail. Morrow never sends.' : ''))];
+    el('span', { class: 'muted small', id: 'rv-save' }, busy ? 'Writing…' : rv.busy === '' && rv.dirty ? 'Not saved yet' : hasDraft ? 'Goes out only when you press Send' : ''))];
   if (hasDraft) {
     const text = el('textarea', { id: 'rv-draft', rows: '6', 'aria-label': 'Draft reply text', spellcheck: 'true', disabled: busy || undefined });
     text.value = ui.edits.get(item.id) ?? item.draftText ?? '';
@@ -1353,6 +1356,9 @@ function rvDraftPart(item) {
     });
     parts.push(text);
   } else if (!busy) parts.push(el('p', { class: 'muted small' }, 'No draft yet. Write one, or tell Morrow what to say.'));
+  if (hasDraft) parts.push(el('div', { class: 'rv-send' },
+    el('button', { type: 'button', class: 'primary small', id: 'rv-send', onclick: rvSend, disabled: busy || undefined }, 'Send'),
+    el('span', { class: 'muted small' }, `To ${item.from || ''} <${item.fromEmail || ''}>${item.draftCc ? `, cc ${item.draftCc}` : ''}`)));
   parts.push(chips, form);
   return el('section', { class: `rv-draft${busy ? ' busy' : ''}`, 'aria-label': 'Draft reply' }, parts);
 }
@@ -1374,6 +1380,31 @@ async function rvCall(msg, okText) {
 }
 const rvRewrite = (instruction) => rvCall({ type: 'redraft', id: rv.queue[rv.i], instruction, previous: $('#rv-draft')?.value }, 'New draft saved to Gmail');
 const rvWrite = (words) => rvCall(words ? { type: 'redraft', id: rv.queue[rv.i], instruction: words } : { type: 'draftReply', id: rv.queue[rv.i] }, 'Draft saved to Gmail');
+
+// Send this draft and move on. Undo, or a no from Gmail, brings the email back.
+async function rvSend() {
+  const item = rvItem();
+  const text = $('#rv-draft')?.value ?? '';
+  if (!item || rv.busy || ui.sending) return;
+  if (!text.trim()) return toast('Write your reply first');
+  if (!(await okToSend(text)) || !rv.open || rvItem()?.id !== item.id) return;
+  const i = rv.i;
+  ui.edits.set(item.id, text);
+  rv.dirty = false;
+  rv.handled.set(item.id, 'sent');
+  rvNext();
+  const cc = item.draftCc || '';
+  const res = await deliver({ type: 'sendReply', id: item.id, text, cc }, whoOf(item, cc));
+  if (res?.sent) {
+    showReplied(item.id, res.at);
+    toast(`Sent to ${whoOf(item, cc)}`);
+  } else {
+    rv.handled.delete(item.id);
+    toast(res?.undone ? 'Not sent. Your reply is still here.' : res?.error || 'Morrow could not send that', undefined, { close: true, stay: !res?.undone });
+    if (rv.open) return rvGo(i);
+  }
+  rerender();
+}
 
 // Save what was typed in the draft before moving on. Says so if Gmail said no.
 async function rvSaveTyped() {
@@ -1504,6 +1535,7 @@ function renderReviewButton() {
   b.hidden = !ready();
   b.querySelector('.count').textContent = n ? String(n) : '';
   b.classList.toggle('empty', !n);
+  $('#new-email').hidden = !ready();
   b.title = n ? `Review ${plural(n, 'email')} one by one (v)` : 'Review: nothing needs you (v)';
 }
 
@@ -1523,7 +1555,7 @@ function newslettersBlock(now) {
       g.inInbox ? el('button', { type: 'button', class: 'small quiet', onclick: () => archiveIds(g.ids, g.name) }, 'Archive all') : null));
   return el('section', { class: 'group first newsletters' },
     el('h2', {}, 'Newsletters', el('span', { class: 'num' }, String(senders.length))),
-    el('p', { class: 'muted small nl-note' }, 'Unsubscribe opens the sender’s own page, or an email in Gmail for you to send. Morrow never sends anything for you.'),
+    el('p', { class: 'muted small nl-note' }, 'Unsubscribe opens the sender’s own page, or an email in Gmail for you to send.'),
     el('ul', { class: 'mail nl-list' }, senders.map(card)));
 }
 
@@ -1793,7 +1825,7 @@ function renderDraft() {
   if (!item) return;
   // Checks redraw the page often while Morrow sorts. When nothing the reply window shows has
   // changed, leave it alone, so its buttons don't flicker and nothing you typed is lost.
-  const drawn = JSON.stringify([v.id, item.from, item.draftId, item.draftText, v.busy, ui.edits.get(v.id) ?? null, !!ui.composeOpen, !!ui.composeBig, appOn(ui.settings, 'calendar')]);
+  const drawn = JSON.stringify([v.id, item.from, item.draftId, item.draftText, v.busy, ui.edits.get(v.id) ?? null, !!ui.composeOpen, !!ui.composeBig, appOn(ui.settings, 'calendar'), item.fromEmail, ccOf(v, item), othersOn(v, item)]);
   if (refs.draft.drawn === drawn && refs.draft.childElementCount) return updateSaveState();
   refs.draft.drawn = drawn;
   const asked = $('#ask-morrow')?.value || '';
@@ -1805,7 +1837,7 @@ function renderDraft() {
     ? el('div', { class: 'draft-head compose-head' },
       el('button', { type: 'button', class: 'compose-title', id: 'compose-toggle', 'aria-expanded': String(!!ui.composeOpen), onclick: () => setCompose(!ui.composeOpen) },
         el('h3', {}, `Reply to ${first}`),
-        el('span', { class: 'compose-sub muted small' }, hasDraft ? 'Draft ready' : busy ? 'Writing…' : 'No draft yet')),
+        el('span', { class: 'compose-sub muted small' }, v.busy === 'send' ? 'Sending…' : hasDraft ? 'Draft ready' : busy ? 'Writing…' : 'No draft yet')),
       saveState,
       el('button', { type: 'button', class: 'compose-btn', id: 'compose-big', title: ui.composeBig ? 'Make smaller' : 'Make bigger', 'aria-label': ui.composeBig ? 'Make the reply window smaller' : 'Make the reply window bigger', onclick: () => setCompose(true, !ui.composeBig) }, ui.composeBig ? '⤡' : '⤢'),
       el('button', { type: 'button', class: 'compose-btn', id: 'compose-min', title: ui.composeOpen ? 'Minimize' : 'Open', 'aria-label': ui.composeOpen ? 'Minimize the reply window' : 'Open the reply window', onclick: () => setCompose(!ui.composeOpen) }, ui.composeOpen ? '–' : '⌃'))
@@ -1823,17 +1855,19 @@ function renderDraft() {
     if ((e.metaKey || e.ctrlKey) && e.key === 's') {
       e.preventDefault();
       saveDraft();
+    } else if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
+      e.preventDefault();
+      sendReply();
     }
   });
   const field = el('div', { class: 'draft-field' }, text);
   attachMention(text, { host: field, placement: 'below', load: (q, show) => { mentionFiles = false; return mentionSources(q, show); }, pick: (it, at, caret) => insertInDraft(text, draftInsert(it), at, caret) });
-  kids.push(field, el('div', { class: 'draft-foot' },
-    el('button', { type: 'button', class: 'primary', id: 'save-draft', onclick: saveDraft, disabled: busy || undefined }, 'Save to Gmail'),
-    hasDraft ? null : el('button', { type: 'button', id: 'write-reply', onclick: writeReply, disabled: busy || undefined }, busy ? 'Writing…' : 'Write it for me'),
+  kids.push(toLine(v, item, busy), field, el('div', { class: 'draft-foot' },
+    el('button', { type: 'button', class: 'primary', id: 'send-draft', title: 'Send (Ctrl+Enter)', onclick: sendReply, disabled: busy || undefined }, v.busy === 'send' ? 'Sending…' : 'Send'),
+    el('button', { type: 'button', id: 'save-draft', title: 'Save as a Gmail draft (Ctrl+S)', onclick: saveDraft, disabled: busy || undefined }, 'Save draft'),
+    hasDraft ? null : el('button', { type: 'button', id: 'write-reply', onclick: writeReply, disabled: busy || undefined }, v.busy === 'draft' ? 'Writing…' : 'Write it for me'),
     appOn(ui.settings, 'calendar') ? el('button', { type: 'button', id: 'suggest-times', disabled: busy || undefined, onclick: suggestTimes, title: 'Add your free times from Google Calendar' }, timesIcon(), 'Suggest times') : null,
-    // Morrow never sends, so once the draft is saved this goes to the thread to send it.
-    item.draftId ? el('a', { class: 'button small', id: 'send-in-gmail', href: threadLink(item.threadId, ui.settings.account), target: '_blank', rel: 'noopener' }, 'Send it from Gmail') : null,
-    el('span', { class: 'muted small' }, hasDraft ? 'Saved in the thread. Morrow never sends.' : 'Saves a draft in the thread. Morrow never sends.')));
+    el('span', { class: 'muted small' }, 'Nothing goes out until you press Send.')));
   kids.push(askMorrowBox(item, busy));
   // A redraw while you type keeps your place in the box.
   const held = refs.draft.contains(document.activeElement) && document.activeElement.matches('#draft-text, #ask-morrow') ? document.activeElement : null;
@@ -1848,6 +1882,159 @@ function renderDraft() {
   }
   if (asked && $('#ask-morrow')) $('#ask-morrow').value = asked;
   updateSaveState();
+}
+
+// ---------- Send ----------
+// Only these buttons send. Each one waits a few seconds, with Undo, before the email goes out.
+
+const myOwn = () => [ui.settings.account, ...(ui.settings.aliases || [])].filter(Boolean).map((a) => String(a).toLowerCase());
+// Everyone else on the email, for Reply all: not you, and not the sender, who gets the reply anyway.
+function othersOn(v, item) {
+  if (!v?.email) return '';
+  const skip = [...myOwn(), String(v.email.fromEmail || item.fromEmail || '').toLowerCase()];
+  return [...new Set(splitAddresses([v.email.to, v.email.cc].filter(Boolean).join(', ')))].filter((a) => !skip.includes(a)).join(', ');
+}
+const ccOf = (v, item) => v.cc ?? item.draftCc ?? '';
+
+// Who the reply goes to, always in view above the words, with Reply all when others are on it.
+function toLine(v, item, busy) {
+  const cc = ccOf(v, item);
+  const others = othersOn(v, item);
+  const to = v.email?.fromEmail || item.fromEmail || '';
+  return el('div', { class: 'to-line' },
+    el('p', { class: 'small' }, el('span', { class: 'muted' }, 'To '), item.from && item.from !== to ? `${item.from} <${to}>` : to,
+      cc ? [el('br'), el('span', { class: 'muted' }, 'Cc '), cc] : null),
+    others || cc ? el('button', { type: 'button', class: 'link', id: 'reply-all', disabled: busy || undefined, onclick: () => { v.cc = cc ? '' : others; if (v.saveState !== 'dirty' && item.draftId) { v.saveState = 'dirty'; ui.edits.set(v.id, $('#draft-text')?.value ?? item.draftText ?? ''); } renderDraft(); } }, cc ? 'Reply to sender only' : 'Reply all') : null);
+}
+
+// A last look before anything goes out: a blank like [date] is easy to miss in a written draft.
+function okToSend(text) {
+  const blank = String(text).match(/\[[^\]\n]{2,60}\](?!\()/);
+  if (!blank) return Promise.resolve(true);
+  return new Promise((done) => {
+    const answer = (yes) => { closeSheet(); done(yes); };
+    const sheet = openSheet('Send it with a blank in it?', el('p', { class: 'muted' }, `Your email still says “${blank[0]}”.`),
+      [el('button', { type: 'button', class: 'primary', onclick: () => answer(false) }, 'Keep writing'), el('button', { type: 'button', class: 'quiet', id: 'send-anyway', onclick: () => answer(true) }, 'Send anyway')]);
+    // Esc or a click outside closes the sheet: that means keep writing.
+    sheet.addEventListener('click', (e) => { if (e.target === sheet) done(false); });
+    sheet.addEventListener('keydown', (e) => { if (e.key === 'Escape') done(false); }, true);
+  });
+}
+
+// Hands an email to the background worker and shows Undo while it waits. The answer says whether
+// it was sent, undone or refused.
+async function deliver(msg, who) {
+  const token = crypto.randomUUID();
+  ui.sending = token;
+  toast(`Sending to ${who}…`, async () => {
+    const r = await send({ type: 'cancelSend', token });
+    if (!r?.stopped) toast('Too late to undo. It has gone out.');
+  }, { stay: true });
+  const res = await send({ ...msg, token });
+  if (ui.sending === token) { ui.sending = ''; hideToast(); }
+  return res;
+}
+
+// What the list shows straight away after a reply went out. load() drops it once Morrow's own
+// record says the same.
+function showReplied(id, at) {
+  const item = itemById(id);
+  ui.edits.delete(id);
+  ui.patches.set(id, { draftId: '', draftText: '', draftCc: '', repliedAt: at, ...(item?.status === 'needs_reply' ? { status: 'fyi' } : {}) });
+}
+const whoOf = (item, cc = '') => { const n = cc ? parseRecipients(cc).length : 0; return `${item.from || item.fromEmail || 'the sender'}${n ? ` and ${plural(n, 'other')}` : ''}`; };
+
+async function sendReply() {
+  const v = ui.view;
+  const item = v && itemById(v.id);
+  const text = $('#draft-text')?.value ?? '';
+  if (!item || v.busy) return;
+  if (ui.sending) return; // its toast says so, with Undo
+  if (!text.trim()) { toast('Write your reply first'); return $('#draft-text')?.focus(); }
+  const cc = ccOf(v, item);
+  if (!(await okToSend(text)) || ui.view !== v || v.busy) return;
+  v.busy = 'send';
+  ui.edits.set(v.id, text);
+  renderDraft();
+  const res = await deliver({ type: 'sendReply', id: v.id, text, cc }, whoOf(item, cc));
+  v.busy = '';
+  if (res?.sent) {
+    showReplied(v.id, res.at);
+    v.saveState = '';
+    v.cc = undefined;
+    toast(`Sent to ${whoOf(item, cc)}`);
+    if (ui.view === v && FULL) setCompose(false);
+  } else if (res?.undone) toast('Not sent. Your reply is still here.');
+  else toast(res?.error || 'Morrow could not send that', undefined, { close: true, stay: true });
+  rerender();
+  // rerender() leaves the reply window alone while you are in it.
+  if (ui.view === v) renderDraft();
+}
+
+// ---------- A new email ----------
+// What you typed stays until it is sent or saved, so closing the window by accident loses nothing.
+const blankMail = () => ({ to: '', cc: '', subject: '', text: '', draftId: '', error: '' });
+function newMail() {
+  if (!ready() || document.querySelector('.sheet-back')) return;
+  const m = (ui.newMail ||= blankMail());
+  const people = peopleFromItems(ui.state.items || []).slice(0, 200);
+  const field = (key, label, attrs = {}) => {
+    const n = el('input', { id: `nm-${key}`, 'aria-label': label, placeholder: label, autocomplete: 'off', ...attrs });
+    n.value = m[key];
+    n.addEventListener('input', () => { m[key] = n.value; });
+    return n;
+  };
+  const text = el('textarea', { id: 'nm-text', rows: '10', 'aria-label': 'Your email', placeholder: 'Write your email', spellcheck: 'true' });
+  text.value = m.text;
+  text.addEventListener('input', () => { m.text = text.value; });
+  const cc = field('cc', 'Cc', { list: 'nm-people', spellcheck: 'false' });
+  cc.hidden = !m.cc;
+  const addCc = el('button', { type: 'button', class: 'link', id: 'nm-add-cc', onclick: () => { cc.hidden = false; addCc.hidden = true; cc.focus(); } }, 'Add Cc');
+  addCc.hidden = !!m.cc;
+  const error = el('p', { class: 'nm-error small', id: 'nm-error', role: 'alert' }, m.error);
+  m.error = '';
+  const go = el('button', { type: 'button', class: 'primary', id: 'nm-send', title: 'Send (Ctrl+Enter)', onclick: () => sendNewMail((t) => { error.textContent = t; }) }, 'Send');
+  const save = el('button', { type: 'button', id: 'nm-save', onclick: async () => {
+    try { parseRecipients(m.to); parseRecipients(m.cc); } catch (e) { error.textContent = e.message; return; }
+    save.disabled = go.disabled = true;
+    const res = await send({ type: 'saveNew', draftId: m.draftId, to: m.to, cc: m.cc, subject: m.subject, text: m.text });
+    save.disabled = go.disabled = false;
+    if (!res?.ok) { error.textContent = res?.error || 'Morrow could not save the draft'; return; }
+    ui.newMail = null;
+    closeSheet();
+    toast('Saved in Gmail Drafts');
+  } }, 'Save draft');
+  const sheet = openSheet('New email', el('div', { class: 'sheet-body' },
+    el('div', { class: 'nm-to' }, field('to', 'To', { list: 'nm-people', spellcheck: 'false' }), addCc), cc, field('subject', 'Subject', { maxlength: '300' }), text, error,
+    el('datalist', { id: 'nm-people' }, people.map((p) => el('option', { value: p.name && p.name !== p.email ? `${p.name.replace(/[",<>]/g, '')} <${p.email}>` : p.email })))),
+  [save, go]);
+  sheet.querySelector('.sheet').classList.add('wide');
+  sheet.addEventListener('keydown', (e) => { if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') { e.preventDefault(); go.click(); } });
+}
+
+async function sendNewMail(say) {
+  const m = ui.newMail;
+  if (!m) return;
+  if (ui.sending) return say('One moment: another email is going out');
+  let to;
+  try {
+    to = parseRecipients(m.to);
+    parseRecipients(m.cc);
+  } catch (e) { return say(e.message); }
+  if (!to.length) return say('Add who this goes to');
+  if (!m.text.trim()) return say('Write your email first');
+  closeSheet();
+  if (!(await okToSend(m.text))) return newMail();
+  ui.newMail = null;
+  const res = await deliver({ type: 'sendNew', draftId: m.draftId, to: m.to, cc: m.cc, subject: m.subject, text: m.text }, `${to[0].name || to[0].email}${to.length > 1 ? ` and ${plural(to.length - 1, 'other')}` : ''}`);
+  if (res?.sent) return toast('Sent');
+  // Undone or refused: the window comes back as it was, unless another email was started since.
+  m.draftId = res?.draftId || m.draftId;
+  m.error = res?.undone ? '' : res?.error || 'Morrow could not send that';
+  if (ui.newMail) return toast(m.error || 'Not sent. That email is saved in Gmail Drafts.', undefined, { close: true, stay: true });
+  ui.newMail = m;
+  if (document.querySelector('.sheet-back') || rv.open) return toast('Not sent. Press New email to carry on with it.');
+  newMail();
 }
 
 // ---------- @ tags and free times ----------
@@ -2115,7 +2302,7 @@ async function saveDraft() {
   const text = t.value;
   v.saveState = 'saving';
   updateSaveState();
-  const res = await send({ type: 'saveDraft', id: v.id, text });
+  const res = await send({ type: 'saveDraft', id: v.id, text, cc: ccOf(v, itemById(v.id) || {}) });
   if (ui.view !== v) return;
   if (res?.ok) {
     // Read the saved draft first, so the box never falls back to what was there before.
@@ -2239,7 +2426,7 @@ function draftsCard(t) {
         ? el('button', { type: 'button', class: 'ref', onclick: () => openEmail(d.id) }, el('span', { class: 'ref-who' }, `To ${d.to || 'the sender'}`), el('span', { class: 'ref-subject' }, d.subject || '(no subject)'))
         : el('span', {}, el('span', { class: 'ref-who' }, `To ${d.to || 'the sender'}`), el('span', { class: 'ref-subject' }, d.subject || '(no subject)')),
       d.text ? el('p', { class: 'muted draft-peek' }, d.text.length > 220 ? `${d.text.slice(0, 220)}…` : d.text) : null))),
-    el('p', { class: 'muted act-note' }, t.drafts.length === 1 ? 'Not sent. Check it in Gmail Drafts and send it yourself when it looks right.' : 'Not sent. Check them in Gmail Drafts and send them yourself when they look right.'));
+    el('p', { class: 'muted act-note' }, t.drafts.length === 1 ? 'Not sent. Check it, and send it yourself when it looks right.' : 'Not sent. Check them, and send them yourself when they look right.'));
 }
 
 // A command from Ask: Morrow shows what it will do and waits for Confirm. Nothing here sends mail.
@@ -2336,6 +2523,7 @@ async function load() {
   const { settings: raw, state = {} } = await chrome.storage.local.get(['settings', 'state']);
   ui.settings = withDefaults(raw);
   ui.state = state;
+  for (const [id, p] of ui.patches) if (p.repliedAt && (state.items || []).some((i) => i.id === id && i.repliedAt === p.repliedAt)) ui.patches.delete(id);
   // The account card in Settings' left column follows a sign-in, a switch or a sign-out.
   if (FULL && ui.place === 'settings') renderSettingsRail();
   for (const id of state.opened || []) ui.opened.add(id);
@@ -2525,6 +2713,9 @@ document.addEventListener('keydown', (e) => {
   } else if (e.key === 'v') {
     e.preventDefault();
     startReview();
+  } else if (e.key === 'c') {
+    e.preventDefault();
+    newMail();
   }
 });
 
@@ -2547,6 +2738,7 @@ $('#search').addEventListener('input', (e) => {
 
 $('#settings').onclick = () => (ui.place === 'settings' ? closeSettings() : openSettings());
 $('#review-btn').onclick = startReview;
+$('#new-email').onclick = newMail;
 $('#pause').onclick = () => setPaused(!ui.settings.paused);
 $('#today').onclick = () => {
   if (ui.view) back();
@@ -2940,7 +3132,7 @@ function layoutFull() {
   const railSettings = el('button', { type: 'button', class: 'mb rail-settings', id: 'rail-settings', title: 'Settings (,)', onclick: () => (ui.place === 'settings' ? closeSettings() : openSettings()) },
     el('span', { class: 'mb-ic' }), el('span', { class: 'mb-name' }, 'Settings'), el('kbd', { 'aria-hidden': 'true' }, ','));
   railSettings.querySelector('.mb-ic').innerHTML = GEAR;
-  rail.append($('.top'), $('.day'), $('#review-btn'), sidebar, el('div', { class: 'rail-foot' }, el('div', { id: 'update-card', class: 'update-card', hidden: true }), railSettings));
+  rail.append($('.top'), $('.day'), $('#new-email'), $('#review-btn'), sidebar, el('div', { class: 'rail-foot' }, el('div', { id: 'update-card', class: 'update-card', hidden: true }), railSettings));
   bindUpdateCard();
   $('#tools').before(el('header', { id: 'list-head', class: 'list-head' }));
   $('#tools .search').after(el('div', { class: 'cats', id: 'cats', role: 'tablist', 'aria-label': 'Categories', hidden: true }));

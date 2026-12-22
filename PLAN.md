@@ -9,7 +9,7 @@ A personal replacement for a paid AI email assistant: sort Gmail with your own l
 - Simple rules label matching mail for free. Everything else goes to Claude once.
 - Claude picks one of your labels, judges urgency, writes a one-line summary, and drafts a reply only when a person is waiting on you.
 - Labels go under `Morrow/` in Gmail. Drafts are saved in the email's thread.
-- Nothing is ever sent. There is no send code in the project, and a test checks for it.
+- Nothing is sent unless the user presses Send. The one send call is in `src/lib/gmail.js`, only a client made with `canSend` has it, only the Send messages in `src/background.js` make one, and a test checks for that.
 - Side panel: today's runs on a day strip, urgent mail first, drafts ready, a tally by label.
 - Notifications: right away for urgent mail, and a morning note when drafts are waiting.
 

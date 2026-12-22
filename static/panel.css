@@ -323,7 +323,7 @@ body.full { display: grid; grid-template-columns: 248px minmax(340px, 430px) min
 .mark-woke { color: var(--indigo); font-weight: 600; }
 
 /* A sheet: a small dialog over the page. */
-.sheet-back { position: fixed; inset: 0; z-index: 20; display: grid; place-items: center; padding: 16px; background: rgba(0,0,0,.28); animation: fade .2s var(--ease) both; }
+.sheet-back { position: fixed; inset: 0; z-index: 44; display: grid; place-items: center; padding: 16px; background: rgba(0,0,0,.28); animation: fade .2s var(--ease) both; }
 .sheet { width: min(420px, 100%); max-height: calc(100vh - 32px); overflow-y: auto; padding: 20px; border-radius: 18px; background: var(--bg-solid); box-shadow: var(--shadow); display: grid; gap: 16px; animation: pop-in .25s var(--spring) both; }
 .sheet h2 { font-size: 18px; }
 .sheet-body { display: grid; gap: 12px; }
@@ -511,6 +511,26 @@ body.full.in-settings #overview, body.full.in-settings .reader { display: none !
 .tb[aria-expanded="true"] { background: var(--fill); color: var(--text); }
 .tb svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
 .tools .pop-wrap { display: inline-flex; }
+/* Who a reply goes to, above the words. */
+.to-line { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+.to-line p { min-width: 0; overflow-wrap: anywhere; line-height: 1.45; }
+.to-line .link { flex: none; }
+.rv-send { display: flex; align-items: center; gap: 10px; }
+.rv-send .muted { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* New email: an icon in the side panel, a wide button above Start review in the full view. */
+body:not(.full) #new-email .label { display: none; }
+.full .rail #new-email { width: 100%; height: 38px; margin: 12px 0 0; padding: 0 12px; display: flex; align-items: center; justify-content: flex-start; gap: 8px; border-radius: 10px; font-size: 14px; font-weight: 600; background: var(--accent); color: #fff; }
+.full .rail #new-email:hover:not(:disabled) { background: var(--accent-hover); }
+.full .rail #new-email svg { width: 16px; height: 16px; stroke: currentColor; }
+.full .rail #new-email + .review-btn { margin-top: 8px; }
+.full.in-settings .rail #new-email { display: none; }
+.sheet.wide { width: min(600px, 100%); }
+.sheet.wide textarea { min-height: 220px; font-size: 14px; }
+.nm-to { display: flex; align-items: center; gap: 8px; }
+.nm-to input { flex: 1; min-width: 0; }
+.nm-error { color: var(--red); }
+.nm-error:empty { display: none; }
+@media (max-width: 640px) { .full .rail #new-email { justify-content: center; padding: 0; } .full .rail #new-email .label { display: none; } }
 /* Reply comes first and says its name, so it is never something to look for. */
 .detail-nav .reply-btn { flex: none; height: 34px; padding: 0 15px 0 12px; gap: 7px; border-radius: 17px; font-size: 13px; }
 .reply-btn svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
@@ -730,7 +750,7 @@ a.rv-key:hover { background: var(--fill); }
 .rv-end p { margin: 0; max-width: 340px; }
 .rv-end-actions { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; margin-top: 8px; }
 body.in-review { overflow: hidden; }
-.toast { z-index: 26; }
+.toast { z-index: 46; } /* Over the reply window and the sheets, so Undo is always in reach. */
 body.in-review .toast { bottom: 84px; }
 /* A narrow side panel: the pop-up fills it, and the buttons keep only their keys' words. */
 @media (max-width: 560px) {
