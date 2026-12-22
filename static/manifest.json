@@ -47,7 +47,8 @@
   "optional_host_permissions": [
     "https://public-api.granola.ai/*",
     "https://api.deepinfra.com/*",
-    "https://openrouter.ai/*"
+    "https://openrouter.ai/*",
+    "http://127.0.0.1:47825/*"
   ],
   "content_security_policy": {
     "extension_pages": "script-src 'self'; object-src 'self'"

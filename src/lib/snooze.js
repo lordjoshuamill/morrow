@@ -42,7 +42,7 @@ export async function snooze({ gmail, state, id, until, now = Date.now() }) {
   if (!Number.isFinite(when) || when <= now + 60e3) throw new Error('Pick a time in the future');
   const item = findItem(state, id);
   await gmail.modifyThread(item.threadId, [], ['INBOX']);
-  Object.assign(item, { snoozedUntil: when, snoozedAt: now });
+  Object.assign(item, { snoozedUntil: when, snoozedAt: now, touched: now });
   return { state, item };
 }
 
@@ -52,7 +52,7 @@ export async function unsnooze({ gmail, state, id }) {
   await gmail.modifyThread(item.threadId, ['INBOX'], []);
   delete item.snoozedUntil;
   delete item.snoozedAt;
-  item.archived = false;
+  Object.assign(item, { archived: false, touched: Date.now() });
   return { state, item };
 }
 
@@ -65,7 +65,7 @@ export async function wakeDue({ gmail, state, now = Date.now() }) {
     await gmail.modifyThread(item.threadId, ['INBOX', 'UNREAD'], []);
     delete item.snoozedUntil;
     delete item.snoozedAt;
-    Object.assign(item, { wokeAt: now, archived: false, done: false });
+    Object.assign(item, { wokeAt: now, archived: false, done: false, touched: now });
     state.opened = (state.opened || []).filter((x) => x !== item.id);
     woke.push(item);
   }

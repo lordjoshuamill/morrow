@@ -11,6 +11,7 @@ import { readEmail, markOpened, setStatus, archive, unarchive, markDone, summari
 import { markPromise, openPromises } from './lib/promises.js';
 import { makeMcp, newMcpKey } from './lib/mcp.js';
 import { makePhone } from './lib/phone.js';
+import { LINK_PORT, settingsEntries, addLists, guard, changed, applySettings, applyState, hashOf, hashesOf, syncWithHub, makeLinkRoutes, hubPull, hubPush } from './lib/link.js';
 import { makeGranola, keyLooksRight } from './lib/granola.js';
 import { meetingBriefs, dueToNotify } from './lib/meetings.js';
 import { listAttachments, attachmentTexts } from './lib/attachments.js';
@@ -342,6 +343,8 @@ async function schedule() {
   // Snoozed mail comes back on time even while sorting is paused.
   chrome.alarms.create('wake', { delayInMinutes: 1, periodInMinutes: 5 });
   chrome.alarms.create('meetings', { delayInMinutes: 2, periodInMinutes: 15 });
+  // Linked with Morrow for Windows: catch up with what you did there every minute, paused or not.
+  if (!chrome.morrowDesktop && s.windowsLink?.on && s.windowsLink?.key) chrome.alarms.create('link', { delayInMinutes: 0.1, periodInMinutes: 1 });
   if (s.paused) return;
   chrome.alarms.create('sort', { delayInMinutes: 1, periodInMinutes: checkMinutes(s) });
   if (state.import?.active) chrome.alarms.create('import', { delayInMinutes: 1, periodInMinutes: 1 });
@@ -923,7 +926,7 @@ if (chrome.morrowDesktop) {
     handle: makePhone({
       async hello() {
         const settings = await getSettings();
-        return { ok: true, app: 'morrow', version: chrome.runtime.getManifest?.()?.version || '', account: settings.account || '', ai: aiName(settings), voice: { name: settings.voice?.name || settings.profile?.name || '', signOff: settings.voice?.signOff || '', notes: settings.voice?.notes || '', preset: settings.voice?.preset || 'friendly', sample: settings.voice?.sample || '' } };
+        return { ok: true, app: 'morrow', link: 1, version: chrome.runtime.getManifest?.()?.version || '', account: settings.account || '', ai: aiName(settings), voice: { name: settings.voice?.name || settings.profile?.name || '', signOff: settings.voice?.signOff || '', notes: settings.voice?.notes || '', preset: settings.voice?.preset || 'friendly', sample: settings.voice?.sample || '' } };
       },
       async decide(email, opts) {
         const settings = await getSettings();
@@ -933,6 +936,8 @@ if (chrome.morrowDesktop) {
         log.info(`Phone asked the AI (${opts.mode})`, { ai: aiName(settings), ms: Date.now() - started });
         return d;
       },
+      linkPull: (body, who) => linkPull(body, who),
+      linkPush: (body, who) => linkPush(body, who),
       async list({ limit }) {
         const settings = await getSettings();
         const state = await getState();
@@ -944,6 +949,168 @@ if (chrome.morrowDesktop) {
       },
     }),
   };
+}
+
+// ---------- Link: one record of what you did, in every Morrow app ----------
+// Morrow for Windows holds it. The Chrome extension on the same computer and Morrow for iPhone pull
+// what changed, merge it with their own and send back what Windows hasn't got (see lib/link.js).
+// Only Morrow's own notes move: nothing here sends, deletes or forwards mail.
+
+// Where Windows keeps the list for an account: the open one, or one parked beside it.
+async function linkStateFor(account) {
+  const acct = String(account || '').toLowerCase();
+  if (!acct) return null;
+  const settings = await getSettings();
+  if (String(settings.account || '').toLowerCase() === acct) return { read: getState, write: async (st) => setState({ ...st, unseen: (await getState()).unseen || 0 }) };
+  const key = stateKey(acct);
+  if (!(await local.get(key))[key]) return null;
+  return { read: async () => ({ ...freshState(), ...((await local.get(key))[key] || {}) }), write: (st) => local.set({ [key]: st }) };
+}
+
+// Whether this copy of Morrow sorts the account, so the app asking can leave sorting to it.
+async function linkInfo(account = '') {
+  const settings = await getSettings();
+  const state = await getState();
+  const mine = !!settings.account && String(settings.account).toLowerCase() === String(account || '').toLowerCase();
+  const recent = Date.now() - (state.lastRun || 0) < Math.max(3 * checkMinutes(settings), 20) * 60000;
+  return { app: 'morrow-windows', version: chrome.runtime.getManifest?.()?.version || '', account: settings.account || '', sorts: mine && !settings.paused && aiReady(settings) && !state.needsAuth && recent };
+}
+
+const linkStore = (who) => ({
+  settings: getSettings,
+  saveSettings: (s) => local.set({ settings: s, linkNote: { at: Date.now(), who } }),
+  where: async (account) => {
+    const w = await linkStateFor(account);
+    return w && { read: async () => normalizeState(await w.read()), write: w.write };
+  },
+});
+
+async function linkPull(body = {}, who = 'another app') {
+  return { ...(await hubPull(linkStore(who), body)), info: await linkInfo(body.account) };
+}
+
+// In the queue, so a check that is running never writes over what came in.
+function linkPush(body = {}, who = 'another app') {
+  return exclusive(async () => {
+    const out = await hubPush(linkStore(who), body);
+    if (out.took) log.info(`Took ${out.took} changes from ${who}`, { skipped: out.skipped });
+    return out;
+  });
+}
+
+if (chrome.morrowDesktop) {
+  globalThis.morrowLink = {
+    handle: makeLinkRoutes({
+      hello: () => linkInfo(''),
+      pull: (body, who) => linkPull(body, who),
+      push: (body, who) => linkPush(body, who),
+      // Sort now, pressed in the Chrome extension while this app sorts.
+      sort: () => sortNow(),
+    }),
+  };
+}
+
+// The Chrome extension's side: it asks Morrow for Windows on this computer.
+async function windowsCall(key, method, path, body, timeout = 15000) {
+  const ctrl = new AbortController();
+  const t = setTimeout(() => ctrl.abort(), timeout);
+  try {
+    const res = await fetch(`http://127.0.0.1:${LINK_PORT}${path}`, {
+      method,
+      headers: { Authorization: `Bearer ${key}`, ...(body ? { 'Content-Type': 'application/json' } : {}) },
+      body: body ? JSON.stringify(body) : undefined,
+      signal: ctrl.signal,
+    });
+    const j = await res.json().catch(() => ({}));
+    if (res.status === 401) throw Object.assign(new Error('Morrow for Windows didn’t accept the link code. Copy a fresh one from Morrow for Windows: Settings, Chrome extension.'), { code: 'bad_key' });
+    if (!res.ok) throw Object.assign(new Error(j?.error || `Morrow for Windows answered ${res.status}`), { code: 'http' });
+    return j;
+  } catch (e) {
+    if (e.code) throw e;
+    throw Object.assign(new Error('Morrow for Windows isn’t answering. Check that it’s running (it lives in the tray) and that the link is on in its Settings.'), { code: 'offline' });
+  } finally {
+    clearTimeout(t);
+  }
+}
+
+const linkOn = (s) => !chrome.morrowDesktop && !!s.windowsLink?.on && !!s.windowsLink?.key;
+
+async function linkOnce() {
+  const settings = await getSettings();
+  if (!linkOn(settings)) return null;
+  const key = settings.windowsLink.key;
+  const keyMark = hashOf(key);
+  const saved = (await local.get('linkBase')).linkBase || {};
+  // A new link code may be another computer: start from nothing rather than from its base.
+  const base = saved.key === keyMark ? saved : {};
+  const state = settings.account ? normalizeState(await getState()) : null;
+  try {
+    const out = await syncWithHub({
+      pull: (b) => windowsCall(key, 'POST', '/link/pull', b),
+      push: (b) => windowsCall(key, 'POST', '/link/push', b),
+    }, { account: settings.account, settings, state, base });
+    if (changed(out.cfg)) {
+      // Settings changed here a moment ago keep the newer change; the next pass sends it.
+      const now = await getSettings();
+      const g = guard(settingsEntries(now), { ...out.cfg, seen: hashesOf(settingsEntries(settings)) });
+      if (changed(g.ok)) await local.set({ settings: applySettings(now, g.ok), linkNote: { at: Date.now(), who: 'Morrow for Windows' } });
+    }
+    if (state && (changed(out.state) || out.lists)) {
+      const a = applyState(state, out.state || {});
+      const b = addLists(state, out.lists);
+      if (a || b) await setState({ ...state, unseen: (await getState()).unseen || 0 });
+    }
+    const status = { ok: true, at: Date.now(), info: out.info, error: out.pushed ? '' : out.pushError || 'Morrow for Windows didn’t take the changes' };
+    await local.set({ linkBase: { key: keyMark, ...out.base }, linkStatus: status });
+    const took = Object.keys(out.cfg.set).length + out.cfg.del.length + (out.state ? Object.keys(out.state.set).length + out.state.del.length : 0);
+    if (took || out.sent.cfg || out.sent.state) log.info(`Linked with Morrow for Windows: ${took} in, ${out.sent.cfg + out.sent.state} out`);
+    return status;
+  } catch (e) {
+    const status = { ok: false, at: Date.now(), error: String(e.message || e), code: e.code || '' };
+    await local.set({ linkStatus: status });
+    return status;
+  }
+}
+
+// One pass at a time, in the queue with sorting. Asked again while one waits: the same pass.
+let linkWaiting = null;
+function linkSync() {
+  if (chrome.morrowDesktop) return Promise.resolve(null);
+  if (!linkWaiting) linkWaiting = exclusive(async () => { linkWaiting = null; return linkOnce(); });
+  return linkWaiting;
+}
+const LINK_AFTER = new Set(['setStatus', 'archive', 'unarchive', 'snooze', 'unsnooze', 'wake', 'markDone', 'archiveMany', 'runAction', 'screen', 'unblockSender', 'promiseDone', 'forgetLearned', 'saveDraft', 'redraft', 'draftReply', 'openEmail', 'addPersonRule', 'imageSender', 'adopt', 'startOver', 'seen']);
+let linkTimer = null;
+function linkSoon(ms = 2500) {
+  if (chrome.morrowDesktop) return;
+  clearTimeout(linkTimer);
+  linkTimer = setTimeout(() => linkSync().catch(() => {}), ms);
+}
+
+// The check on the timer. With Morrow for Windows sorting this inbox, this copy shows its work
+// instead of sorting the same mail again.
+async function sortTick() {
+  const linked = await linkSync().catch(() => null);
+  if (linked?.ok && linked.info?.sorts) return { ok: true, linked: true };
+  const out = await sortNow();
+  if (linked) linkSoon(500);
+  return out;
+}
+
+// Sort now, pressed here: Morrow for Windows sorts when it does the sorting, then this copy catches up.
+async function sortPressed() {
+  const linked = await linkSync().catch(() => null);
+  if (linked?.ok && linked.info?.sorts) {
+    const key = (await getSettings()).windowsLink.key;
+    try {
+      const out = await windowsCall(key, 'POST', '/link/sort', {}, 330000);
+      await linkSync().catch(() => {});
+      return { ...out, linked: true };
+    } catch { /* Windows stopped answering: sort here. */ }
+  }
+  const out = await sortNow();
+  if (linked) linkSoon(500);
+  return out;
 }
 
 // ---------- One inbox across accounts ----------
@@ -1044,13 +1211,16 @@ chrome.storage.onChanged.addListener((changes, area) => {
   if (area !== 'local' || !changes.settings) return;
   const a = withDefaults(changes.settings.oldValue);
   const b = withDefaults(changes.settings.newValue);
-  if (checkMinutes(a) !== checkMinutes(b) || a.paused !== b.paused || a.digestTime !== b.digestTime) schedule();
+  if (checkMinutes(a) !== checkMinutes(b) || a.paused !== b.paused || a.digestTime !== b.digestTime || JSON.stringify(a.windowsLink) !== JSON.stringify(b.windowsLink)) schedule();
+  // A setting you share changed: tell Morrow for Windows soon.
+  if (linkOn(b) && hashOf(settingsEntries(a)) !== hashOf(settingsEntries(b))) linkSoon();
   // Everyone already in Morrow's list counts as known when the Screener is turned on.
   if (b.screener && !a.screener) exclusive(async () => { const st = await getState(); seedSenders(st); await setState(st); }).catch(() => {});
 });
 
 chrome.alarms.onAlarm.addListener((a) => {
-  if (a.name === 'sort') sortNow();
+  if (a.name === 'sort') sortTick();
+  if (a.name === 'link') linkSync().catch(() => {});
   // Skip an import tick while another job is running; the next minute picks it up.
   if (a.name === 'import' && !busy) importNow();
   if (a.name === 'digest') digest();
@@ -1066,10 +1236,12 @@ chrome.notifications.onClicked.addListener((id) => {
 
 chrome.runtime.onMessage.addListener((msg, _sender, reply) => {
   if (msg?.target === 'offscreen') return false;
+  // Something you did here, or the panel opened: catch up with Morrow for Windows soon.
+  if (LINK_AFTER.has(msg?.type)) linkSoon(msg.type === 'seen' ? 300 : 2500);
   (async () => {
     switch (msg?.type) {
       case 'sort':
-        return sortNow();
+        return sortPressed();
       case 'connect': {
         // The welcome screen shows each step, so it never looks frozen. With add, Google asks which
         // account; a different one is added next to the open one, which keeps its mail.
@@ -1229,6 +1401,34 @@ chrome.runtime.onMessage.addListener((msg, _sender, reply) => {
         await local.set({ settings: { ...settings, phone: { ...settings.phone, key } } });
         return { ok: true, key };
       }
+      case 'chromeLinkKey': {
+        // Morrow for Windows: a new link code for the Chrome extension; the old one stops working at once.
+        const settings = await getSettings();
+        const key = newMcpKey();
+        await local.set({ settings: { ...settings, chromeLink: { ...settings.chromeLink, key } } });
+        return { ok: true, key };
+      }
+      case 'chromeLinkInfo':
+        return { ok: true, ...((await globalThis.morrowLinkInfo?.()) || { available: false }) };
+      case 'windowsLink': {
+        // The Chrome extension: link to Morrow for Windows with its code, or unlink.
+        const settings = await getSettings();
+        if (!msg.key) {
+          await local.set({ settings: { ...settings, windowsLink: { on: false, key: '' } } });
+          await local.remove(['linkBase', 'linkStatus']);
+          return { ok: true };
+        }
+        try {
+          const hello = await windowsCall(msg.key, 'GET', '/link/hello', null, 6000);
+          await local.set({ settings: { ...(await getSettings()), windowsLink: { on: true, key: msg.key } } });
+          const first = await linkSync();
+          return { ok: !!first?.ok, error: first?.error || '', hello, status: first };
+        } catch (e) {
+          return { ok: false, error: e.message, code: e.code || '' };
+        }
+      }
+      case 'linkNow':
+        return { ok: true, status: await linkSync() };
       case 'phoneInfo':
         return { ok: true, ...((await globalThis.morrowPhoneInfo?.()) || { available: false }) };
       case 'mcpInfo':
