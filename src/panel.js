@@ -14,7 +14,8 @@ import { briefData, briefDue, greeting } from './lib/brief.js';
 import { openPromises, dueWords } from './lib/promises.js';
 import { appOn } from './lib/auth.js';
 import { attachMention } from './lib/mention.js';
-import { suggest, peopleFromItems, emailsFromItems, labelsFrom, serializeTokens, draftInsert, replaceAt } from './lib/tags.js';
+import { suggest, peopleFromItems, emailsFromItems, labelsFrom, serializeTokens, draftInsert, replaceAt, attachmentsFromItems, DOC_CHARS } from './lib/tags.js';
+import { fileText } from './lib/attachments.js';
 
 export { relTime };
 
@@ -435,7 +436,7 @@ const EMPTY = {
 };
 
 // The name of any mailbox key: a status tab, a Morrow box or a smart label.
-const VIEWS = { today: 'Today', newsletters: 'Newsletters', promises: 'Promises' };
+const VIEWS = { today: 'Today', newsletters: 'Newsletters', promises: 'Promises', meetings: 'Meetings' };
 const boxName = (key) => (key === 'all' && FULL ? 'Inbox' : key.startsWith('label:') ? key.slice(6) : VIEWS[key] || EXTRA_BOXES[key]?.name || TABS.find(([k]) => k === key)?.[1] || key);
 // A smart label's leading emoji, if it has one, and its name without it.
 const EMOJI_START = /^(\p{Extended_Pictographic}(?:\uFE0F|\u200D\p{Extended_Pictographic})*)\s*/u;
@@ -507,6 +508,8 @@ function renderOverview() {
   } else if (t === 'newsletters') {
     const block = newslettersBlock(now);
     if (block) out.push(block);
+  } else if (t === 'meetings') {
+    out.push(meetingsBlock(now));
   } else if (t === 'promises') {
     const block = promisesBlock(now);
     if (block) out.push(block);
@@ -977,6 +980,12 @@ function briefCard(groups, now, dismissable, popup = false) {
   if (b.wakingToday) extras.push(`${plural(b.wakingToday, 'snoozed email')} ${b.wakingToday === 1 ? 'comes' : 'come'} back today.`);
   const go = (key, text) => el('button', { type: 'button', class: 'link', onclick: () => (FULL ? pick(key) : (ui.tab = key, renderOverview())) }, text);
   const recap = [
+    (() => {
+      if (ui.settings.meetingBriefs === false || !appOn(ui.settings, 'calendar')) return null;
+      loadMeetings();
+      const next = meetings.briefs.find((m) => m.start > now - 15 * 60e3);
+      return next ? go('meetings', `Next meeting: ${next.title} at ${clock(next.start)}`) : null;
+    })(),
     b.promisesDue ? go('promises', `${plural(b.promisesDue, 'promise')} due today`) : null,
     b.autoArchived ? go('autoarchived', `Morrow archived ${plural(b.autoArchived, 'email')} for you`) : null,
     b.screening ? go('screener', `${plural(b.screening, 'new sender')} in the Screener`) : null,
@@ -998,6 +1007,7 @@ function briefCard(groups, now, dismissable, popup = false) {
     !FULL ? el('div', { class: 'brief-links' },
       el('button', { type: 'button', class: 'link', onclick: () => { ui.tab = 'snoozed'; renderOverview(); } }, 'Snoozed'),
       el('button', { type: 'button', class: 'link', onclick: () => { ui.tab = 'newsletters'; renderOverview(); } }, 'Newsletters'),
+      ui.settings.meetingBriefs !== false && appOn(ui.settings, 'calendar') ? el('button', { type: 'button', class: 'link', onclick: () => { ui.tab = 'meetings'; renderOverview(); } }, 'Meetings') : null,
       ui.settings.promises !== false ? el('button', { type: 'button', class: 'link', onclick: () => { ui.tab = 'promises'; renderOverview(); } }, 'Promises') : null,
       ui.settings.screener ? el('button', { type: 'button', class: 'link', onclick: () => { ui.tab = 'screener'; renderOverview(); } }, 'Screener') : null,
       ui.settings.autoArchive?.on ? el('button', { type: 'button', class: 'link', onclick: () => { ui.tab = 'autoarchived'; renderOverview(); } }, 'Archived for you') : null) : null);
@@ -1495,6 +1505,47 @@ function newslettersBlock(now) {
     el('ul', { class: 'mail nl-list' }, senders.map(card)));
 }
 
+// ---------- Meeting briefs ----------
+// Before each meeting with other people: who is coming, your latest emails with them, and what
+// was said last time, from Granola. Loaded from the worker and kept for a few minutes.
+const meetings = { at: 0, loading: false, briefs: [], off: '', error: '' };
+async function loadMeetings(force = false) {
+  if (meetings.loading || (!force && Date.now() - meetings.at < 5 * 60e3)) return;
+  meetings.loading = true;
+  const res = await send({ type: 'meetingBriefs' });
+  Object.assign(meetings, { loading: false, at: Date.now(), briefs: res?.ok ? res.briefs || [] : [], off: res?.off || '', error: res?.ok ? '' : res?.error || '' });
+  if (ui.tab === 'meetings' || ui.tab === 'today') rerender();
+}
+
+function meetingCard(b, now) {
+  const mins = Math.round((b.start - now) / 60e3);
+  const when = mins <= 0 ? 'Now' : mins < 60 ? `In ${mins} min` : clock(b.start);
+  return el('section', { class: 'meeting' },
+    el('div', { class: 'meeting-head' },
+      el('p', { class: 'eyebrow' }, `${when} · ${clock(b.start)} to ${clock(b.end)}`),
+      el('h3', {}, b.title)),
+    el('p', { class: 'muted small' }, `With ${b.people.map((p) => p.name || p.email).slice(0, 5).join(', ')}${b.people.length > 5 ? ` and ${b.people.length - 5} more` : ''}`),
+    b.emails.length
+      ? el('ul', { class: 'mail meeting-mail' }, b.emails.map((e) => el('li', {},
+        e.id && itemById(e.id)
+          ? el('button', { type: 'button', class: 'open', 'data-row': '', onclick: () => openEmail(e.id) }, el('span', { class: 'who' }, e.from || ''), el('span', { class: 'when num' }, relTime(e.date)), el('span', { class: 'subject' }, e.subject || '(no subject)'), e.summary ? el('span', { class: 'summary' }, e.summary) : null)
+          : el('a', { class: 'open', 'data-row': '', href: threadLink(e.threadId, ui.settings.account), target: '_blank', rel: 'noopener' }, el('span', { class: 'who' }, e.from || ''), el('span', { class: 'when num' }, relTime(e.date)), el('span', { class: 'subject' }, e.subject || '(no subject)'), e.summary ? el('span', { class: 'summary' }, e.summary) : null))))
+      : el('p', { class: 'muted small' }, 'No recent emails with them in Morrow.'),
+    b.lastNote
+      ? el('div', { class: 'meeting-note' }, el('p', { class: 'eyebrow' }, `Last time, from Granola: ${b.lastNote.title}`), el('p', { class: 'note-text' }, b.lastNote.summary))
+      : b.granola ? el('p', { class: 'muted small' }, 'No Granola notes from an earlier meeting with them.') : null);
+}
+
+function meetingsBlock(now) {
+  loadMeetings();
+  const head = el('h2', {}, 'Meetings', el('span', { class: 'num' }, String(meetings.briefs.length)));
+  if (meetings.off === 'calendar') return el('section', { class: 'empty' }, el('h2', {}, 'Turn on Google Calendar'), el('p', { class: 'muted' }, 'Meeting briefs read your calendar. Turn on Calendar in Settings, Google apps.'), el('button', { type: 'button', onclick: () => openSettings('apps') }, 'Open Google apps'));
+  if (meetings.off === 'briefs') return el('section', { class: 'empty' }, el('h2', {}, 'Meeting briefs are off'), el('p', { class: 'muted' }, 'Turn them on in Settings, Google apps.'));
+  if (meetings.error) return el('section', { class: 'empty' }, el('h2', {}, 'Morrow could not read your calendar'), el('p', { class: 'muted' }, meetings.error));
+  if (!meetings.briefs.length) return el('section', { class: 'empty' }, el('h2', {}, meetings.loading || !meetings.at ? 'Looking at your calendar…' : 'No meetings with others in the next day'), el('p', { class: 'muted' }, 'A brief shows up here for each meeting with other people, with your latest emails with them.'));
+  return el('section', { class: 'group first meetings' }, head, ...meetings.briefs.map((b) => meetingCard(b, now)));
+}
+
 // What you promised in mail you sent, and what people asked of you by a date, soonest first.
 function promisesBlock(now) {
   const list = openPromises({ ...ui.state, items: items() }, now);
@@ -1696,7 +1747,7 @@ function renderDraft() {
       }
     });
     const field = el('div', { class: 'draft-field' }, text);
-    attachMention(text, { host: field, placement: 'below', load: mentionSources, pick: (it, at, caret) => insertInDraft(text, draftInsert(it), at, caret) });
+    attachMention(text, { host: field, placement: 'below', load: (q, show) => { mentionFiles = false; return mentionSources(q, show); }, pick: (it, at, caret) => insertInDraft(text, draftInsert(it), at, caret) });
     kids.push(field, el('div', { class: 'draft-foot' },
       el('button', { type: 'button', class: 'primary', id: 'save-draft', onclick: saveDraft, disabled: busy || undefined }, 'Save to Gmail'),
       appOn(ui.settings, 'calendar') ? el('button', { type: 'button', id: 'suggest-times', disabled: busy || undefined, onclick: suggestTimes, title: 'Add your free times from Google Calendar' }, timesIcon(), 'Suggest times') : null,
@@ -1751,25 +1802,41 @@ const noteOf = (res) => (res && res.ok === false && res.code !== 'off' && res.co
 
 // What the @ menu can show: Morrow's own items at once, then Contacts, Drive and Calendar if on.
 let mentionTimer;
+// Calendar events for the @ menu, read once and kept a few minutes.
+let eventsCache = null;
+async function upcomingEvents() {
+  if (!appOn(ui.settings, 'calendar')) return [];
+  if (eventsCache && Date.now() - eventsCache.at < 5 * 60000) return eventsCache.events;
+  const res = await send({ type: 'upcomingEvents' });
+  eventsCache = { at: Date.now(), events: res?.ok ? res.events || [] : [] };
+  return eventsCache.events;
+}
+
+// Files picked from the computer in this session, so they can be tagged again.
+const pickedDocs = [];
+let mentionFiles = false;
 function mentionSources(query, show) {
   const items = ui.state.items || [];
-  const local = { people: peopleFromItems(items), emails: emailsFromItems(items), labels: labelsFrom(ui.settings), files: [], times: appOn(ui.settings, 'calendar') ? timesCache?.times || [] : [] };
+  // Files from the computer go to the AI with the question, so they are offered in Ask only.
+  const local = { people: peopleFromItems(items), emails: emailsFromItems(items), labels: labelsFrom(ui.settings), files: [], attachments: mentionFiles ? attachmentsFromItems(items) : [], docs: mentionFiles ? pickedDocs : [], canPickFile: mentionFiles, events: eventsCache?.events || [], notes: [], times: appOn(ui.settings, 'calendar') ? timesCache?.times || [] : [] };
   show({ groups: suggest(query, local) });
   const s = ui.settings;
-  const wants = { contacts: appOn(s, 'contacts') && query.length > 0, drive: appOn(s, 'drive'), calendar: appOn(s, 'calendar') && !timesCache };
+  const wants = { contacts: appOn(s, 'contacts') && query.length > 0, drive: appOn(s, 'drive'), calendar: appOn(s, 'calendar') && !timesCache, events: appOn(s, 'calendar') && !eventsCache, notes: !!s.granolaKey && mentionFiles };
   if (!Object.values(wants).some(Boolean)) return;
   clearTimeout(mentionTimer);
   return new Promise((done) => {
     mentionTimer = setTimeout(async () => {
-      const [people, files, times] = await Promise.all([
+      const [people, files, times, events, notes] = await Promise.all([
         wants.contacts ? send({ type: 'searchPeople', query }) : null,
         wants.drive ? send({ type: 'searchFiles', query }) : null,
         wants.calendar ? freeTimes() : null,
+        wants.events ? upcomingEvents() : null,
+        wants.notes ? send({ type: 'searchNotes', query }) : null,
       ]);
       const known = new Set(local.people.map((p) => p.email));
       const more = (people?.people || []).filter((p) => !known.has(p.email));
-      const merged = { ...local, people: [...local.people, ...more], files: files?.files || [], times: times?.times || local.times };
-      show({ groups: suggest(query, merged), note: noteOf(people) || noteOf(files) || noteOf(times?.error) });
+      const merged = { ...local, people: [...local.people, ...more], files: files?.files || [], times: times?.times || local.times, events: events || local.events, notes: notes?.notes || [] };
+      show({ groups: suggest(query, merged), note: noteOf(people) || noteOf(files) || noteOf(times?.error) || noteOf(notes) });
       done();
     }, 180);
   });
@@ -1814,7 +1881,39 @@ function renderAskTokens() {
   $('#ask-field')?.classList.toggle('has-tags', ui.askTokens.length > 0);
 }
 
-function pickForAsk(it, at, caret) {
+// "Choose a file…" in the @ menu: read a PDF, Word, Excel or text file here, in the app, and tag it.
+// Its text goes to the AI with the question and is not kept.
+function chooseFile() {
+  return new Promise((resolve) => {
+    const input = el('input', { type: 'file', accept: '.pdf,.docx,.xlsx,.txt,.csv,.md,application/pdf,text/plain,text/csv', hidden: true });
+    input.addEventListener('change', async () => {
+      const f = input.files?.[0];
+      input.remove();
+      if (!f) return resolve(null);
+      if (f.size > 6_000_000) { toast('That file is too big. Pick one under 6 MB.'); return resolve(null); }
+      const text = await fileText(new Uint8Array(await f.arrayBuffer()), f.type, f.name).catch(() => '');
+      if (!text) { toast(`Morrow couldn’t read the text in ${f.name}`); return resolve(null); }
+      const doc = { name: f.name.slice(0, 120), text: text.slice(0, DOC_CHARS) };
+      pickedDocs.unshift(doc);
+      if (pickedDocs.length > 5) pickedDocs.pop();
+      resolve({ kind: 'doc', key: `d:${doc.name}`, label: doc.name, sub: 'From your computer', value: doc });
+    }, { once: true });
+    document.body.append(input);
+    input.click();
+  });
+}
+
+async function pickForAsk(it, at, caret) {
+  if (it.kind === 'doc' && it.value?.pick) {
+    const input = $('#ask-input');
+    const v = input.value;
+    input.value = `${v.slice(0, at.start).replace(/\s+$/, '')} ${v.slice(caret).replace(/^\s+/, '')}`.trim();
+    const doc = await chooseFile();
+    if (doc && !ui.askTokens.some((t) => t.key === doc.key)) ui.askTokens = [...ui.askTokens, doc].slice(0, 8);
+    renderAskTokens();
+    input.focus();
+    return;
+  }
   const input = $('#ask-input');
   const v = input.value;
   const before = v.slice(0, at.start).replace(/\s+$/, '');
@@ -1827,7 +1926,7 @@ function pickForAsk(it, at, caret) {
 }
 
 const askInput = $('#ask-input');
-attachMention(askInput, { host: $('#ask-field'), placement: 'above', load: mentionSources, pick: pickForAsk });
+attachMention(askInput, { host: $('#ask-field'), placement: 'above', load: (q, show) => { mentionFiles = true; return mentionSources(q, show); }, pick: pickForAsk });
 askInput.addEventListener('keydown', (e) => {
   if (e.key === 'Backspace' && !askInput.value.slice(0, askInput.selectionStart).length && askInput.selectionStart === askInput.selectionEnd && ui.askTokens.length) {
     e.preventDefault();
@@ -2382,6 +2481,7 @@ const ICONS = {
   urgent: '<path d="M12 4v10M12 19v.5"/>',
   done: '<circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/>',
   archived: '<rect x="3" y="4" width="18" height="5" rx="1"/><path d="M5 9v10h14V9M10 13h4"/>',
+  meetings: '<rect x="3.5" y="5" width="17" height="15" rx="2.5"/><path d="M3.5 10h17M8 3v4M16 3v4"/><circle cx="12" cy="15" r="1.6"/>',
   promises: '<path d="M8 12.5 11 15.5 16.5 9"/><path d="M12 3a9 9 0 1 0 9 9"/><path d="M17 3h4v4"/>',
   screener: '<circle cx="9" cy="8" r="3.5"/><path d="M3 19.5a6 6 0 0 1 12 0"/><path d="M17 8v6M14 11h6"/>',
   autoarchived: '<rect x="3" y="4" width="18" height="5" rx="1"/><path d="M5 9v10h14V9"/><path d="M12 3.5l.9 1.9 2 .3-1.5 1.4.4 2-1.8-1-1.8 1 .4-2-1.5-1.4 2-.3z" transform="translate(0 8.5)"/>',
@@ -2428,7 +2528,7 @@ function pick(key) {
 
 function renderSidebar(groups, now) {
   const all = { ...ui.state, items: items() };
-  const count = (key) => (key === 'today' ? briefData(all, { now }).needsYou : key === 'newsletters' ? newsletterSenders(all.items, { now }).length : key === 'promises' ? openPromises(all, now).length : groups[key] ? groups[key].length : boxItems(all, key, { now }).length);
+  const count = (key) => (key === 'today' ? briefData(all, { now }).needsYou : key === 'newsletters' ? newsletterSenders(all.items, { now }).length : key === 'promises' ? openPromises(all, now).length : key === 'meetings' ? meetings.briefs.length : groups[key] ? groups[key].length : boxItems(all, key, { now }).length);
   const statusColor = (k) => ui.settings.statusLabels?.[k]?.color;
   const row = (key, color) => {
     const n = key === 'all' ? ['needs_reply', 'todo', 'waiting', 'fyi', 'promotion'].reduce((a, k) => a + groups[k].length, 0) : count(key);
@@ -2453,6 +2553,7 @@ function renderSidebar(groups, now) {
   $('#sidebar').replaceChildren(...[
     block('mailboxes', 'Mailboxes', [row('all'), row('needs_reply', statusColor('needs_reply')), row('todo', statusColor('todo')), row('waiting', statusColor('waiting')), row('fyi', statusColor('fyi')), row('promotion', statusColor('promotion'))]),
     block('morrow', 'Morrow', [row('today', 'var(--orange)'), row('drafts'), row('urgent', 'var(--red)'), row('snoozed', 'var(--indigo)'), row('newsletters'),
+      ui.settings.meetingBriefs !== false && appOn(ui.settings, 'calendar') ? row('meetings', 'var(--indigo)') : null,
       ui.settings.promises !== false ? row('promises') : null,
       ui.settings.screener || count('screener') ? row('screener', 'var(--orange)') : null,
       ui.settings.autoArchive?.on || count('autoarchived') ? row('autoarchived') : null,
@@ -2466,6 +2567,7 @@ function renderSidebar(groups, now) {
     : t === 'today' ? briefData(all, { now }).needsYou
       : t === 'newsletters' ? newsletterSenders(all.items, { now }).length
         : t === 'promises' ? openPromises(all, now).length
+          : t === 'meetings' ? meetings.briefs.length
         : groups[t] ? groups[t].length : boxItems(all, t, { now, query: ui.query }).length;
   const what = t === 'today' ? `${shown} need${shown === 1 ? 's' : ''} you` : t === 'newsletters' ? plural(shown, 'sender') : plural(shown, 'email');
   $('#list-head').replaceChildren(el('h2', {}, boxName(ui.tab)), el('p', { class: 'muted small num' }, ui.query && t !== 'today' ? `${shown} matching “${ui.query}”` : what));

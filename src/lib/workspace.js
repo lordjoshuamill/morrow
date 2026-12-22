@@ -96,6 +96,25 @@ export function makeWorkspace(getToken, fetchImpl = fetch, onAuthFail = async ()
       .map((e) => ({ title: String(e.summary || '(no title)').slice(0, 120), start: Date.parse(e.start?.dateTime || e.start?.date), end: Date.parse(e.end?.dateTime || e.end?.date), allDay: !e.start?.dateTime }));
   }
 
+  // Meetings in the next hours with who is invited, for meeting briefs.
+  async function meetings(timeMin, timeMax, max = 15) {
+    const r = await call('calendar', `${CAL}/calendars/primary/events?${q({
+      timeMin: new Date(timeMin).toISOString(),
+      timeMax: new Date(timeMax).toISOString(),
+      singleEvents: 'true',
+      orderBy: 'startTime',
+      maxResults: String(max),
+      fields: 'items(id,summary,start,end,status,htmlLink,attendees(email,displayName,self,resource,responseStatus))',
+    })}`);
+    return (r?.items || [])
+      .filter((e) => e.status !== 'cancelled' && !(e.attendees || []).some((a) => a.self && a.responseStatus === 'declined'))
+      .map((e) => ({
+        id: String(e.id || ''), title: String(e.summary || '(no title)').slice(0, 120), start: Date.parse(e.start?.dateTime || e.start?.date), end: Date.parse(e.end?.dateTime || e.end?.date), allDay: !e.start?.dateTime,
+        link: /^https:\/\/www\.google\.com\/calendar\//.test(e.htmlLink || '') ? e.htmlLink : '',
+        attendees: (e.attendees || []).slice(0, 30).map((a) => ({ email: String(a.email || '').toLowerCase(), name: String(a.displayName || '').slice(0, 80), self: !!a.self, resource: !!a.resource })),
+      }));
+  }
+
   // People in Contacts and "other contacts" (people the user has written to). Google asks for an
   // empty warmup search before the first real one, so its cache is fresh.
   let warmed = false;
@@ -169,5 +188,5 @@ export function makeWorkspace(getToken, fetchImpl = fetch, onAuthFail = async ()
     return out;
   }
 
-  return { freeBusy, events, searchPeople, searchFiles, contactPhotos };
+  return { freeBusy, events, meetings, searchPeople, searchFiles, contactPhotos };
 }

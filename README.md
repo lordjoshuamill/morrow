@@ -54,6 +54,9 @@ A free Chrome extension and Windows app that sorts your inbox by what needs you 
 - **Reads attachments**: the text of attached PDF, Word, Excel and text files goes to your AI with the email, so summaries and drafts get amounts and dates right.
 - **Standing rules in plain words**: "When an email is an invoice from a client, move it to To Do." The AI checks each new email; Morrow only sorts, labels, archives, skips the draft or notifies you.
 - **Promises**: what you said you'd do in mail you sent ("I'll send it Friday") and what people asked of you by a date, in one list with due dates and in the morning brief.
+- **Meeting briefs**: before each meeting with other people, a card with your latest emails with them, and a notification half an hour before (needs Google Calendar).
+- **Granola** (optional, read only): with your Granola API key, briefs show what was said the last time you met, and you can @ tag Granola notes in Ask.
+- **Tag anything with @** in Ask: people, emails, labels, Drive files, files attached to emails, a file from your computer (PDF, Word, Excel, text), calendar events and Granola notes.
 - **Any language**: drafts are written in the sender's language (or always yours), summaries come in your language, and **Translate** shows any email in your language.
 - **Free AI on your own computer** with Ollama (Qwen or Gemma) or Chrome's built-in Gemini Nano. Claude is optional and paid.
 - **Morrow for Windows**: the same app in your tray, so sorting keeps going with Chrome closed. It updates itself.

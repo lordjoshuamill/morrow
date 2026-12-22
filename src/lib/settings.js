@@ -107,6 +107,9 @@ export const DEFAULTS = {
   standing: [],
   // Read sent mail for promises, and keep track of dates people ask for.
   promises: true,
+  // Meeting briefs before meetings on Google Calendar, and Granola notes with your own API key.
+  meetingBriefs: true,
+  granolaKey: '',
 };
 
 export const LANGUAGES = ['English', 'French', 'Portuguese', 'Spanish', 'German', 'Italian', 'Dutch', 'Swahili', 'Arabic', 'Chinese', 'Japanese', 'Korean', 'Hindi', 'Russian', 'Turkish'];
@@ -180,6 +183,8 @@ export function withDefaults(saved = {}) {
     readAttachments: s.readAttachments !== false,
     standing: cleanStanding(s.standing),
     promises: s.promises !== false,
+    meetingBriefs: s.meetingBriefs !== false,
+    granolaKey: typeof s.granolaKey === 'string' ? s.granolaKey.trim().slice(0, 200) : '',
     myLanguage: typeof s.myLanguage === 'string' ? s.myLanguage.trim().slice(0, 40) : '',
     setupHidden: !!s.setupHidden,
     imageSenders: Array.isArray(s.imageSenders) ? [...new Set(s.imageSenders.filter((x) => typeof x === 'string' && x.includes('@')).map((x) => x.trim().toLowerCase()))].slice(-300) : [],

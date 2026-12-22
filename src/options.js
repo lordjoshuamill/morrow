@@ -10,6 +10,7 @@ import { moveIntoApp } from './lib/app.js';
 import { updateText, runUpdateAction } from './lib/updatetext.js';
 import { EXTENSION_URL } from './lib/links.js';
 import { waitForOllama, getOllama } from './lib/localai.js';
+import { GRANOLA_ORIGIN } from './lib/granola.js';
 
 const log = makeLogger('settings');
 catchUncaught(window, log);
@@ -581,6 +582,8 @@ function bindSmart() {
     });
   }
   check('screener', () => settings.screener, (v) => (settings.screener = v));
+  check('meetingBriefs', () => settings.meetingBriefs, (v) => (settings.meetingBriefs = v));
+  bindGranola();
   check('readAttachments', () => settings.readAttachments, (v) => (settings.readAttachments = v));
   check('promisesOn', () => settings.promises, (v) => (settings.promises = v));
   check('nl_batch', () => settings.newsletters.batch, (v) => (settings.newsletters = { ...settings.newsletters, batch: v }));
@@ -598,6 +601,42 @@ function bindSmart() {
   $('#forgetLearned').onclick = async () => { await send({ type: 'forgetLearned' }); toast('Morrow forgot what it learned'); };
   syncSmart();
   renderSmartState();
+}
+
+// Granola: the key is checked with Granola before it is saved. In Chrome, Morrow asks for access
+// to Granola's address only when you connect it.
+function bindGranola() {
+  const input = $('#granolaKey');
+  const say = (t) => { $('#granolaStatus').textContent = t; };
+  const show = () => {
+    const on = !!settings.granolaKey;
+    $('#granolaRemove').hidden = !on;
+    $('#granolaConnect').textContent = on ? 'Change key' : 'Connect';
+    input.value = '';
+    input.placeholder = on ? 'Connected. Paste a new key to change it' : 'Granola API key';
+    say(on ? 'Connected. Meeting briefs and @ tags in Ask can use your Granola notes.' : '');
+  };
+  $('#granolaConnect').onclick = async () => {
+    const key = input.value.trim();
+    if (!key) return say('Paste your Granola API key first.');
+    if (chrome.permissions?.request) {
+      const granted = await chrome.permissions.request({ origins: [GRANOLA_ORIGIN] }).catch(() => false);
+      if (!granted) return say('Morrow needs your OK to reach Granola. Press Connect again and choose Allow.');
+    }
+    say('Checking the key with Granola…');
+    const res = await send({ type: 'granolaCheck', key });
+    if (!res?.ok) return say(res?.error || 'Granola did not accept the key.');
+    settings.granolaKey = key;
+    await save(true);
+    show();
+  };
+  $('#granolaRemove').onclick = async () => {
+    settings.granolaKey = '';
+    await save(true);
+    show();
+    say('Disconnected. Morrow no longer reads your Granola notes.');
+  };
+  show();
 }
 
 function syncSmart() {
