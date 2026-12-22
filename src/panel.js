@@ -436,7 +436,7 @@ const EMPTY = {
 };
 
 // The name of any mailbox key: a status tab, a Morrow box or a smart label.
-const VIEWS = { today: 'Today', newsletters: 'Newsletters', promises: 'Promises', meetings: 'Meetings' };
+const VIEWS = { today: 'Today', newsletters: 'Newsletters', promises: 'Promises', meetings: 'Meetings', everyone: 'All inboxes' };
 const boxName = (key) => (key === 'all' && FULL ? 'Inbox' : key.startsWith('label:') ? key.slice(6) : VIEWS[key] || EXTRA_BOXES[key]?.name || TABS.find(([k]) => k === key)?.[1] || key);
 // A smart label's leading emoji, if it has one, and its name without it.
 const EMOJI_START = /^(\p{Extended_Pictographic}(?:\uFE0F|\u200D\p{Extended_Pictographic})*)\s*/u;
@@ -508,6 +508,8 @@ function renderOverview() {
   } else if (t === 'newsletters') {
     const block = newslettersBlock(now);
     if (block) out.push(block);
+  } else if (t === 'everyone') {
+    out.push(everyoneBlock(now));
   } else if (t === 'meetings') {
     out.push(meetingsBlock(now));
   } else if (t === 'promises') {
@@ -538,7 +540,7 @@ function renderOverview() {
     const rows = list.map(make);
     if (rows.length) out.push(section(boxName(t), rows, { cls: 'first', limit: 100 }));
   }
-  const hasRows = out.some((n) => n.classList?.contains('group') || n.classList?.contains('brief'));
+  const hasRows = out.some((n) => n.classList?.contains('group') || n.classList?.contains('brief') || n.classList?.contains('empty') || n.dataset?.view);
   if (!hasRows && running) out.push(skeleton());
   else if (!hasRows && !state.import?.active) {
     const [title, text] = ui.query ? ['No matches', `Nothing in the last two weeks matches “${ui.query}”.`]
@@ -1007,6 +1009,7 @@ function briefCard(groups, now, dismissable, popup = false) {
     !FULL ? el('div', { class: 'brief-links' },
       el('button', { type: 'button', class: 'link', onclick: () => { ui.tab = 'snoozed'; renderOverview(); } }, 'Snoozed'),
       el('button', { type: 'button', class: 'link', onclick: () => { ui.tab = 'newsletters'; renderOverview(); } }, 'Newsletters'),
+      manyAccounts() ? el('button', { type: 'button', class: 'link', onclick: () => { ui.tab = 'everyone'; renderOverview(); } }, 'All inboxes') : null,
       ui.settings.meetingBriefs !== false && appOn(ui.settings, 'calendar') ? el('button', { type: 'button', class: 'link', onclick: () => { ui.tab = 'meetings'; renderOverview(); } }, 'Meetings') : null,
       ui.settings.promises !== false ? el('button', { type: 'button', class: 'link', onclick: () => { ui.tab = 'promises'; renderOverview(); } }, 'Promises') : null,
       ui.settings.screener ? el('button', { type: 'button', class: 'link', onclick: () => { ui.tab = 'screener'; renderOverview(); } }, 'Screener') : null,
@@ -1503,6 +1506,57 @@ function newslettersBlock(now) {
     el('h2', {}, 'Newsletters', el('span', { class: 'num' }, String(senders.length))),
     el('p', { class: 'muted small nl-note' }, 'Unsubscribe opens the sender’s own page, or an email in Gmail for you to send. Morrow never sends anything for you.'),
     el('ul', { class: 'mail nl-list' }, senders.map(card)));
+}
+
+// ---------- All inboxes: every Gmail account in one list ----------
+const everyone = { at: 0, loading: false, accounts: [] };
+const manyAccounts = () => (ui.settings.accounts || []).length > 1;
+async function loadEveryone(force = false) {
+  if (everyone.loading || (!force && Date.now() - everyone.at < 60e3)) return;
+  everyone.loading = true;
+  const res = await send({ type: 'allInboxes' });
+  Object.assign(everyone, { loading: false, at: Date.now(), accounts: res?.ok ? res.accounts || [] : [] });
+  if (ui.tab === 'everyone') rerender();
+}
+function everyoneCount(now) {
+  loadEveryone();
+  return everyone.accounts.reduce((n, a) => n + (a.open ? items() : a.items || []).filter((i) => !i.skipped && !i.archived && !i.done && !i.snoozedUntil && ['needs_reply', 'todo'].includes(i.status) && (i.date || i.at) >= now - 14 * DAY).length, 0);
+}
+const ACCOUNT_COLORS = ['#0a84ff', '#ff9f0a', '#30d158', '#bf5af2', '#ff375f', '#64d2ff'];
+const accountColor = (email) => ACCOUNT_COLORS[Math.max(0, (ui.settings.accounts || []).findIndex((a) => a.email.toLowerCase() === String(email).toLowerCase())) % ACCOUNT_COLORS.length];
+
+// Open an email from any account: another account is opened first, then the email.
+async function openFromAccount(email, id) {
+  if (String(email).toLowerCase() === String(ui.settings.account).toLowerCase()) return openEmail(id);
+  toast(`Opening ${email}…`);
+  const res = await send({ type: 'useAccount', email });
+  if (!res?.ok) return showNotice(res?.error || 'Morrow could not open that account');
+  await load();
+  everyone.at = 0;
+  if (res.needsAuth) return showNotice(`Sign in to ${email} again in Settings, Gmail.`);
+  if (itemById(id)) openEmail(id);
+}
+
+function everyoneBlock(now) {
+  loadEveryone();
+  const live = (i) => !i.skipped && !i.archived && !i.done && !i.snoozedUntil && (i.date || i.at) >= now - 14 * DAY;
+  const rows = [];
+  for (const a of everyone.accounts) {
+    const list = a.open ? items() : (a.items || []).map(tidy);
+    for (const i of list.filter(live)) rows.push({ ...i, account: a.email });
+  }
+  const by = (st) => rows.filter((i) => statusOf(i) === st).sort((x, y) => (y.priority === 'urgent') - (x.priority === 'urgent') || (y.date || y.at) - (x.date || x.at));
+  const line = (i) => el('li', {},
+    el('button', { type: 'button', class: 'open', 'data-row': '', onclick: () => openFromAccount(i.account, i.id), 'aria-label': `${i.account}. ${i.from}: ${i.subject}` },
+      el('span', { class: 'who' }, el('i', { class: 'acct-dot', style: `background:${accountColor(i.account)}`, title: i.account, 'aria-hidden': 'true' }), i.from || 'Unknown sender'),
+      el('span', { class: 'when num' }, relTime(i.date || i.at)),
+      el('span', { class: 'subject' }, i.priority === 'urgent' ? el('span', { class: 'urgent' }, 'Urgent') : null, i.subject || '(no subject)'),
+      i.summary ? el('span', { class: 'summary' }, i.summary) : null,
+      el('span', { class: 'item-tags' }, el('span', { class: 'muted' }, i.account), i.draftId ? el('span', { class: 'mark-ok' }, 'Draft ready') : null)));
+  const legend = el('p', { class: 'muted small box-note acct-legend' }, ...everyone.accounts.flatMap((a, n) => [n ? ' · ' : '', el('i', { class: 'acct-dot', style: `background:${accountColor(a.email)}`, 'aria-hidden': 'true' }), ` ${a.email}${a.needsAuth ? ' (needs a sign-in)' : ''}`]));
+  const parts = [['Needs reply', by('needs_reply')], ['To do', by('todo')], ['FYI', by('fyi')], ['Promotions', by('promotion')]].filter(([, l]) => l.length);
+  if (!parts.length) return el('section', { class: 'empty' }, el('h2', {}, everyone.loading || !everyone.at ? 'Gathering your inboxes…' : 'All your inboxes are quiet'), legend);
+  return el('div', { 'data-view': 'everyone' }, legend, ...parts.map(([title, l], n) => section(title, l.map(line), { cls: n ? '' : 'first', limit: title === 'FYI' || title === 'Promotions' ? 10 : 30, collapsed: title === 'FYI' || title === 'Promotions' })));
 }
 
 // ---------- Meeting briefs ----------
@@ -2481,6 +2535,7 @@ const ICONS = {
   urgent: '<path d="M12 4v10M12 19v.5"/>',
   done: '<circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/>',
   archived: '<rect x="3" y="4" width="18" height="5" rx="1"/><path d="M5 9v10h14V9M10 13h4"/>',
+  everyone: '<path d="M3 13h5l2 3h4l2-3h5"/><path d="M5 5h14l2 8v5a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1v-5z"/><path d="M8 2.5h8"/>',
   meetings: '<rect x="3.5" y="5" width="17" height="15" rx="2.5"/><path d="M3.5 10h17M8 3v4M16 3v4"/><circle cx="12" cy="15" r="1.6"/>',
   promises: '<path d="M8 12.5 11 15.5 16.5 9"/><path d="M12 3a9 9 0 1 0 9 9"/><path d="M17 3h4v4"/>',
   screener: '<circle cx="9" cy="8" r="3.5"/><path d="M3 19.5a6 6 0 0 1 12 0"/><path d="M17 8v6M14 11h6"/>',
@@ -2528,7 +2583,7 @@ function pick(key) {
 
 function renderSidebar(groups, now) {
   const all = { ...ui.state, items: items() };
-  const count = (key) => (key === 'today' ? briefData(all, { now }).needsYou : key === 'newsletters' ? newsletterSenders(all.items, { now }).length : key === 'promises' ? openPromises(all, now).length : key === 'meetings' ? meetings.briefs.length : groups[key] ? groups[key].length : boxItems(all, key, { now }).length);
+  const count = (key) => (key === 'today' ? briefData(all, { now }).needsYou : key === 'newsletters' ? newsletterSenders(all.items, { now }).length : key === 'promises' ? openPromises(all, now).length : key === 'meetings' ? meetings.briefs.length : key === 'everyone' ? everyoneCount(now) : groups[key] ? groups[key].length : boxItems(all, key, { now }).length);
   const statusColor = (k) => ui.settings.statusLabels?.[k]?.color;
   const row = (key, color) => {
     const n = key === 'all' ? ['needs_reply', 'todo', 'waiting', 'fyi', 'promotion'].reduce((a, k) => a + groups[k].length, 0) : count(key);
@@ -2551,7 +2606,7 @@ function renderSidebar(groups, now) {
   };
   const smart = (ui.settings.smartLabels || []).filter((l) => l.name);
   $('#sidebar').replaceChildren(...[
-    block('mailboxes', 'Mailboxes', [row('all'), row('needs_reply', statusColor('needs_reply')), row('todo', statusColor('todo')), row('waiting', statusColor('waiting')), row('fyi', statusColor('fyi')), row('promotion', statusColor('promotion'))]),
+    block('mailboxes', 'Mailboxes', [...(manyAccounts() ? [row('everyone', 'var(--accent)')] : []), row('all'), row('needs_reply', statusColor('needs_reply')), row('todo', statusColor('todo')), row('waiting', statusColor('waiting')), row('fyi', statusColor('fyi')), row('promotion', statusColor('promotion'))]),
     block('morrow', 'Morrow', [row('today', 'var(--orange)'), row('drafts'), row('urgent', 'var(--red)'), row('snoozed', 'var(--indigo)'), row('newsletters'),
       ui.settings.meetingBriefs !== false && appOn(ui.settings, 'calendar') ? row('meetings', 'var(--indigo)') : null,
       ui.settings.promises !== false ? row('promises') : null,
@@ -2568,6 +2623,7 @@ function renderSidebar(groups, now) {
       : t === 'newsletters' ? newsletterSenders(all.items, { now }).length
         : t === 'promises' ? openPromises(all, now).length
           : t === 'meetings' ? meetings.briefs.length
+            : t === 'everyone' ? everyoneCount(now)
         : groups[t] ? groups[t].length : boxItems(all, t, { now, query: ui.query }).length;
   const what = t === 'today' ? `${shown} need${shown === 1 ? 's' : ''} you` : t === 'newsletters' ? plural(shown, 'sender') : plural(shown, 'email');
   $('#list-head').replaceChildren(el('h2', {}, boxName(ui.tab)), el('p', { class: 'muted small num' }, ui.query && t !== 'today' ? `${shown} matching “${ui.query}”` : what));

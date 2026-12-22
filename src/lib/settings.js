@@ -112,6 +112,8 @@ export const DEFAULTS = {
   granolaKey: '',
   // Other AI apps (MCP) on this computer, Morrow for Windows only: read mail and save drafts.
   mcp: { on: false, key: '' },
+  // With several Gmail accounts, keep sorting all of them, not only the open one.
+  sortAllAccounts: true,
 };
 
 export const LANGUAGES = ['English', 'French', 'Portuguese', 'Spanish', 'German', 'Italian', 'Dutch', 'Swahili', 'Arabic', 'Chinese', 'Japanese', 'Korean', 'Hindi', 'Russian', 'Turkish'];
@@ -187,6 +189,7 @@ export function withDefaults(saved = {}) {
     promises: s.promises !== false,
     meetingBriefs: s.meetingBriefs !== false,
     granolaKey: typeof s.granolaKey === 'string' ? s.granolaKey.trim().slice(0, 200) : '',
+    sortAllAccounts: s.sortAllAccounts !== false,
     mcp: { on: !!s.mcp?.on, key: /^[0-9a-f]{64}$/.test(s.mcp?.key || '') ? s.mcp.key : '' },
     myLanguage: typeof s.myLanguage === 'string' ? s.myLanguage.trim().slice(0, 40) : '',
     setupHidden: !!s.setupHidden,

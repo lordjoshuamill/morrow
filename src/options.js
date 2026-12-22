@@ -583,6 +583,7 @@ function bindSmart() {
     });
   }
   check('screener', () => settings.screener, (v) => (settings.screener = v));
+  check('sortAllAccounts', () => settings.sortAllAccounts, (v) => (settings.sortAllAccounts = v));
   check('meetingBriefs', () => settings.meetingBriefs, (v) => (settings.meetingBriefs = v));
   bindGranola();
   check('readAttachments', () => settings.readAttachments, (v) => (settings.readAttachments = v));
