@@ -912,33 +912,58 @@ html.desktop body.full .top .brand { -webkit-app-region: no-drag; }
 .item-tags .tag.unsorted, .chip-label.unsorted { color: var(--text-2); }
 .dot.ring { width: 7px; height: 7px; border-radius: 50%; background: none; box-shadow: inset 0 0 0 1.3px var(--text-3); flex: none; }
 
-/* Ask Morrow in the full view: the composer stays at the foot of the list, done Linear's way. A card
-   with the text on top and a quiet toolbar under it; answers show above it in the list column, so
-   nothing floats over the reader or the reply window. */
+/* Ask Morrow, like Ask Linear: a small button in the bottom-right corner opens a floating chat
+   window over the reader, so the list keeps its full height. The reply window keeps clear of both:
+   --ask-room, set by panel.js, is how far it stays from the reader's right edge. */
+.ask-launch { position: fixed; right: 22px; bottom: 18px; z-index: 40; display: inline-flex; align-items: center; gap: 7px; height: 30px; padding: 0 10px 0 9px;
+  border-radius: 9px; background: var(--card); color: var(--text); border: 0; box-shadow: 0 0 0 0.5px var(--line-strong), 0 2px 8px rgba(0,0,0,.08); font: 500 13px/1 var(--font, inherit); }
+.ask-launch:hover { background: var(--card); box-shadow: 0 0 0 0.5px var(--line-strong), 0 4px 14px rgba(0,0,0,.12); }
+.ask-launch.on { color: var(--accent); }
+.ask-launch kbd { font-size: 11px; }
+.ask-launch.has-chat::after { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); margin-left: -2px; }
+.ask-launch-ic, .ask-head-ic { display: inline-grid; place-items: center; width: 15px; height: 15px; color: var(--accent); }
+.ask-launch svg, .ask-head-ic svg, .win-btn svg, .ask-tools button svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.ask-win { position: fixed; right: 22px; bottom: 58px; z-index: 41; width: 380px; max-width: calc(100vw - 44px); height: min(560px, calc(100vh - 96px));
+  display: flex; flex-direction: column; background: var(--card); border-radius: 14px; box-shadow: 0 0 0 0.5px var(--line-strong), 0 18px 48px rgba(0,0,0,.18); overflow: hidden;
+  animation: ask-up .22s var(--spring) both; transform-origin: bottom right; }
+.ask-win[hidden] { display: none; }
+@keyframes ask-up { from { opacity: 0; transform: translateY(8px) scale(.98); } }
+.ask-win.big { width: min(720px, calc(100vw - 300px)); height: calc(100vh - 96px); }
+.ask-head { display: flex; align-items: center; gap: 8px; padding: 9px 8px 9px 12px; border-bottom: 0.5px solid var(--hair); flex: none; }
+.ask-title { flex: 1; min-width: 0; font-weight: 600; font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.win-btn { width: 26px; height: 26px; padding: 0; display: grid; place-items: center; border-radius: 7px; background: transparent; color: var(--text-3); border: 0; }
+.win-btn:hover { background: var(--fill); color: var(--text); }
+.full .ask-win .chat { position: static; margin: 0; padding: 0; flex: 1; min-height: 0; display: flex; flex-direction: column; justify-content: flex-end; gap: 0;
+  background: transparent; box-shadow: none; border: 0; -webkit-backdrop-filter: none; backdrop-filter: none; }
+.full .ask-win .chat-log { flex: 1; max-height: none; padding: 14px 14px 6px; align-content: start; }
+.full .ask-win .chat-log[hidden] { display: grid; visibility: hidden; }
+.full .ask-win .chat-suggest { flex-wrap: wrap; overflow: visible; -webkit-mask-image: none; mask-image: none; padding: 0 12px 8px; }
+.full .ask-win .chat-suggest .chip { font-size: 12px; }
+.full .ask-win .chat-form { margin: 0 10px 10px; flex-direction: column; align-items: stretch; background: var(--card); border-radius: 12px; box-shadow: 0 0 0 0.5px var(--line-strong); padding: 6px; }
+.full .ask-win .chat-form:focus-within { box-shadow: 0 0 0 1px var(--accent), 0 0 0 4px var(--accent-soft); }
+.full .ask-win .chat-form.thinking { animation: none; box-shadow: 0 0 0 1px var(--accent); }
+.full .ask-win .chat-form .tag-field { min-height: 34px; }
+.full .ask-win .chat-form input { padding: 0 6px; }
 .ask-tools { display: none; }
-.ask-tools button svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
-.full .chat { padding: 8px 12px 12px; gap: 8px; }
-.full .chat-log { max-height: 46vh; padding: 6px 4px 2px; }
-.full .chat-suggest { flex-wrap: wrap; overflow: visible; -webkit-mask-image: none; mask-image: none; padding: 0 2px; }
-.full .chat-suggest .chip { font-size: 12px; }
-/* Suggestions show only while the box is empty and in use, so the list stays calm. */
-.full .chat:not(:focus-within) .chat-suggest, .full .chat.typed .chat-suggest { display: none; }
-.full .chat-form { flex-direction: column; align-items: stretch; background: var(--card); border-radius: 12px; box-shadow: 0 0 0 0.5px var(--line-strong), 0 1px 2px rgba(0,0,0,.05); padding: 6px; }
-.full .chat-form:focus-within { box-shadow: 0 0 0 1px var(--accent), 0 0 0 4px var(--accent-soft); }
-.full .chat-form.thinking { animation: none; box-shadow: 0 0 0 1px var(--accent); }
-.full .chat-form .tag-field { min-height: 34px; }
-.full .chat-form input { padding: 0 6px; }
-.full .ask-tools { display: flex; align-items: center; gap: 6px; padding: 2px 0 0 2px; }
-.full .ask-tools button { position: static; transform: none; }
-.full .ask-label { display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 4px 0 2px; color: var(--text-2); font-size: 12px; font-weight: 500; }
-.full .ask-label-ic { display: inline-grid; place-items: center; color: var(--accent); }
-.full .ask-label-ic svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
-.full .ask-at { width: 26px; height: 26px; padding: 0; border-radius: 7px; background: transparent; color: var(--text-2); font-weight: 600; border: 0.5px solid var(--hair); }
-.full .ask-at:hover { background: var(--fill); }
-.full .ask-hint { margin-left: auto; color: var(--text-3); font-size: 11px; }
-.full #ask-go { width: 28px; height: 28px; padding: 0; border-radius: 50%; display: grid; place-items: center; background: var(--fill); color: var(--text-3); }
-.full #ask-go.ready { background: var(--accent); color: #fff; }
-.full #ask-go:active:not(:disabled) { transform: scale(.92); }
+.full .ask-win .ask-tools { display: flex; align-items: center; gap: 6px; padding: 2px 0 0 2px; }
+.full .ask-win .ask-tools button { position: static; transform: none; }
+.full .ask-win .ask-at { width: 26px; height: 26px; padding: 0; border-radius: 7px; background: transparent; color: var(--text-2); font-weight: 600; border: 0.5px solid var(--hair); }
+.full .ask-win .ask-at:hover { background: var(--fill); }
+.full .ask-win .ask-hint { margin-left: auto; color: var(--text-3); font-size: 11px; }
+.full .ask-win #ask-go { width: 28px; height: 28px; padding: 0; border-radius: 50%; display: grid; place-items: center; background: var(--fill); color: var(--text-3); }
+.full .ask-win #ask-go.ready { background: var(--accent); color: #fff; }
+.full .ask-win #ask-go:active:not(:disabled) { transform: scale(.92); }
+.ask-empty { padding: 18px 16px 8px; display: grid; gap: 4px; }
+.ask-empty b { font-size: 15px; }
+.ask-empty p { margin: 0; color: var(--text-2); font-size: 13px; }
+.full .ask-win .chat-log:not([hidden]) ~ .ask-empty { display: none; }
+@media (prefers-reduced-motion: reduce) { .ask-win { animation: none; } }
+/* The reply window keeps clear of the Ask button and, when there's room, of the open Ask window too.
+   When there isn't, the one opened last shows: the reply waits with what you typed. */
+.full .compose { margin-right: var(--ask-room, 150px); width: min(560px, calc(100% - var(--ask-room, 150px))); }
+.full .compose.min { width: min(360px, calc(100% - var(--ask-room, 150px))); }
+.full .compose.big { width: calc(100% - var(--ask-room, 150px)); }
+body.ask-open.ask-cramped .compose { display: none; }
 
 /* Icons with some life: state icons keep their colour in every theme, and nudge on hover. */
 .mb .mb-ic.live, .rail .mb.on .mb-ic.live, .group-dot.live { color: var(--live) !important; }

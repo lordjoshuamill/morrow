@@ -788,11 +788,27 @@ await fullPage.waitForFunction(() => document.querySelector('.detail-meta .chip-
 const adopted = { item: await sw.evaluate(() => chrome.storage.local.get('state').then((s) => s.state.items.find((i) => i.id === 'mz1'))), labels: [...store.find((m) => m.id === 'mz1').labelIds] };
 await fullPage.keyboard.press('Escape');
 await fullPage.keyboard.press('a');
-const askOpen = await fullPage.evaluate(() => ({ focus: document.activeElement?.id, inList: !!document.querySelector('#overview #chat #ask-form'), floating: !!document.querySelector('#ask-win, #ask-launch'), shown: !!document.querySelector('#chat').offsetParent }));
+const askOpen = await fullPage.evaluate(() => ({ shown: !document.querySelector('#ask-win').hidden, focus: document.activeElement?.id, inWin: !!document.querySelector('#ask-win #ask-form') }));
+// With an email open and its reply window open too, the two never sit on top of each other.
+await fullPage.click('#main [data-id="m4"]').catch(() => {});
+await fullPage.waitForSelector('#compose', { timeout: 5000 }).catch(() => {});
+await fullPage.evaluate(() => document.querySelector('#compose-toggle')?.click());
+await fullPage.waitForTimeout(400);
+const clash = await fullPage.evaluate(() => {
+  const c = document.querySelector('#compose');
+  const w = document.querySelector('#ask-win');
+  if (!c || !c.offsetParent || w.hidden) return { ok: true, compose: !!c, askHidden: w.hidden };
+  const a = c.getBoundingClientRect();
+  const b = w.getBoundingClientRect();
+  return { ok: a.right <= b.left || b.right <= a.left || a.bottom <= b.top || b.bottom <= a.top, a: [a.left, a.right, a.top, a.bottom], b: [b.left, b.right, b.top, b.bottom] };
+});
+await fullPage.click('#ask-launch');
+await fullPage.waitForTimeout(200);
+const askAgain = await fullPage.evaluate(() => !document.querySelector('#ask-win').hidden);
 await fullPage.keyboard.press('Escape');
-const askLeft = await fullPage.evaluate(() => document.activeElement?.id !== 'ask-input' && !!document.querySelector('#chat').offsetParent);
-checks['full view: Ask Morrow sits at the foot of the list, a goes to it and Esc leaves it'] = askOpen.focus === 'ask-input' && askOpen.inList && !askOpen.floating && askOpen.shown && askLeft;
-if (!checks['full view: Ask Morrow sits at the foot of the list, a goes to it and Esc leaves it']) console.log('ASKBOX', JSON.stringify({ askOpen, askLeft }));
+const askClosed = await fullPage.evaluate(() => document.querySelector('#ask-win').hidden);
+checks['full view: Ask Morrow opens in a floating window, keeps clear of the reply window, and Esc closes it'] = askOpen.shown && askOpen.focus === 'ask-input' && askOpen.inWin && clash.ok && askClosed;
+if (!checks['full view: Ask Morrow opens in a floating window, keeps clear of the reply window, and Esc closes it']) console.log('ASKWIN', JSON.stringify({ askOpen, clash, askAgain, askClosed }));
 await fullPage.close();
 checks['all mail: newest first, unsorted mail shows and can be given a status'] = allMail.title === 'Newest' && allMail.first === 'mz1' && allMail.unsortedTag === 'Not sorted yet' && allMail.statusTags > 0
   && unsortedReader.chip === 'Not sorted yet' && !unsortedReader.compose && adopted.item?.status === 'todo' && adopted.labels.length > 2;
