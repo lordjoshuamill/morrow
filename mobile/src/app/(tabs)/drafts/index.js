@@ -51,7 +51,7 @@ export default function Drafts() {
           </View>
           <Text style={[type.sub, { color: t.text }]} numberOfLines={1}>{d.subject}</Text>
           <Text style={[type.sub, { color: t.text2 }]} numberOfLines={3}>{d.text}</Text>
-          {d.byMorrow ? <Pill label="Written by Morrow" icon="sparkles" color={t.accent} soft={t.accentSoft} /> : null}
+          {d.byMorrow ? <Pill label="Written by Morrow" icon="sun.horizon" color={t.accent} soft={t.accentSoft} /> : null}
         </Pressable>
       )}
     />
