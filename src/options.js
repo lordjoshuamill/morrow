@@ -1,3 +1,4 @@
+import { parseLinkCode } from './lib/link.js';
 import { withDefaults, MODELS, SWATCHES, PROVIDERS, STATUS_KEYS, VOICE_PRESETS, CHECK_OPTIONS, checkMinutes, onDesktop, LANGUAGES } from './lib/settings.js';
 import { listOllamaModelInfo, pickModel, ollamaModelFor, isSmallModel, SUGGESTED_MODELS, pullOllamaModel } from './lib/providers/ollama.js';
 import { chromeAIStatus, chromeAIOptions } from './lib/providers/chromeai.js';
@@ -50,7 +51,7 @@ function toast(text) {
 
 // Keys the background page writes (sign-in, Google apps, your photo). Settings never writes stale
 // copies of them back over newer ones.
-const BACKGROUND_KEYS = ['account', 'accounts', 'signedOut', 'extensionOffered', 'aliases', 'profile', 'googleScopes', 'googleApps', 'imageSenders', 'paused', 'onboarded', 'tourDone', 'setupHidden', 'styleSkipped'];
+const BACKGROUND_KEYS = ['account', 'windowsLink', 'accounts', 'signedOut', 'extensionOffered', 'aliases', 'profile', 'googleScopes', 'googleApps', 'imageSenders', 'paused', 'onboarded', 'tourDone', 'setupHidden', 'styleSkipped'];
 async function freshen() {
   const stored = (await chrome.storage.local.get('settings')).settings || {};
   for (const k of BACKGROUND_KEYS) if (k in stored) settings[k] = stored[k];
@@ -785,6 +786,87 @@ async function bindPhone() {
   render();
 }
 
+// Link with the Chrome extension, in Morrow for Windows.
+async function bindChromeLink() {
+  if (!$('#chromeLinkOn') || !onDesktop()) return;
+  const box = $('#chromeLinkOn');
+  let code = '';
+  const render = async () => {
+    box.checked = !!settings.chromeLink?.on;
+    $('#chromeLinkSetup').hidden = !settings.chromeLink?.on || !settings.chromeLink?.key;
+    if ($('#chromeLinkSetup').hidden) return;
+    const info = await send({ type: 'chromeLinkInfo' });
+    code = info?.code || '';
+    $('#chromeLinkCode').textContent = code;
+    $('#chromeLinkStatus').textContent = info?.running ? 'Ready for the Chrome extension.' : 'Starting…';
+  };
+  const newKey = async () => {
+    const res = await send({ type: 'chromeLinkKey' });
+    if (res?.ok) settings.chromeLink = { ...settings.chromeLink, key: res.key };
+  };
+  box.onchange = async () => {
+    if (box.checked && !settings.chromeLink?.key) await newKey();
+    await freshen();
+    settings.chromeLink = { ...settings.chromeLink, on: box.checked };
+    await save(true);
+    setTimeout(render, 600);
+  };
+  $('#chromeLinkNewKey').onclick = async () => { await newKey(); await freshen(); await save(true); setTimeout(render, 600); toast('New code made'); };
+  $('#copyChromeLink').onclick = async () => { if (code) { await navigator.clipboard.writeText(code); toast('Copied'); } };
+  render();
+}
+
+// Link with Morrow for Windows, in the Chrome extension.
+const LINK_ORIGIN = 'http://127.0.0.1:47825/*';
+function linkWords(st) {
+  if (!st) return 'Linked. Catching up…';
+  const when = st.at ? new Date(st.at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : '';
+  if (!st.ok) return st.code === 'bad_key' ? st.error : `Not reached at ${when}. ${st.error || ''}`.trim();
+  if (st.error) return `Linked, last caught up at ${when}. ${st.error}`;
+  const other = st.info?.account && settings.account && st.info.account.toLowerCase() !== settings.account.toLowerCase();
+  if (other) return `Linked, but Morrow for Windows has ${st.info.account} open. Your settings are shared; the list is shared for an account open in both.`;
+  return `Linked, last caught up at ${when}. ${st.info?.sorts ? 'Morrow for Windows is sorting your mail.' : 'This extension sorts your mail.'}`;
+}
+async function bindWindowsLink() {
+  if (!$('#windowslink') || onDesktop()) return;
+  const render = async () => {
+    const on = !!settings.windowsLink?.on && !!settings.windowsLink?.key;
+    $('#windowsLinkForm').hidden = on;
+    $('#windowsLinkActions').hidden = !on;
+    $('#windowsLinkStatus').textContent = on ? linkWords((await chrome.storage.local.get('linkStatus')).linkStatus) : '';
+  };
+  $('#windowsLinkBtn').onclick = async (e) => {
+    const btn = e.currentTarget;
+    const key = parseLinkCode($('#windowsLinkCode').value);
+    if (!key) return toast('That isn’t a link code. Copy it from Morrow for Windows.');
+    const granted = await chrome.permissions.request({ origins: [LINK_ORIGIN] }).catch(() => false);
+    if (!granted) return toast('Chrome needs your OK to reach Morrow for Windows');
+    btn.disabled = true;
+    $('#windowsLinkStatus').textContent = 'Linking…';
+    const res = await send({ type: 'windowsLink', key });
+    btn.disabled = false;
+    settings = withDefaults((await chrome.storage.local.get('settings')).settings);
+    if (res?.hello) { $('#windowsLinkCode').value = ''; toast(res.ok ? 'Linked with Morrow for Windows' : 'Linked, still catching up'); }
+    else $('#windowsLinkStatus').textContent = res?.error || 'Morrow for Windows didn’t answer';
+    if (res?.hello) render();
+  };
+  $('#windowsLinkNow').onclick = async (e) => {
+    const btn = e.currentTarget;
+    btn.disabled = true;
+    await send({ type: 'linkNow' });
+    btn.disabled = false;
+    render();
+  };
+  $('#windowsUnlink').onclick = async () => {
+    await send({ type: 'windowsLink', key: '' });
+    settings = withDefaults((await chrome.storage.local.get('settings')).settings);
+    toast('Unlinked');
+    render();
+  };
+  chrome.storage.onChanged.addListener((c, area) => { if (area === 'local' && c.linkStatus) render(); });
+  render();
+}
+
 function syncSmart() {
   for (const k of ['promotion', 'fyi']) $(`#aa_${k}`).disabled = !settings.autoArchive.on;
   $('#nl_time1').disabled = !settings.newsletters.batch;
@@ -910,6 +992,14 @@ async function init() {
   bindSmart();
   bindAiApps();
   bindPhone();
+  bindChromeLink();
+  bindWindowsLink();
+  // The other app changed a shared setting: show it, unless you're typing here right now.
+  chrome.storage.onChanged.addListener((c, area) => {
+    if (area !== 'local' || !c.linkNote?.newValue) return;
+    if (document.activeElement?.matches?.('input, textarea, select, [contenteditable]')) return;
+    location.reload();
+  });
   renderApps();
   for (const k of APP_KEYS) if (settings.googleApps?.[k] && appsGranted(settings.googleScopes)[k]) checkApp(k);
   renderStatusLabels();
@@ -1086,6 +1176,7 @@ function bindPull() {
 
 // Updates live only in Morrow for Windows: Chrome updates the extension by itself.
 if (!onDesktop()) document.querySelectorAll('[data-desktop]').forEach((n) => n.remove());
+else document.querySelectorAll('[data-chromeonly]').forEach((n) => n.remove());
 
 function showUpdates(u) {
   const t = updateText(u || {});

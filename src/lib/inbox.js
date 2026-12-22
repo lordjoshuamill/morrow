@@ -97,7 +97,7 @@ export async function setStatus({ gmail, state, settings, id, status, undo = fal
   await relabel(gmail, state, 'message', id, add, remove);
   // Coming back from Done also brings the conversation back to the inbox.
   if (item.done) await gmail.modifyThread(item.threadId, ['INBOX'], []);
-  Object.assign(item, { status, done: false, archived: item.done ? false : item.archived, prevStatus: '' });
+  Object.assign(item, { status, done: false, archived: item.done ? false : item.archived, prevStatus: '', touched: Date.now() });
   // Undo is not a lesson: it only puts back what the user just changed.
   if (!undo && !prev.done && learningOn(settings)) recordStatusFix(state, item, prev.status);
   return { state, item, prev };
@@ -108,7 +108,7 @@ export async function archive({ gmail, state, id }) {
   state = normalizeState(state);
   const item = findItem(state, id);
   await gmail.modifyThread(item.threadId, [], ['INBOX']);
-  item.archived = true;
+  Object.assign(item, { archived: true, touched: Date.now() });
   return { state, item };
 }
 
@@ -121,7 +121,7 @@ export async function unarchive({ gmail, state, settings, id }) {
     Object.assign(item, { status: item.prevStatus, prevStatus: '', done: false });
   } else item.done = false;
   await gmail.modifyThread(item.threadId, ['INBOX'], []);
-  item.archived = false;
+  Object.assign(item, { archived: false, touched: Date.now() });
   return { state, item };
 }
 
@@ -133,7 +133,7 @@ export async function markDone({ gmail, state, settings, id }) {
   const names = ['needs_reply', 'todo'].map((s) => statusLabelName(settings, s));
   await relabel(gmail, state, 'message', id, [], names);
   await gmail.modifyThread(item.threadId, [], ['INBOX']);
-  Object.assign(item, { prevStatus, status: '', done: true, archived: true });
+  Object.assign(item, { prevStatus, status: '', done: true, archived: true, touched: Date.now() });
   return { state, item };
 }
 

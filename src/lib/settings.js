@@ -122,6 +122,10 @@ export const DEFAULTS = {
   mcp: { on: false, key: '' },
   // Phone link, Morrow for Windows only: Morrow for iPhone uses this computer's AI and list.
   phone: { on: false, key: '' },
+  // Link, Morrow for Windows: the Chrome extension on this computer shares what you did with this app.
+  chromeLink: { on: false, key: '' },
+  // Link, Chrome extension: share what you did with Morrow for Windows on this computer.
+  windowsLink: { on: false, key: '' },
   // With several Gmail accounts, keep sorting all of them, not only the open one.
   sortAllAccounts: true,
 };
@@ -202,6 +206,8 @@ export function withDefaults(saved = {}) {
     sortAllAccounts: s.sortAllAccounts !== false,
     mcp: { on: !!s.mcp?.on, key: /^[0-9a-f]{64}$/.test(s.mcp?.key || '') ? s.mcp.key : '' },
     phone: { on: !!s.phone?.on, key: /^[0-9a-f]{64}$/.test(s.phone?.key || '') ? s.phone.key : '' },
+    chromeLink: { on: !!s.chromeLink?.on, key: /^[0-9a-f]{64}$/.test(s.chromeLink?.key || '') ? s.chromeLink.key : '' },
+    windowsLink: { on: !!s.windowsLink?.on, key: /^[0-9a-f]{64}$/.test(s.windowsLink?.key || '') ? s.windowsLink.key : '' },
     myLanguage: typeof s.myLanguage === 'string' ? s.myLanguage.trim().slice(0, 40) : '',
     setupHidden: !!s.setupHidden,
     imageSenders: Array.isArray(s.imageSenders) ? [...new Set(s.imageSenders.filter((x) => typeof x === 'string' && x.includes('@')).map((x) => x.trim().toLowerCase()))].slice(-300) : [],

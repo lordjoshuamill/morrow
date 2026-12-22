@@ -14,6 +14,7 @@ import { buildReplyRaw } from '../../../src/lib/reply.js';
 import { askAgent, makeTools } from '../../../src/lib/agent.js';
 import { makeTimeFinder, userZone } from '../../../src/lib/calendar.js';
 import { parsePairing } from '../../../src/lib/phone.js';
+import { syncWithHub, applySettings, applyState, addLists, changed } from '../../../src/lib/link.js';
 import { STATUS_NAMES } from '../../../src/lib/view.js';
 import { GROUPS, groupFor } from './groups.js';
 import { readJson, writeJson, readSecret, writeSecret, removeKeys } from './storage';
@@ -21,7 +22,7 @@ import * as auth from './auth';
 import { makePc } from './pc.js';
 import { makeDecide, aiReady, aiLabel, checkOnline } from './ai';
 
-const K = { settings: 'morrow.settings', phone: 'morrow.phone', state: 'morrow.state', online: 'morrow.onlineKey', pairing: 'morrow.pairing' };
+const K = { settings: 'morrow.settings', phone: 'morrow.phone', state: 'morrow.state', online: 'morrow.onlineKey', pairing: 'morrow.pairing', link: 'morrow.link' };
 
 // What the phone keeps for itself, beside Morrow's shared settings.
 const PHONE_DEFAULTS = { ai: '', pcName: '', pcBase: '', account: '', sortOnPhone: true, calendar: false, lastSync: 0, pcSeen: 0 };
@@ -29,6 +30,8 @@ const PHONE_DEFAULTS = { ai: '', pcName: '', pcBase: '', account: '', sortOnPhon
 // The phone sorts lightly: no follow-ups, promises, briefs or attachments. Morrow on your computer
 // does those, and two copies doing them would double the work.
 const PHONE_SETTINGS = { followUps: false, promises: false, meetingBriefs: false, readAttachments: false, screener: false, autoArchive: { on: false, statuses: ['promotion'] }, provider: 'online' };
+// Those stay the phone's own when the computer and the phone share settings.
+const PHONE_SKIP = Object.keys(PHONE_SETTINGS);
 
 
 export class Engine {
@@ -224,15 +227,28 @@ export class Engine {
       const now = Date.now();
       try {
         let fromPc = false;
+        let pcSorts = false;
         if (this.pc) {
           try {
-            const list = await this.pc.list();
-            if (!list.account || !this.phone.account || list.account.toLowerCase() === this.phone.account) {
-              this.mergePc(list, now);
-              fromPc = true;
-              this.phone.pcSeen = now;
+            // The link: what you did here and on the computer, both ways.
+            const out = await this.linkPc();
+            fromPc = true;
+            pcSorts = !!out.info?.sorts;
+            this.phone.pcSeen = now;
+          } catch (e) {
+            // A computer with an older Morrow only lists what it sorted.
+            if (e?.status === 404) {
+              try {
+                const list = await this.pc.list();
+                if (!list.account || !this.phone.account || list.account.toLowerCase() === this.phone.account) {
+                  this.mergePc(list, now);
+                  fromPc = true;
+                  this.phone.pcSeen = now;
+                }
+              } catch { /* The computer is off or away. */ }
             }
-          } catch { /* The computer is off or away. The phone carries on by itself. */ }
+            /* Otherwise the computer is off or away. The phone carries on by itself. */
+          }
         }
         await restoreFromLabels({ gmail: this.gmail, settings: this.settings, state: this.state, now, days: 14, perStatus: 60 });
         await this.markInbox(now);
@@ -240,7 +256,7 @@ export class Engine {
         const sorted = this.state.items.filter((i) => !i.unsorted).map((i) => i.id);
         this.state.processed = [...new Set([...sorted, ...this.state.processed])].slice(0, 3000);
         // With the computer linked and on, it sorts; the phone only reads.
-        const sortHere = sort && this.phone.sortOnPhone && aiReady(this.settings, this.phone) && !(this.phone.ai === 'pc' && fromPc);
+        const sortHere = sort && this.phone.sortOnPhone && aiReady(this.settings, this.phone) && !(fromPc && (this.phone.ai === 'pc' || pcSorts));
         if (sortHere) {
           const out = await runCycle({
             gmail: this.gmail,
@@ -264,6 +280,36 @@ export class Engine {
         this.emit({ busy: '', progress: null, error: signedOut ? '' : String(e.message || e), signedIn: signedOut ? false : this.snapshot.signedIn });
       }
     });
+  }
+
+  // One pass of the link with Morrow for Windows. Runs inside the queue.
+  async linkPc() {
+    const base = await readJson(K.link, {});
+    const out = await syncWithHub({ pull: (b) => this.pc.linkPull(b), push: (b) => this.pc.linkPush(b) }, {
+      account: this.phone.account, settings: this.settings, state: this.phone.account ? this.state : null, base, skip: PHONE_SKIP,
+    });
+    if (changed(out.cfg)) {
+      this.settings = withDefaults({ ...applySettings(this.settings, out.cfg), ...PHONE_SETTINGS, onlineKey: this.settings.onlineKey });
+      await this.saveSettings();
+    }
+    if (out.state || out.lists) {
+      const a = applyState(this.state, out.state || {});
+      const b = addLists(this.state, out.lists);
+      if (a || b) this.state.items = this.state.items.map((i) => (i.unsorted && this.state.processed.includes(i.id) && i.status ? { ...i, unsorted: false } : i));
+    }
+    await writeJson(K.link, out.base);
+    return out;
+  }
+
+  // After something you did here: tell the computer soon, if it is linked and on.
+  linkSoon() {
+    if (this.demo || !this.pc || !this.phone.pcSeen) return;
+    clearTimeout(this.linkTimer);
+    this.linkTimer = setTimeout(() => {
+      this.exclusive(async () => {
+        try { await this.linkPc(); await this.saveState(); } catch { /* Off or away: the next refresh tries again. */ }
+      });
+    }, 2000);
   }
 
   mergePc(list, now) {
@@ -337,6 +383,7 @@ export class Engine {
       const out = await fn();
       if (out?.state) this.state = out.state;
       await this.saveState();
+      this.linkSoon();
       return out;
     });
   }
