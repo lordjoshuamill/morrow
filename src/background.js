@@ -1,12 +1,13 @@
 import { withDraftCheck } from './lib/draftcheck.js';
 import { openApp } from './lib/app.js';
-import { withDefaults, MODELS, aiReady, clientIdOf, checkMinutes, STATUSES } from './lib/settings.js';
+import { withDefaults, MODELS, aiReady, clientIdOf, checkMinutes, STATUSES, undoMs } from './lib/settings.js';
 import { runCycle, freshState, restoreFromLabels, upsertItem, makeItem, placeReply, isMine, normalizeState } from './lib/run.js';
 import { askAgent, makeTools } from './lib/agent.js';
 import { parseMessage } from './lib/mime.js';
 import { relabel, statusLabelName } from './lib/labels.js';
 import { startImport, importStep } from './lib/importer.js';
 import { redraft, draftReply, saveDraft, learnStyle } from './lib/drafts.js';
+import { readyReply, readyMail, sendReady, noteKept, noteSent, sendFailed } from './lib/send.js';
 import { readEmail, markOpened, setStatus, archive, unarchive, markDone, summarize, translate, removeDraft } from './lib/inbox.js';
 import { markPromise, openPromises } from './lib/promises.js';
 import { makeMcp, newMcpKey } from './lib/mcp.js';
@@ -258,7 +259,8 @@ async function getToken() {
   }
 }
 
-const makeGmail = () => baseGmail(getToken, fetch, () => session.remove('auth'), {
+const makeGmail = (opts = {}) => baseGmail(getToken, fetch, () => session.remove('auth'), {
+  ...opts,
   onCall: (c) => c.status >= 400 && log.warn(`Gmail ${c.method} ${c.path} answered ${c.status}`, { ms: c.ms }),
 });
 
@@ -710,6 +712,83 @@ function panelAction(fn, args) {
     await setState(out.state);
     return { ok: true, item: out.item, prev: out.prev };
   });
+}
+
+// ---------- Send: only for the user's own press of Send ----------
+// The words are saved as a Gmail draft, Send waits a few seconds for Undo, then the draft goes out.
+// It doesn't queue behind a check that is running: the user is waiting on it. Only what Morrow
+// remembers about it waits for its turn.
+const outbox = new Map(); // token -> stop()
+const stoppedEarly = new Set(); // Undo pressed before the wait began
+const sendingNow = new Set(); // one send at a time for each email
+const keptDrafts = new Map(); // email id -> what noteKept still has to write down
+
+function waitForUndo(token, ms) {
+  if (stoppedEarly.delete(token)) return Promise.resolve(false);
+  return new Promise((done) => {
+    // Chrome stops a worker that looks idle for 30 seconds; a small call now and then keeps it up.
+    const awake = setInterval(() => local.get('settings').catch(() => {}), 8000);
+    const finish = (go) => { clearTimeout(timer); clearInterval(awake); outbox.delete(token); done(go); };
+    const timer = setTimeout(() => finish(true), ms);
+    outbox.set(token, () => finish(false));
+  });
+}
+function cancelSend(token) {
+  const stop = outbox.get(token);
+  if (stop) stop();
+  else if (sendingNow.has(token)) stoppedEarly.add(token);
+  else return { ok: true, stopped: false };
+  return { ok: true, stopped: true };
+}
+
+async function sendMail(msg, isReply) {
+  const token = String(msg.token || '').slice(0, 60);
+  const key = isReply ? String(msg.id || '') : `new:${token}`;
+  if (!token || !key) return { ok: false, error: 'Press Send again' };
+  if (sendingNow.has(key)) return { ok: false, error: 'Morrow is already sending this' };
+  sendingNow.add(key).add(token);
+  const gmail = makeGmail({ canSend: true });
+  const text = String(msg.text ?? '');
+  try {
+    const settings = await getSettings();
+    let ready;
+    if (isReply) {
+      let state = await getState();
+      if (keptDrafts.has(key)) state = noteKept({ state, settings, ready: keptDrafts.get(key) }).state;
+      ready = await readyReply({ gmail, state, id: key, text, cc: String(msg.cc || '') });
+    } else ready = await readyMail({ gmail, draftId: String(msg.draftId || ''), to: String(msg.to || ''), cc: String(msg.cc || ''), subject: String(msg.subject || ''), text });
+    const keep = () => {
+      if (!isReply) return;
+      keptDrafts.set(key, ready);
+      exclusive(async () => { await setState(noteKept({ state: await getState(), settings, ready }).state); }).catch(() => {}).finally(() => { if (keptDrafts.get(key) === ready) keptDrafts.delete(key); });
+    };
+    if (!(await waitForUndo(token, undoMs(settings)))) {
+      keep();
+      log.info('Send undone');
+      return { ok: true, undone: true, draftId: ready.draftId };
+    }
+    sendingNow.delete(token); // From here Undo is too late, and says so.
+    let sent;
+    try {
+      sent = await sendReady({ gmail, ready });
+    } catch (e) {
+      keep();
+      return { ok: false, error: sendFailed(e), draftId: ready.draftId };
+    }
+    const at = Date.now();
+    keptDrafts.delete(key);
+    log.info(isReply ? 'Sent a reply' : 'Sent a new email');
+    exclusive(async () => {
+      const out = await noteSent({ gmail, state: await getState(), settings, myEmail: myEmailOf(settings), ready, threadId: sent?.threadId, now: at });
+      await setState(out.state);
+      linkSoon();
+    }).catch((e) => logFailure('Noting a sent email', e));
+    return { ok: true, sent: true, at };
+  } finally {
+    sendingNow.delete(key);
+    sendingNow.delete(token);
+    stoppedEarly.delete(token);
+  }
 }
 
 async function openEmail(id) {
@@ -1363,7 +1442,18 @@ chrome.runtime.onMessage.addListener((msg, _sender, reply) => {
       case 'openEmail':
         return openEmail(String(msg.id || ''));
       case 'saveDraft':
-        return panelAction(saveDraft, { id: msg.id, text: String(msg.text ?? '') });
+        return panelAction(saveDraft, { id: msg.id, text: String(msg.text ?? ''), cc: String(msg.cc || '') });
+      case 'sendReply':
+        return sendMail(msg, true);
+      case 'sendNew':
+        return sendMail(msg, false);
+      case 'cancelSend':
+        return cancelSend(String(msg.token || ''));
+      case 'saveNew': {
+        const out = await readyMail({ gmail: makeGmail(), draftId: String(msg.draftId || ''), to: String(msg.to || ''), cc: String(msg.cc || ''), subject: String(msg.subject || ''), text: String(msg.text ?? ''), sending: false });
+        log.info('Saved a new email as a draft');
+        return { ok: true, draftId: out.draftId };
+      }
       case 'setStatus':
         return panelAction(setStatus, { id: msg.id, status: msg.status, undo: !!msg.undo });
       case 'archive':

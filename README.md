@@ -6,7 +6,7 @@
 </p>
 
 <p align="center"><b>Your Gmail, sorted by morning.</b><br>
-A free Chrome extension, Windows app and iPhone app that sorts your inbox by what needs you and leaves replies, written in your voice, waiting in your drafts. It never sends anything.</p>
+A free Chrome extension, Windows app and iPhone app that sorts your inbox by what needs you and leaves replies, written in your voice, waiting in your drafts. It sends only when you press Send.</p>
 
 <p align="center">
   <a href="https://github.com/lordjoshuamill/morrow/releases/latest/download/Morrow-Setup.exe"><img src="https://img.shields.io/badge/Download_for_Windows-0071e3?style=for-the-badge&logo=windows11&logoColor=white" alt="Download Morrow for Windows" height="40"></a>
@@ -41,7 +41,9 @@ A free Chrome extension, Windows app and iPhone app that sorts your inbox by wha
 - **Drafts in your voice**, saved in the thread for you to review. Only mail from people gets one: receipts, newsletters and notices from services don't. Tap Shorter, Warmer or Say no politely, or say what to change.
 - **The right model for each job**: Morrow picks the model that fits the job by itself. Sorting and drafts stay on your main model, translating goes to the model that knows the most languages, and Ask, which plans one step at a time, gets the model that is best with tools and moves up to a stronger one when a question gets hard. With online Qwen on DeepInfra, Ask uses Qwen3 235B. With Claude, summaries and quick checks go to Haiku. Never a Meta model.
 - **Ask or tell, in steps**: ask what needs you today, or hand Ask a job with several parts, like "find the Kayjo invoice and draft a reply saying I pay Friday". Ask works one step at a time: it searches all of Gmail, reads whole emails and conversations, checks your calendar, contacts and Drive, and saves reply drafts, then tells you what it found and did. Archive, mark done and move wait for your Confirm, and nothing is ever sent.
-- **An email view like Apple Mail**: Archive, Done, Snooze and Move in one toolbar, the sender's photo, and a short summary above the email.
+- **An email view like Apple Mail**: a Reply button first, then Archive, Done, Snooze and Move in one toolbar, the sender's photo, and a short summary above the email.
+- **Reply your way**: Reply opens Morrow's draft, or an empty box to write in yourself or have Morrow fill. Reply all when others are on the email.
+- **Send without opening Gmail** (Chrome extension and Windows app): Send on a reply, in Review, or in **New email** (`c`). Each send waits 10 seconds with Undo (5 to 30 in Settings, Rhythm), and the words are saved as a Gmail draft first, so nothing is lost. Only your own press of Send sends: sorting, Ask, rules, other AI apps and the phone can't.
 - **A full mail view** with Apple Mail style mailboxes (Today, Drafts ready, Urgent, Snoozed, Newsletters, Done) next to the side panel.
 - **HTML emails** in a locked-down frame. Pictures stay off until you ask, or always load for senders you trust. Pictures attached inside an email show right away.
 - **Snooze, newsletters and quick actions**: snooze to later, clear newsletters in one go, and archive or mark done straight from the list.
@@ -126,7 +128,7 @@ To skip building, download the [extension zip](https://github.com/lordjoshuamill
 
 Morrow opens a short welcome the first time it runs and walks you through these steps one at a time:
 
-1. **Connect Gmail.** One button. Sign in with Google and allow Morrow to read, label and draft. It can't send.
+1. **Connect Gmail.** One button. Sign in with Google and allow Morrow to read, label, draft and send. It sends only when you press Send.
 2. **Check your AI.** Morrow checks the AI you picked and tells you exactly what to fix:
    - **Ollama (free, open source, default).** Install Ollama from its website, then run `ollama pull qwen3:4b` (Alibaba's Qwen) or `ollama pull gemma3:4b` (Google's Gemma) once. Morrow picks the largest suitable model you have installed. It also picks the model that fits each job: your main model sorts and writes drafts, so your computer doesn't swap models for every email; translating goes to your biggest Qwen or Gemma; Ask, which works in steps with tools, uses your main model when it is already good with tools (Qwen3 or OpenAI's open `gpt-oss`, which Ask runs at low reasoning effort), otherwise the biggest Qwen3 up to 8B you have (else Qwen2.5), and moves up to a bigger Qwen by itself if it gets stuck, such as `qwen3:14b`. `qwen3:4b` works without a graphics card, `qwen3:8b` is sharper with one. Settings shows which model does which job, and you can turn this off or pick the model for Ask yourself. Qwen3's thinking is turned off so it answers quickly. Meta's Llama models and embedding models are left out on purpose. If Morrow says Ollama is blocking it, set the user environment variable `OLLAMA_ORIGINS` to `chrome-extension://*` and restart Ollama (the settings page has copy buttons for this).
    - **Chrome's built-in AI (free).** Google's Gemini Nano runs inside Chrome with nothing to install. It needs Chrome 148 or later, about 16 GB of memory and 22 GB of free disk.

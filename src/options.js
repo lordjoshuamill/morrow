@@ -1,5 +1,5 @@
 import { parseLinkCode } from './lib/link.js';
-import { withDefaults, MODELS, SWATCHES, PROVIDERS, STATUS_KEYS, VOICE_PRESETS, CHECK_OPTIONS, checkMinutes, onDesktop, LANGUAGES } from './lib/settings.js';
+import { withDefaults, MODELS, SWATCHES, PROVIDERS, STATUS_KEYS, VOICE_PRESETS, CHECK_OPTIONS, checkMinutes, onDesktop, LANGUAGES, undoMs } from './lib/settings.js';
 import { listOllamaModelInfo, pickModel, ollamaModelFor, isSmallModel, SUGGESTED_MODELS, pullOllamaModel } from './lib/providers/ollama.js';
 import { chromeAIStatus, chromeAIOptions } from './lib/providers/chromeai.js';
 import { monthlyEstimate, formatUSD } from './lib/cost.js';
@@ -966,6 +966,9 @@ async function init() {
   const fu = $('#followUps');
   fu.checked = settings.followUps;
   fu.onchange = () => { settings.followUps = fu.checked; save(); };
+  const us = $('#undoSeconds');
+  us.value = String(undoMs(settings) / 1000);
+  us.onchange = () => { settings.undoSeconds = Number(us.value); save(); };
   const fd = $('#followUpDays');
   fd.value = String(settings.followUpDays);
   fd.oninput = () => { settings.followUpDays = Math.max(1, Math.min(30, Number(fd.value) || 3)); save(); };
@@ -1292,7 +1295,7 @@ function bindEmbed() {
         const row = el('a', { class: 'home-row', href: a.getAttribute('href') }, a.querySelector('.nav-ic').cloneNode(true), el('span', {}, a.textContent.trim()), el('span', { class: 'chev', 'aria-hidden': 'true' }));
         return row;
       })),
-      el('p', { class: 'promise muted' }, 'Morrow labels mail and writes drafts. It never sends anything.'));
+      el('p', { class: 'promise muted' }, 'Morrow labels mail and writes drafts. It sends only when you press Send.'));
     $('main').before(home);
     const show = () => {
       const id = location.hash.slice(1);

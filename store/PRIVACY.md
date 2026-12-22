@@ -2,7 +2,7 @@
 
 Last updated: 22 December 2026
 
-Morrow is a Chrome extension, a Windows app and an iPhone app that label new Gmail messages and save reply drafts for you to review. This policy covers all three.
+Morrow is a Chrome extension, a Windows app and an iPhone app that label new Gmail messages, save reply drafts for you to review, and (in the Chrome extension and the Windows app) send an email when you press Send. This policy covers all three.
 
 ## What Morrow reads
 With your permission, Morrow reads recent messages in your Gmail inbox: the sender, recipients, subject, date and text. It needs these to choose a label and, when someone is waiting on you, to write a draft reply.
@@ -22,7 +22,8 @@ These details stay on your device, except that a tagged item, your free times or
 - If you use Ollama or Chrome's built-in AI, email text is processed on your own computer and does not leave it.
 - If you choose online Qwen, the same email text is sent to the service you picked (DeepInfra or OpenRouter), using your own API key. That service's terms and privacy policy apply to that processing.
 - If you choose Claude, the text of each email Morrow sorts is sent to Anthropic's API, using your own API key, to get a label and a draft. Anthropic's own terms and privacy policy apply to that processing. The same goes for an email you ask Morrow to summarize or rewrite a draft for, and, when you ask a question about your inbox, for the sender, subject, one-line summary, status, label and date of up to 80 recent emails (not their full text).
-- Morrow sends labels and drafts back to your Gmail through Google's Gmail API, and archives an email only when you ask it to in the side panel.
+- Morrow sends labels and drafts back to your Gmail through Google's Gmail API, and archives an email only when you ask it to or a rule you turned on says so.
+- When you press Send on a reply or a new email, Morrow sends it from your own Gmail account through the Gmail API, to the people shown in To and Cc. It keeps no copy of new emails outside Gmail.
 - Morrow has no server. Its makers never receive your email, your sign-in, your API key or any usage data.
 
 ## Morrow for iPhone
@@ -32,7 +33,7 @@ These details stay on your device, except that a tagged item, your free times or
 - The camera is used only to scan the pairing code your computer shows. No picture is kept.
 
 ## What Morrow does not do
-- It never sends email.
+- It never sends email by itself. An email goes out only when you press Send, and you can undo that for a few seconds. The iPhone app doesn't send at all.
 - It does not sell, share or use your data for advertising or any purpose other than sorting your mail and writing drafts.
 - It does not use your data to train AI models.
 

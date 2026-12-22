@@ -1,5 +1,5 @@
 // Thin Gmail REST client. It can read, label, and create, update or delete drafts.
-// There is deliberately no send method anywhere in Morrow.
+// Only a client made with canSend can send, and only the user's own press of Send makes one.
 const BASE = 'https://gmail.googleapis.com/gmail/v1/users/me';
 
 export class GmailAuthError extends Error {}
@@ -33,6 +33,7 @@ export const isRateLimit = (status, text = '') =>
 
 // What each call costs against Gmail's per-user limit (15,000 units a minute, 250 a second).
 export function unitsFor(path, method = 'GET') {
+  if (path === '/drafts/send') return 100;
   if (path.startsWith('/drafts')) return method === 'PUT' ? 15 : method === 'POST' || method === 'DELETE' ? 10 : 5;
   if (path.startsWith('/threads')) return 10;
   if (path.startsWith('/labels') && method === 'GET') return 1;
@@ -71,7 +72,7 @@ const BACKOFF = [2000, 5000, 12000];
 const post = (body) => ({ method: 'POST', body: JSON.stringify(body) });
 
 // onAuthFail clears a rejected token so the next getToken() fetches a fresh one.
-export function makeGmail(getToken, fetchImpl = fetch, onAuthFail = async () => {}, { pacer = sharedPacer, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), onCall = () => {} } = {}) {
+export function makeGmail(getToken, fetchImpl = fetch, onAuthFail = async () => {}, { pacer = sharedPacer, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), onCall = () => {}, canSend = false } = {}) {
   async function call(path, init = {}, retried = false, attempt = 0) {
     const method = init.method || 'GET';
     await pacer(unitsFor(path, method));
@@ -135,6 +136,8 @@ export function makeGmail(getToken, fetchImpl = fetch, onAuthFail = async () => 
     // The drafts in the account, newest first: [{ id, message: { id, threadId } }]. Used to find one in a thread.
     listDrafts: (max = 100) => call(`/drafts?maxResults=${max}`).then((r) => r?.drafts || []),
     deleteDraft: (id) => call(`/drafts/${id}`, { method: 'DELETE' }),
+    ...(canSend ? { // With raw, Gmail puts those words in the draft and sends it in one step.
+    sendDraft: (id, raw = '', threadId) => call('/drafts/send', post({ id, ...(raw ? { message: { raw, ...(threadId ? { threadId } : {}) } } : {}) })) } : {}),
     // The addresses this account sends as, so Morrow never sorts or answers the user's own mail.
     listOwnAddresses: () => call('/settings/sendAs').then((r) => (r?.sendAs || []).map((a) => String(a.sendAsEmail || '').toLowerCase()).filter(Boolean)),
   };
