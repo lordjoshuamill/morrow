@@ -1,12 +1,13 @@
 import { withDraftCheck } from './lib/draftcheck.js';
 import { openApp } from './lib/app.js';
 import { withDefaults, MODELS, aiReady, clientIdOf, checkMinutes, STATUSES } from './lib/settings.js';
-import { runCycle, freshState, restoreFromLabels, upsertItem, makeItem } from './lib/run.js';
+import { runCycle, freshState, restoreFromLabels, upsertItem, makeItem, placeReply, isMine, normalizeState } from './lib/run.js';
+import { askAgent, makeTools } from './lib/agent.js';
 import { parseMessage } from './lib/mime.js';
 import { relabel, statusLabelName } from './lib/labels.js';
 import { startImport, importStep } from './lib/importer.js';
 import { redraft, draftReply, saveDraft, learnStyle } from './lib/drafts.js';
-import { readEmail, markOpened, setStatus, archive, unarchive, markDone, summarize, ask, removeDraft } from './lib/inbox.js';
+import { readEmail, markOpened, setStatus, archive, unarchive, markDone, summarize, removeDraft } from './lib/inbox.js';
 import { removeDrafts, clearLabels, findStaleDrafts, deleteStaleDrafts } from './lib/cleanup.js';
 import { stateKey, remember, open as openAccount, forget, nextAccount, findAccount } from './lib/accounts.js';
 import { snooze, unsnooze, wakeDue } from './lib/snooze.js';
@@ -575,6 +576,89 @@ async function runAction(action, undo) {
   });
 }
 
+// Ask Morrow, in steps: the AI can search Gmail, read emails and conversations, look at the
+// calendar, contacts and Drive, and write reply drafts, one step at a time. It runs outside the
+// sorting queue so a question never waits for a check to finish; only a draft waits its turn.
+// Each step is written to storage as it starts, so the panel can say what Morrow is doing.
+const AGENT_STEPS = { ollama: 6, chrome: 4, claude: 8 };
+const AGENT_BODY = { ollama: 2500, chrome: 1500, claude: 6000 };
+async function askInSteps(msg) {
+  const settings = await getSettings();
+  if (!aiReady(settings)) return { ok: false, error: 'Finish setup in Settings first' };
+  const started = Date.now();
+  const askId = String(msg.askId || started);
+  const progress = (steps, finished = false) => local.set({ askProgress: { id: askId, at: Date.now(), steps, finished } }).catch(() => {});
+  const shown = [];
+  try {
+    const tags = sanitizeTags(msg.tags) || {};
+    const gmail = makeGmail();
+    const decide = makeDecider(settings);
+    // A question about the calendar gets the next few days' events up front: titles and times only.
+    // That saves a step, which matters on a slow computer.
+    if (appOn(settings, 'calendar') && (asksCalendar(msg.question) || tags.times?.length)) {
+      try {
+        tags.events = (await makeWorkspaceClient().events(Date.now(), Date.now() + 7 * 864e5, 20)).map((e) => eventLine(e, userZone()));
+      } catch (e) {
+        workspaceFailure(e);
+      }
+    }
+    const state = await getState();
+    const before = { used: state.usedToday || 0, spent: state.spentToday || 0 };
+    const writeDraft = (id, instruction) => exclusive(async () => {
+      const st = normalizeState(await getState());
+      const email = parseMessage(await gmail.getMessage(id));
+      if (isMine(email, myEmailOf(settings))) return { kept: 'That email is from the user, so there is nobody to reply to. No draft was written.' };
+      const d = await decide(email, { mode: 'draft', instruction });
+      if (d?.cost) st.spentToday += d.cost;
+      st.usedToday += 1;
+      if (d.skipped || !d.draft) throw new Error('The AI did not write the draft');
+      const placed = await placeReply(gmail, st, email, d.draft.slice(0, 4000));
+      if (placed.answered) return { kept: 'The user already replied in that conversation, so no draft was written.' };
+      if (!placed.draftId) return { kept: 'That conversation already has a draft the user wrote. Morrow left it alone.' };
+      st.drafted[email.threadId] = placed.draftId;
+      const item = st.items.find((i) => i.id === email.id);
+      if (item) Object.assign(item, { draftId: placed.draftId, draftText: placed.draftText, draftedAt: Date.now(), userEdited: false });
+      if (!st.replyHandled.includes(email.threadId)) st.replyHandled.push(email.threadId);
+      await setState(st);
+      log.info('Ask wrote a draft');
+      return { id: email.id, to: email.from, subject: email.subject, text: placed.draftText };
+    });
+    const kit = makeTools({
+      gmail,
+      workspace: makeWorkspaceClient(),
+      finder: timeFinder(),
+      apps: { calendar: appOn(settings, 'calendar'), contacts: appOn(settings, 'contacts'), drive: appOn(settings, 'drive') },
+      writeDraft,
+      bodyMax: AGENT_BODY[settings.provider] || 2500,
+      stateItems: state.items,
+    });
+    const out = await askAgent({
+      decide,
+      kit,
+      state,
+      question: msg.question,
+      history: msg.history,
+      tags,
+      maxSteps: AGENT_STEPS[settings.provider] || 6,
+      onStep: (s) => { shown.push(s.label); return progress([...shown]); },
+    });
+    // Only the use counts go back: the list may have changed while Ask worked.
+    await exclusive(async () => {
+      const st = normalizeState(await getState());
+      st.usedToday += Math.max(0, (out.state.usedToday || 0) - before.used);
+      st.spentToday += Math.max(0, (out.state.spentToday || 0) - before.spent);
+      await setState(st);
+    });
+    log.info(`Ask answered in ${out.steps.length} ${out.steps.length === 1 ? 'step' : 'steps'}`, { ms: Date.now() - started, ai: aiName(settings), drafts: out.drafts.length });
+    return { ok: true, answer: out.answer, itemIds: out.itemIds, refs: out.refs, action: out.action, drafts: out.drafts, steps: out.steps };
+  } catch (e) {
+    logFailure('Ask', e);
+    return { ok: false, error: String(e.message || e) };
+  } finally {
+    progress(shown, true);
+  }
+}
+
 // Panel actions on one email that change Gmail labels and Morrow's list. They wait their turn
 // behind a running check so the saved state is never written twice at once.
 function panelAction(fn, args) {
@@ -807,23 +891,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, reply) => {
           return { ok: true, summary: out.summary };
         });
       case 'ask':
-        return exclusive(async () => {
-          const settings = await getSettings();
-          if (!aiReady(settings)) return { ok: false, error: 'Finish setup in Settings first' };
-          const tags = sanitizeTags(msg.tags) || {};
-          // A question about the calendar gets the next few days' events: titles and times only.
-          if (appOn(settings, 'calendar') && (asksCalendar(msg.question) || tags.times?.length)) {
-            try {
-              const zone = userZone();
-              tags.events = (await makeWorkspaceClient().events(Date.now(), Date.now() + 7 * 864e5, 20)).map((e) => eventLine(e, zone));
-            } catch (e) {
-              workspaceFailure(e);
-            }
-          }
-          const out = await ask({ decide: makeDecider(settings), state: await getState(), question: msg.question, history: msg.history, tags });
-          await setState(out.state);
-          return { ok: true, answer: out.answer, itemIds: out.itemIds, action: out.action };
-        });
+        return askInSteps(msg);
       case 'startOver': {
         // Started from the settings page, after the user confirms. Edited drafts are kept.
         const out = await exclusive(async () => {

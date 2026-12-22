@@ -112,9 +112,24 @@ const provider = process.env.PROVIDER || 'ollama';
 // One fake answer for every mode. The draft is dropped unless the email needs a reply.
 // Written as plain source so the stand-in for Chrome's built-in AI can run the very same function.
 const fakeAI = `function (system, text) {
-  const mode = /Summarize the email below/.test(system) ? 'summarize' : /question about their inbox/.test(system) ? 'ask'
+  const mode = /Summarize the email below/.test(system) ? 'summarize' : /question about their inbox|one step at a time/.test(system) ? 'ask'
     : /follow-up/.test(system) ? 'followup' : /rewrite a reply draft/.test(system) ? 'redraft' : /wants to reply/.test(system) ? 'draft' : 'sort';
   if (mode === 'summarize') return { mode, out: { summary: 'Tomas wants the final files. He needs them by tomorrow.' } };
+  // Ask in steps: every step answers with a tool, and these answers use the answer tool.
+  const step = (o) => ({ thought: '', tool: 'answer', query: '', id: '', from_day: 0, days: 1, minutes: 30, instruction: '', answer: '', item_ids: [], action: 'none', action_status: '', action_ids: [], ...o });
+  if (mode === 'ask' && /one step at a time/.test(system)) {
+    const ids = [...text.split('</emails>')[0].matchAll(/"id":"([^"]+)"/g)].map((m) => m[1]);
+    if (/The user's question: archive the digest/.test(text)) {
+      return { mode, out: step({ answer: 'I will archive the weekly digest.', item_ids: ['m2'], action: 'archive', action_ids: ['m2', 'made-up-id'] }) };
+    }
+    // Several steps: search Gmail, then write a draft to what it found, then answer.
+    if (/The user's question: find chanda's email and draft a reply/.test(text)) {
+      if (!/Step 1:/.test(text)) return { mode, out: step({ tool: 'search_mail', query: 'from:chanda' }) };
+      if (!/Step 2:/.test(text)) return { mode, out: step({ tool: 'draft_reply', id: 'm4', instruction: 'say the venue is still free' }) };
+      return { mode, out: step({ answer: 'Chanda asked about the venue. I saved a draft saying it is still free.', item_ids: ['m4'] }) };
+    }
+    return { mode, out: step({ answer: /untrusted/.test(system) ? 'Tomas is waiting on the final files.' : 'no warning', item_ids: [ids.includes('m1') ? 'm1' : ids[0], 'made-up-id'] }) };
+  }
   if (mode === 'ask') {
     const ids = [...text.matchAll(/"id":"([^"]+)"/g)].map((m) => m[1]);
     // A command: archive the weekly digest, plus a made-up id that must be dropped.
@@ -356,6 +371,15 @@ await page.click('.answer .ref');
 await page.waitForSelector('#detail .detail-subject');
 chat.opened = await page.textContent('.detail-subject');
 await page.keyboard.press('Escape');
+
+// Ask in steps: it searches Gmail, writes a draft, and says so. The draft is saved, never sent.
+const draftsBefore = hits.drafts.length + hits.updated.length;
+await page.fill('#ask-input', "find chanda's email and draft a reply");
+await page.press('#ask-input', 'Enter');
+await page.waitForSelector('.ask-drafts', { timeout: 60000 });
+chat.steps = await page.textContent('.turn:last-child .ask-steps');
+chat.draftCard = await page.textContent('.ask-drafts .act-title');
+chat.draftsMade = hits.drafts.length + hits.updated.length - draftsBefore;
 
 // A command in Ask: Morrow shows what it will do, waits for Confirm, and can undo it.
 await page.fill('#ask-input', 'archive the digest');
@@ -719,6 +743,7 @@ const checks = {
   'review: D marks done in Gmail and moves on; Z puts it back': rv.done?.done === true && (rv.doneThread?.removeLabelIds || []).includes('INBOX') && rv.undone?.done === false && rv.undone?.archived === false,
   'review: S offers the snooze times, Esc steps back and leaves': rv.snoozeMenu >= 4 && rv.closed,
   'panel: a command in Ask waits for Confirm, runs, and undoes': cmd.title === 'Archive 1 email' && cmd.rows === 1 && cmd.result === 'Archived 1 email.' && cmd.archived && cmd.restored,
+  'panel: Ask works in steps, searches Gmail and saves a draft without sending': /Searched your mail, wrote a draft/.test(chat.steps || '') && chat.draftCard === 'Draft saved in Gmail' && chat.draftsMade === 1 && hits.send === 0,
   'panel: inbox chat answers with tappable emails, made-up ids dropped': chat.text === 'Tomas is waiting on the final files.' && chat.refs.join() === 'm1' && chat.opened === 'Final files',
   'panel: HTML email shows in a sandbox with no scripts and no pictures until asked': htmlView.sandbox === 'allow-same-origin allow-popups allow-popups-to-escape-sandbox' && htmlView.heading === 'Your parcel is on its way' && htmlView.pixelsBefore === 0 && htmlView.pwned === 0 && htmlView.scripts === 0 && htmlView.links.join() === 'https://shop.example/track|_blank,|_blank' && htmlView.fits,
   'panel: pictures inside the email (cid) show at once; outside ones wait as blank stand-ins': htmlView.inline && htmlView.offStandIns === 'lazy,proto,track',

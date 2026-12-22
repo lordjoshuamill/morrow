@@ -69,11 +69,26 @@ export const isSmallModel = (model) => {
 // A question about the inbox reads a list of up to this many emails, which needs a bigger context.
 export const OLLAMA_ASK_ITEMS = 40;
 
+// Ask in steps sends the list again with every step, so it reads fewer emails and keeps results short.
+export const OLLAMA_AGENT_ITEMS = 25;
+export const OLLAMA_AGENT_BUDGET = 7000;
+
+// Qwen3 thinks out loud before it answers, which is slow on a home computer. Morrow turns that off.
+export const thinksByDefault = (name = '') => /^qwen3(?![\w.:-]*instruct)/i.test(String(name).split('/').pop());
+
+export const localOpts = (opts = {}) => {
+  if (opts.mode === 'ask') return { ...opts, maxItems: Math.min(opts.maxItems || OLLAMA_ASK_ITEMS, OLLAMA_ASK_ITEMS) };
+  if (opts.mode === 'agent') return { ...opts, maxItems: Math.min(opts.maxItems || OLLAMA_AGENT_ITEMS, OLLAMA_AGENT_ITEMS), budget: Math.min(opts.budget || OLLAMA_AGENT_BUDGET, OLLAMA_AGENT_BUDGET) };
+  return opts;
+};
+
 export function buildOllamaRequest(email, settings, opts = {}) {
   const ask = opts.mode === 'ask';
-  const p = buildPrompt(email, settings, ask ? { ...opts, maxItems: Math.min(opts.maxItems || OLLAMA_ASK_ITEMS, OLLAMA_ASK_ITEMS) } : opts);
+  const agent = opts.mode === 'agent';
+  const p = buildPrompt(email, settings, localOpts(opts));
   return {
     model: settings.ollamaModel,
+    ...(thinksByDefault(settings.ollamaModel) ? { think: false } : {}),
     // Streaming makes Ollama answer at once and keep sending, so slow computers don't hit Chrome's
     // 30-second wait limit for a first reply.
     stream: true,
@@ -84,7 +99,9 @@ export function buildOllamaRequest(email, settings, opts = {}) {
     // more room and no repeat penalty, which can push a model off the JSON it is writing.
     // A second try at sorting goes steadier: no randomness and no repeat penalty, which can push a
     // small model off the JSON it is writing.
-    options: ask
+    options: agent
+      ? { temperature: opts.retry ? 0 : 0.2, num_predict: 700, num_ctx: 8192 }
+      : ask
       ? { temperature: 0.2, num_predict: 900, num_ctx: 8192 }
       : opts.retry
         ? { temperature: 0, num_predict: 700 }
@@ -96,8 +113,36 @@ export function buildOllamaRequest(email, settings, opts = {}) {
   };
 }
 
+// Ask in steps goes best with a model that is good with tools. Unless the user picked one for Ask,
+// Morrow uses the biggest Qwen3 up to 8B that is installed, and otherwise the sorting model.
+export const ASK_MAX_B = 8;
+export function pickAskModel(models = [], fallback = '') {
+  const list = models
+    .map((m) => (typeof m === 'string' ? { name: m, params: paramsB(m) } : { ...m, params: m.params ?? paramsB(m) }))
+    .filter((m) => usable(m.name) && /^qwen3(?![\w.:-]*(vl|coder|embed))/i.test(String(m.name).split('/').pop()) && m.params > 0 && m.params <= ASK_MAX_B)
+    .sort((a, b) => b.params - a.params);
+  return list[0]?.name || fallback;
+}
+
+let modelCache = { at: 0, base: '', models: null };
+async function installed(base, fetchImpl) {
+  if (modelCache.models && modelCache.base === base && Date.now() - modelCache.at < 60000) return modelCache.models;
+  const models = await listOllamaModelInfo(base, fetchImpl);
+  modelCache = { at: Date.now(), base, models };
+  return models;
+}
+
 export async function classifyOllama(email, settings, fetchImpl = fetch, opts = {}) {
   const base = settings.ollamaUrl || DEFAULT_OLLAMA_URL;
+  if (opts.mode === 'agent' && !opts.modelChosen) {
+    let model = settings.ollamaAskModel || '';
+    if (!model) {
+      const models = await installed(base, fetchImpl).catch(() => []);
+      model = pickAskModel(models, settings.ollamaModel || pickModel(models));
+    }
+    if (model) settings = { ...settings, ollamaModel: model };
+    opts = { ...opts, modelChosen: true };
+  }
   if (!settings.ollamaModel) {
     const model = pickModel(await listOllamaModelInfo(base, fetchImpl));
     if (!model) throw new OllamaError('No model in Ollama yet. Run ollama pull qwen3:4b', 'no_models');
@@ -117,8 +162,10 @@ export async function classifyOllama(email, settings, fetchImpl = fetch, opts = 
   if (res.status === 403) throw new OllamaError('Ollama is blocking Morrow. Set OLLAMA_ORIGINS to chrome-extension://* and restart Ollama', 'blocked');
   if (!res.ok) throw new OllamaError(`Ollama answered ${res.status}: ${(await res.text()).slice(0, 120)}`, 'http', res.status === 404 ? 503 : res.status);
   const mode = opts.mode || 'sort';
-  const d = parseDecision(await readOllamaText(res), settings, mode, mode === 'ask' ? { ...opts, maxItems: Math.min(opts.maxItems || OLLAMA_ASK_ITEMS, OLLAMA_ASK_ITEMS) } : opts);
+  const d = parseDecision(await readOllamaText(res), settings, mode, localOpts(opts));
   if (mode === 'ask' && !d.answer && !opts.plain) return classifyOllama(email, settings, fetchImpl, { ...opts, plain: true });
+  if (mode === 'agent' && d.skipped && !opts.retry) return classifyOllama(email, settings, fetchImpl, { ...opts, retry: true });
+  if (mode === 'agent') return { ...d, model: settings.ollamaModel };
   if (mode !== 'ask' && d.skipped === 'unreadable' && !opts.retry) return classifyOllama(email, settings, fetchImpl, { ...opts, retry: true });
   return d;
 }
@@ -152,7 +199,9 @@ export async function readOllamaText(res) {
 // Models Morrow suggests, smallest first. None are Meta models.
 export const SUGGESTED_MODELS = [
   { name: 'qwen2.5:3b', size: '1.9 GB', note: 'Light and quick. Fine without a graphics card.' },
+  { name: 'qwen3:4b', size: '2.5 GB', note: 'Best for Ask: plans steps and uses tools well. Fine without a graphics card.' },
   { name: 'gemma3:4b', size: '3.3 GB', note: 'Natural drafts. Best pick for most graphics cards.' },
+  { name: 'qwen3:8b', size: '5.2 GB', note: 'Ask at its sharpest. Needs about 8 GB of graphics memory.' },
   { name: 'qwen2.5:7b', size: '4.7 GB', note: 'Sharper sorting. Needs about 6 GB of graphics memory.' },
 ];
 
