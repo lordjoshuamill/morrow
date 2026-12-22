@@ -189,3 +189,8 @@ test('settings: the new features have safe defaults and bad values are cleaned',
   assert.equal(d.newsletters.batch, false);
   assert.equal(d.learnFromFixes, true);
 });
+
+test('several accounts: every account keeps being sorted unless turned off', () => {
+  assert.equal(withDefaults().sortAllAccounts, true);
+  assert.equal(withDefaults({ sortAllAccounts: false }).sortAllAccounts, false);
+});

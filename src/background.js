@@ -417,6 +417,9 @@ function sortNow() {
       const startOfDay = new Date().setHours(0, 0, 0, 0);
       state.runs = [...(state.runs || []).filter((r) => r.at >= startOfDay), { at: Date.now(), sorted: out.results.length, drafts: out.drafts }];
       await finish(state, out.drafts, out.error);
+      // Then one other account, so every inbox stays sorted.
+      const other = await sortOtherAccount();
+      if (other) out.results.push(...other.results.filter((r) => r.priority === 'urgent' || r.ruleNotify));
       // A standing rule that asks for a notification.
       for (const r of out.results.filter((x) => x.ruleNotify).slice(0, 3)) {
         chrome.notifications.create(`rule-${r.id}`, { type: 'basic', iconUrl: 'icons/icon128.png', title: `${r.from}: ${r.subject || '(no subject)'}`.slice(0, 120), message: `Your rule: ${r.ruleNotify}` });
@@ -909,6 +912,72 @@ if (chrome.morrowDesktop) {
   };
 }
 
+// ---------- One inbox across accounts ----------
+// Every Gmail account added to Morrow keeps getting sorted, not only the open one: each check also
+// sorts one of the others, in turn, with a quiet sign-in for that account. All inboxes shows them
+// together. Gmail is checked to make sure each token belongs to its own account.
+async function quietToken(email) {
+  const key = `auth:${email.toLowerCase()}`;
+  const { [key]: hit } = await session.get(key);
+  if (hit && hit.expiresAt > Date.now()) return hit.token;
+  const s = await getSettings();
+  const url = buildAuthUrl({ clientId: clientIdOf(s), redirectUri: chrome.identity.getRedirectURL(), interactive: false, loginHint: email, scopes: [SCOPE] });
+  const redirect = await chrome.identity.launchWebAuthFlow({ url, interactive: false, abortOnLoadForNonInteractive: false, timeoutMsForNonInteractive: 10000 });
+  const auth = parseRedirect(redirect, Date.now(), [SCOPE]);
+  await session.set({ [key]: auth });
+  return auth.token;
+}
+const makeGmailFor = (email) => baseGmail(() => quietToken(email).catch(() => { throw new GmailAuthError(`Sign in to ${email} again`); }), fetch, () => session.remove(`auth:${email.toLowerCase()}`), {
+  onCall: (c) => c.status >= 400 && log.warn(`Gmail (other account) ${c.method} ${c.path} answered ${c.status}`, { ms: c.ms }),
+});
+
+// Sorts the next other account. Runs inside the sorting queue, after the open account.
+async function sortOtherAccount() {
+  const settings = await getSettings();
+  if (!settings.sortAllAccounts || !settings.account) return null;
+  const others = (settings.accounts || []).filter((a) => a.email.toLowerCase() !== settings.account.toLowerCase());
+  if (!others.length) return null;
+  const { otherTurn = 0 } = await session.get('otherTurn');
+  const entry = others[otherTurn % others.length];
+  await session.set({ otherTurn: otherTurn + 1 });
+  const key = stateKey(entry.email);
+  const parked = (await local.get(key))[key] || {};
+  const gmail = makeGmailFor(entry.email);
+  try {
+    const p = await gmail.profile();
+    if (String(p.emailAddress || '').toLowerCase() !== entry.email.toLowerCase()) throw new GmailAuthError('Signed in to a different account');
+    const own = { ...settings, account: entry.email, aliases: entry.aliases || [], googleApps: entry.googleApps || settings.googleApps };
+    const out = await runCycle({ gmail, decide: makeDecider(own, parked), settings: own, state: parked, myEmail: [entry.email, ...(entry.aliases || [])].join(',') });
+    out.state.needsAuth = false;
+    // The open account may have switched while this ran; only this account's saved list is written.
+    const now = await getSettings();
+    if (now.account?.toLowerCase() !== entry.email.toLowerCase()) await local.set({ [key]: out.state });
+    if (out.results.length) log.info(`Sorted ${out.results.length} for another account`, { drafts: out.drafts });
+    return out;
+  } catch (e) {
+    if (e instanceof GmailAuthError) {
+      const now = await getSettings();
+      if (now.account?.toLowerCase() !== entry.email.toLowerCase()) await local.set({ [key]: { ...parked, needsAuth: true } });
+      log.warn('Another account needs a sign-in before Morrow can sort it');
+    } else logFailure('Sorting another account', e);
+    return null;
+  }
+}
+
+// Every account's mail, for All inboxes: the open account's items, then each other account's.
+async function allInboxes() {
+  const settings = await getSettings();
+  const accounts = [settings.account, ...(settings.accounts || []).map((a) => a.email)].filter(Boolean)
+    .filter((e, i, all) => all.findIndex((x) => x.toLowerCase() === e.toLowerCase()) === i);
+  const out = [];
+  for (const email of accounts) {
+    const open = email.toLowerCase() === String(settings.account).toLowerCase();
+    const st = open ? await getState() : (await local.get(stateKey(email)))[stateKey(email)] || {};
+    out.push({ email, open, needsAuth: !!st.needsAuth, lastRun: st.lastRun || 0, items: (st.items || []).slice(0, 300) });
+  }
+  return { ok: true, accounts: out };
+}
+
 async function digest() {
   const state = await getState();
   const since = Date.now() - 24 * 3600 * 1000;
@@ -1110,6 +1179,8 @@ chrome.runtime.onMessage.addListener((msg, _sender, reply) => {
           await setState(state);
           return { ok: true };
         });
+      case 'allInboxes':
+        return allInboxes();
       case 'mcpKey': {
         // A new key for AI apps; the old one stops working at once.
         const settings = await getSettings();
