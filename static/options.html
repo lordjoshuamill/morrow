@@ -100,6 +100,18 @@
         <h2>Google apps</h2>
         <p class="lead muted">Optional. Turn one on and Google asks you once. Morrow only reads: it never adds or accepts events, never opens your files, and never sends email.</p>
         <div id="appList" class="app-list" role="list"></div>
+        <div class="field">Meeting briefs
+          <label class="check"><input type="checkbox" id="meetingBriefs" /> Before each meeting with other people, show my latest emails with them, and tell me half an hour before</label>
+          <small>Needs Google Calendar on. Briefs are in Meetings, in Morrow.</small>
+        </div>
+        <h3>Granola</h3>
+        <p class="muted small">Connect Granola to see what was said the last time you met someone, in meeting briefs, and to @ tag your Granola notes in Ask. Morrow only reads your notes. In Granola, open Settings, Connectors, API keys, make a key and paste it here. Granola gives API keys on its Business and Enterprise plans.</p>
+        <div class="row">
+          <input id="granolaKey" type="password" autocomplete="off" spellcheck="false" placeholder="Granola API key" aria-label="Granola API key" />
+          <button type="button" class="primary" id="granolaConnect">Connect</button>
+          <button type="button" class="quiet" id="granolaRemove" hidden>Disconnect</button>
+        </div>
+        <small id="granolaStatus" class="muted" role="status"></small>
       </section>
 
       <section id="labels">

@@ -9,6 +9,9 @@ import { startImport, importStep } from './lib/importer.js';
 import { redraft, draftReply, saveDraft, learnStyle } from './lib/drafts.js';
 import { readEmail, markOpened, setStatus, archive, unarchive, markDone, summarize, translate, removeDraft } from './lib/inbox.js';
 import { markPromise } from './lib/promises.js';
+import { makeGranola, keyLooksRight } from './lib/granola.js';
+import { meetingBriefs, dueToNotify } from './lib/meetings.js';
+import { listAttachments, attachmentTexts } from './lib/attachments.js';
 import { learnedFor, learningOn, screenSender, seedSenders, setSender, autoArchivedSince } from './lib/smart.js';
 import { removeDrafts, clearLabels, findStaleDrafts, deleteStaleDrafts } from './lib/cleanup.js';
 import { stateKey, remember, open as openAccount, forget, nextAccount, findAccount } from './lib/accounts.js';
@@ -332,6 +335,7 @@ async function schedule() {
   await chrome.alarms.clearAll();
   // Snoozed mail comes back on time even while sorting is paused.
   chrome.alarms.create('wake', { delayInMinutes: 1, periodInMinutes: 5 });
+  chrome.alarms.create('meetings', { delayInMinutes: 2, periodInMinutes: 15 });
   if (s.paused) return;
   chrome.alarms.create('sort', { delayInMinutes: 1, periodInMinutes: checkMinutes(s) });
   if (state.import?.active) chrome.alarms.create('import', { delayInMinutes: 1, periodInMinutes: 1 });
@@ -615,6 +619,7 @@ async function askInSteps(msg) {
   const shown = [];
   try {
     const tags = sanitizeTags(msg.tags) || {};
+    if (tags.attachments?.length || tags.notes?.length) tags.docs = await readTaggedFiles(settings, tags);
     const gmail = makeGmail();
     const decide = makeDecider(settings);
     // A question about the calendar gets the next few days' events up front: titles and times only.
@@ -739,6 +744,106 @@ async function adoptEmail(id, status) {
   });
 }
 
+// ---------- Meeting briefs and Granola ----------
+
+const granolaOf = (settings) => (keyLooksRight(settings.granolaKey) ? makeGranola(settings.granolaKey, fetch) : null);
+const noteCache = new Map(); // event id -> { at, note }
+
+// What was said when you last met these people, from Granola: the newest note before the meeting.
+async function lastNoteFor(granola, brief) {
+  const hit = noteCache.get(brief.id);
+  if (hit && Date.now() - hit.at < 30 * 60e3) return hit.note;
+  let note = null;
+  try {
+    for (const p of brief.people.slice(0, 2)) {
+      const found = (await granola.search({ participant: p.email, max: 5 })).filter((n) => n.at && n.at < brief.start - 10 * 60e3);
+      if (!found.length) continue;
+      const full = await granola.note(found[0].id);
+      if (full) note = { id: full.id, title: full.title, at: full.at, summary: full.summary.slice(0, 900) };
+      break;
+    }
+  } catch (e) {
+    log.warn(`Granola: ${e.message}`, { status: e.status });
+  }
+  noteCache.set(brief.id, { at: Date.now(), note });
+  return note;
+}
+
+async function briefsNow() {
+  const settings = await getSettings();
+  if (!settings.meetingBriefs) return { ok: true, briefs: [], off: 'briefs' };
+  if (!appOn(settings, 'calendar')) return { ok: true, briefs: [], off: 'calendar' };
+  const state = await getState();
+  const now = Date.now();
+  let events = [];
+  try {
+    events = await makeWorkspaceClient().meetings(now - 15 * 60e3, now + 24 * 3600e3);
+  } catch (e) {
+    return workspaceFailure(e);
+  }
+  const mine = myEmailOf(settings).split(',');
+  let briefs = meetingBriefs(events, state, { mine, now });
+  const granola = granolaOf(settings);
+  if (granola) {
+    for (const b of briefs.slice(0, 4)) b.lastNote = await lastNoteFor(granola, b);
+  }
+  briefs = briefs.map((b) => ({ ...b, granola: !!granola }));
+  return { ok: true, briefs };
+}
+
+// Every quarter hour: a notification half an hour before each meeting with other people, once.
+async function meetingTick() {
+  const settings = await getSettings();
+  if (!settings.meetingBriefs || !appOn(settings, 'calendar') || !settings.account) return;
+  const res = await briefsNow().catch(() => null);
+  if (!res?.ok || !res.briefs?.length) return;
+  const { meetingNotified = {} } = await local.get('meetingNotified');
+  const due = dueToNotify(res.briefs, meetingNotified);
+  for (const b of due) {
+    const mins = Math.max(0, Math.round((b.start - Date.now()) / 60e3));
+    const who = b.people.map((p) => p.name || p.email).slice(0, 3).join(', ');
+    chrome.notifications.create(`meeting-${b.id}`.slice(0, 200), {
+      type: 'basic',
+      iconUrl: 'icons/icon128.png',
+      title: mins ? `In ${mins} min: ${b.title}` : `Now: ${b.title}`,
+      message: `With ${who}. ${b.emails.length ? `${b.emails.length} recent ${b.emails.length === 1 ? 'email' : 'emails'}` : 'No recent emails'}${b.lastNote ? ' and notes from last time' : ''}. Open Morrow for the brief.`,
+    });
+    meetingNotified[b.id] = Date.now();
+  }
+  if (due.length) {
+    const keep = Object.fromEntries(Object.entries(meetingNotified).filter(([, at]) => at > Date.now() - 3 * 864e5));
+    await local.set({ meetingNotified: keep });
+  }
+}
+
+// Files the user tagged in Ask: attachments are read from Gmail, Granola notes from Granola.
+async function readTaggedFiles(settings, tags) {
+  const docs = [...(tags.docs || [])];
+  if (tags.attachments?.length) {
+    const gmail = makeGmail();
+    for (const a of tags.attachments) {
+      try {
+        const msg = await gmail.getMessage(a.itemId);
+        const files = listAttachments(msg.payload).filter((f) => f.name === a.name);
+        const [one] = await attachmentTexts(gmail, a.itemId, files, { maxChars: 2500 });
+        docs.push(one || { name: a.name, text: '(Morrow could not read the text of this file.)' });
+      } catch (e) {
+        log.warn(`Tagged attachment not read: ${e.message || e}`);
+      }
+    }
+  }
+  const granola = tags.notes?.length ? granolaOf(settings) : null;
+  for (const n of granola ? tags.notes : []) {
+    try {
+      const full = await granola.note(n.id);
+      if (full) docs.push({ name: `Granola note: ${full.title}${full.at ? ` (${new Date(full.at).toDateString()})` : ''}`, text: full.summary.slice(0, 2500) });
+    } catch (e) {
+      log.warn(`Granola note not read: ${e.message}`);
+    }
+  }
+  return docs.slice(0, 4);
+}
+
 async function digest() {
   const state = await getState();
   const since = Date.now() - 24 * 3600 * 1000;
@@ -782,9 +887,12 @@ chrome.alarms.onAlarm.addListener((a) => {
   if (a.name === 'import' && !busy) importNow();
   if (a.name === 'digest') digest();
   if (a.name === 'wake') wakeTick();
+  if (a.name === 'meetings') meetingTick().catch((e) => log.warn(`Meeting briefs: ${e.message || e}`));
 });
 
-chrome.notifications.onClicked.addListener(() => {
+chrome.notifications.onClicked.addListener((id) => {
+  if (String(id).startsWith('meeting-')) return openApp('#box=meetings');
+  if (String(id).startsWith('papers-')) return openApp('#box=snoozed');
   chrome.tabs.create({ url: 'https://mail.google.com/mail/u/0/#drafts' });
 });
 
@@ -937,6 +1045,38 @@ chrome.runtime.onMessage.addListener((msg, _sender, reply) => {
           await setState(state);
           return { ok: true };
         });
+      case 'meetingBriefs':
+        return briefsNow();
+      case 'upcomingEvents': {
+        const settings = await getSettings();
+        if (!appOn(settings, 'calendar')) return { ok: true, events: [] };
+        try {
+          const list = await makeWorkspaceClient().events(Date.now() - 3600e3, Date.now() + 14 * 864e5, 25);
+          return { ok: true, events: list.map((e) => { const line = eventLine(e, userZone()); return { id: `${e.start}-${e.title}`, title: e.title, when: line.slice(0, Math.max(0, line.length - e.title.length - 2)), line }; }) };
+        } catch (e) {
+          return workspaceFailure(e);
+        }
+      }
+      case 'granolaCheck': {
+        const key = String(msg.key || '').trim();
+        if (!keyLooksRight(key)) return { ok: false, error: 'That doesn’t look like a Granola API key' };
+        try {
+          await makeGranola(key, fetch).check();
+          return { ok: true };
+        } catch (e) {
+          return { ok: false, error: e.message };
+        }
+      }
+      case 'searchNotes': {
+        const granola = granolaOf(await getSettings());
+        if (!granola) return { ok: true, notes: [], code: 'off' };
+        try {
+          const q = String(msg.query || '').trim().slice(0, 60);
+          return { ok: true, notes: q.length > 1 ? await granola.search({ keywords: [q], max: 6 }) : await granola.recent(6) };
+        } catch (e) {
+          return { ok: false, error: e.message };
+        }
+      }
       case 'promiseDone':
         return exclusive(async () => {
           const state = await getState();

@@ -1,4 +1,4 @@
-// The @ menu for a text field: type @ and pick a person, email, label, file or free times.
+// The @ menu for a text field: type @ and pick a person, email, label, file, attachment, event, Granola note or free times.
 // Built from DOM nodes and textContent only, so names and subjects can never become markup.
 import { atQuery, flat } from './tags.js';
 
@@ -8,6 +8,10 @@ const ICONS = {
   label: 'M3.5 12V5.5a2 2 0 0 1 2-2H12l8.5 8.5-8.5 8.5z',
   file: 'M6.5 3.5h7l4 4v13h-11zM13.5 3.5v4h4',
   times: 'M12 3.5a8.5 8.5 0 1 0 0 17 8.5 8.5 0 0 0 0-17zM12 7.5V12l3 2',
+  attachment: 'M16.5 7.5 9 15a2.1 2.1 0 0 1-3-3l8-8a3.5 3.5 0 0 1 5 5l-8.5 8.5a5 5 0 0 1-7-7L11 3',
+  doc: 'M6.5 3.5h7l4 4v13h-11zM13.5 3.5v4h4M9 13h6M9 16.5h4',
+  event: 'M4 6h16v14H4zM4 10h16M8.5 3.5v4M15.5 3.5v4',
+  note: 'M5.5 4.5h13v15h-13zM8.5 8.5h7M8.5 12h7M8.5 15.5h4',
 };
 
 function icon(doc, kind) {

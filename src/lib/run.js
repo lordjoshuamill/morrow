@@ -215,6 +215,7 @@ export async function processEmail({ gmail, decide, settings, state, now, live =
 
   const item = makeItem(email, d, now, {
     ...(d.learned ? { learned: true } : {}),
+    ...(email.files?.length ? { files: email.files.map((f) => f.name).slice(0, 5) } : {}),
     ...(email.attachments?.length ? { filesRead: email.attachments.map((a) => a.name).slice(0, 3) } : {}),
     ...(ruleOut.used.length ? { rules: ruleOut.used } : {}),
     ...(ruleOut.notify.length && live ? { ruleNotify: ruleOut.notify[0].slice(0, 120) } : {}),
