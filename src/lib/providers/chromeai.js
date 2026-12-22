@@ -5,6 +5,9 @@ import { buildPrompt, parseDecision } from '../prompt.js';
 export const CHROME_MAX_BODY = 2500;
 // For the same reason, a question about the inbox reads fewer emails.
 export const CHROME_ASK_ITEMS = 30;
+// Ask in steps resends the list with each step, so it reads fewer still.
+export const CHROME_AGENT_ITEMS = 15;
+export const CHROME_AGENT_BUDGET = 3000;
 const LANG = [{ type: 'text', languages: ['en'] }];
 
 export const chromeAIOptions = (system) => ({
@@ -31,6 +34,7 @@ export async function classifyChromeAI(email, settings, LM = globalThis.Language
       : "Chrome's built-in AI is still downloading. Open Settings to finish it"), { status: 503 });
   }
   if (opts.mode === 'ask') opts = { ...opts, maxItems: Math.min(opts.maxItems || CHROME_ASK_ITEMS, CHROME_ASK_ITEMS) };
+  if (opts.mode === 'agent') opts = { ...opts, maxItems: Math.min(opts.maxItems || CHROME_AGENT_ITEMS, CHROME_AGENT_ITEMS), budget: Math.min(opts.budget || CHROME_AGENT_BUDGET, CHROME_AGENT_BUDGET) };
   const p = buildPrompt(email, settings, opts, CHROME_MAX_BODY);
   const session = await LM.create(chromeAIOptions(p.system));
   try {

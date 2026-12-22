@@ -66,7 +66,7 @@ const QUICK = [
   ['Say no politely', 'Say no politely and kindly.'],
   ['Ask for more time', 'Ask politely for a little more time before giving a full answer.'],
 ];
-const SUGGEST = ['What needs me today?', 'Archive all promotions', 'Summarize today', 'Anything about money?'];
+const SUGGEST = ['What needs me today?', 'Archive all promotions', 'Find emails about invoices this month', 'What’s on my calendar this week?'];
 
 // What the panel knows. The saved state comes from storage; the rest lives only while the panel is open.
 const ui = {
@@ -86,6 +86,8 @@ const ui = {
   photos: {}, // email -> the person's own photo, from Google Contacts
   photosAt: 0,
   recent: { rows: [], at: 0, loading: false }, // the newest inbox mail, for All mail
+  askRefs: new Map(), // emails Ask found in Gmail that aren't in Morrow's list
+  asking: null, // the Ask turn waiting for its answer
 };
 
 // Mail sorted by older versions can still hold codes like &#39; in its subject or summary.
@@ -96,7 +98,9 @@ function items() {
 }
 // Mail in the inbox that Morrow hasn't sorted, shown in All mail. It opens like any email.
 const recentItem = (id) => { const r = (ui.recent?.rows || []).find((x) => x.id === id); return r ? { ...r, from: cleanText(r.from || ''), subject: cleanText(r.subject || ''), summary: cleanText(r.summary || ''), status: '', unsorted: true } : null; };
-const itemById = (id) => items().find((i) => i.id === id) || recentItem(id);
+// Emails Ask found by searching Gmail that aren't in Morrow's list. They open like All mail's.
+const askRef = (id) => { const r = ui.askRefs?.get(id); return r ? { ...r, from: cleanText(r.from || ''), subject: cleanText(r.subject || ''), summary: cleanText(r.summary || ''), status: '', unsorted: true } : null; };
+const itemById = (id) => items().find((i) => i.id === id) || recentItem(id) || askRef(id);
 // An email Morrow hasn't sorted gets a status first; the other actions wait for it.
 function sortedFirst(id) {
   if (!itemById(id)?.unsorted) return true;
@@ -1861,9 +1865,11 @@ function renderChat() {
   // Only a turn that is new slides in; redrawing the chat after an action doesn't replay it.
   log.replaceChildren(...ui.chat.map((t) => el('div', { class: t.shown ? 'turn still' : 'turn' },
     el('p', { class: 'q' }, ...(t.tags || []).map((x) => el('span', { class: `tag-chip in-q k-${x.kind}` }, el('span', { class: 'tag-at', 'aria-hidden': 'true' }, '@'), el('span', { class: 'tag-text' }, x.label))), t.q),
-    t.pending ? el('p', { class: 'muted thinking' }, el('span', { class: 'spin', 'aria-hidden': 'true' }), 'Looking through your inbox…')
+    t.pending ? pendingView(t)
       : t.error ? el('p', { class: 'chat-error' }, t.error)
-        : answerView(document, t.a, t.ids.map((id) => all.find((i) => i.id === id)).filter(Boolean), openEmail),
+        : answerView(document, t.a, t.ids.map((id) => all.find((i) => i.id === id) || askRef(id)).filter(Boolean), openEmail),
+    !t.pending && t.drafts?.length ? draftsCard(t) : null,
+    !t.pending && t.steps?.length ? el('p', { class: 'muted ask-steps' }, stepsLine(t.steps)) : null,
     t.action ? actionCard(t, all) : null)));
   for (const t of ui.chat) if (!t.pending) t.shown = true;
   if (ui.chat.length) log.append(el('button', { type: 'button', class: 'link clear', onclick: () => { ui.chat = []; renderChat(); } }, 'Clear'));
@@ -1875,6 +1881,50 @@ function renderChat() {
     // A dot on the button says a conversation is waiting behind it.
     $('#ask-launch').classList.toggle('has-chat', ui.chat.length > 0);
   }
+}
+
+// While Ask works: what it is doing now, and how many steps it has taken.
+function pendingView(t) {
+  const steps = t.progress || [];
+  const now = steps[steps.length - 1];
+  return el('p', { class: 'muted thinking' }, el('span', { class: 'spin', 'aria-hidden': 'true' }),
+    now ? `${now}…` : 'Looking through your inbox…',
+    steps.length > 1 ? el('span', { class: 'ask-count' }, ` Step ${steps.length}`) : null);
+}
+
+// The steps Ask took, in a few words: "Searched your mail, read 2 emails, wrote a draft".
+const STEP_WORDS = [
+  [/^Searching/, 'searched your mail', 'searches of your mail'],
+  [/^Reading an email/, 'read an email', 'emails read'],
+  [/^Reading the conversation/, 'read a conversation', 'conversations read'],
+  [/^Checking your calendar/, 'checked your calendar', 'calendar checks'],
+  [/^Finding free times/, 'found free times', 'free time checks'],
+  [/^Looking up/, 'looked up a contact', 'contacts looked up'],
+  [/Drive$|in Drive/, 'looked in Drive', 'Drive searches'],
+  [/^Writing a draft/, 'wrote a draft', 'drafts written'],
+];
+function stepsLine(steps) {
+  const parts = [];
+  for (const [re, one, many] of STEP_WORDS) {
+    const n = steps.filter((x) => re.test(x)).length;
+    if (n) parts.push(n === 1 ? one : `${n} ${many}`);
+  }
+  if (!parts.length) return '';
+  const text = parts.join(', ');
+  return text[0].toUpperCase() + text.slice(1);
+}
+
+// Drafts Ask saved in Gmail. They are only drafts: the user sends them, or not, from Gmail.
+function draftsCard(t) {
+  const known = (id) => !!itemById(id);
+  return el('div', { class: 'act-card act-done still ask-drafts' },
+    el('p', { class: 'act-title' }, t.drafts.length === 1 ? 'Draft saved in Gmail' : `${t.drafts.length} drafts saved in Gmail`),
+    el('ul', { class: 'act-list' }, ...t.drafts.map((d) => el('li', {},
+      known(d.id)
+        ? el('button', { type: 'button', class: 'ref', onclick: () => openEmail(d.id) }, el('span', { class: 'ref-who' }, `To ${d.to || 'the sender'}`), el('span', { class: 'ref-subject' }, d.subject || '(no subject)'))
+        : el('span', {}, el('span', { class: 'ref-who' }, `To ${d.to || 'the sender'}`), el('span', { class: 'ref-subject' }, d.subject || '(no subject)')),
+      d.text ? el('p', { class: 'muted draft-peek' }, d.text.length > 220 ? `${d.text.slice(0, 220)}…` : d.text) : null))),
+    el('p', { class: 'muted act-note' }, t.drafts.length === 1 ? 'Not sent. Check it in Gmail Drafts and send it yourself when it looks right.' : 'Not sent. Check them in Gmail Drafts and send them yourself when they look right.'));
 }
 
 // A command from Ask: Morrow shows what it will do and waits for Confirm. Nothing here sends mail.
@@ -1948,9 +1998,13 @@ async function askInbox(question) {
   ui.askTokens = [];
   renderAskTokens();
   renderChat();
-  const res = await send({ type: 'ask', question: q, history, ...(tokens.length ? { tags: serializeTokens(tokens) } : {}) });
+  turn.askId = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+  ui.asking = turn;
+  const res = await send({ type: 'ask', askId: turn.askId, question: q, history, ...(tokens.length ? { tags: serializeTokens(tokens) } : {}) });
   turn.pending = false;
-  if (res?.ok) Object.assign(turn, { a: res.answer, ids: res.itemIds || [], action: res.action ? { ...res.action, state: 'ask' } : null });
+  if (ui.asking === turn) ui.asking = null;
+  for (const r of res?.refs || []) if (r?.id) ui.askRefs.set(String(r.id), r);
+  if (res?.ok) Object.assign(turn, { a: res.answer, ids: res.itemIds || [], drafts: res.drafts || [], steps: res.steps || [], action: res.action ? { ...res.action, state: 'ask' } : null });
   else turn.error = res?.error || 'Morrow could not answer that';
   renderChat();
 }
@@ -2602,6 +2656,14 @@ if (FULL) layoutFull();
 
 // Redraw when settings or mail change, not when the log grows.
 chrome.storage.onChanged.addListener((c, area) => area === 'local' && (c.settings || c.state) && load());
+// Ask says what it is doing at each step.
+chrome.storage.onChanged.addListener((c, area) => {
+  const p = area === 'local' && c.askProgress?.newValue;
+  const t = ui.asking;
+  if (!p || !t || p.id !== t.askId || !t.pending) return;
+  t.progress = Array.isArray(p.steps) ? p.steps.slice(-20).map(String) : [];
+  renderChat();
+});
 send({ type: 'seen' });
 load();
 setInterval(load, 60000);

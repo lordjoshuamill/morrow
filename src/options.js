@@ -1,5 +1,5 @@
 import { withDefaults, MODELS, SWATCHES, PROVIDERS, STATUS_KEYS, VOICE_PRESETS, CHECK_OPTIONS, checkMinutes, onDesktop } from './lib/settings.js';
-import { listOllamaModelInfo, pickModel, isSmallModel, SUGGESTED_MODELS, pullOllamaModel } from './lib/providers/ollama.js';
+import { listOllamaModelInfo, pickModel, pickAskModel, isSmallModel, SUGGESTED_MODELS, pullOllamaModel } from './lib/providers/ollama.js';
 import { chromeAIStatus, chromeAIOptions } from './lib/providers/chromeai.js';
 import { monthlyEstimate, formatUSD } from './lib/cost.js';
 import { avatarEl, displayName } from './lib/avatar.js';
@@ -323,6 +323,23 @@ function fillOllamaModels(models) {
   const chosen = models.find((m) => m.name === settings.ollamaModel);
   $('#ollamaWarn').hidden = !(chosen && isSmallModel(chosen));
   if (chosen) $('#ollamaWarn').textContent = smallWarning(chosen.name);
+  fillAskModels(models);
+}
+
+// Ask can use its own model. Automatic takes the biggest Qwen3 up to 8B, else the sorting model.
+function fillAskModels(models) {
+  const select = $('#ollamaAskModel');
+  if (!select) return;
+  const auto = pickAskModel(models, settings.ollamaModel || pickModel(models));
+  const size = (m) => (m.params ? ` (${m.params < 1 ? m.params.toFixed(1) : Math.round(m.params)}B)` : '');
+  select.replaceChildren(
+    el('option', { value: '' }, auto ? `Automatic: ${auto}` : 'Automatic'),
+    ...models.map((m) => el('option', { value: m.name, ...(m.name === settings.ollamaAskModel ? { selected: '' } : {}) }, `${m.name}${size(m)}`))
+  );
+  const qwen3 = models.some((m) => /^qwen3/i.test(m.name));
+  $('#ollamaAskNote').textContent = qwen3
+    ? 'Ask works in steps: it searches your mail, reads emails and your calendar, and writes drafts for you to check.'
+    : 'Ask works in steps: it searches your mail, reads emails and your calendar, and writes drafts. Qwen3 models are best at this. Download qwen3:4b below, or qwen3:8b with a graphics card.';
 }
 
 function renderEvery() {
@@ -601,6 +618,7 @@ async function init() {
   ou.value = settings.ollamaUrl;
   ou.oninput = () => { settings.ollamaUrl = ou.value.trim().replace(/\/+$/, ''); save(); };
   $('#ollamaModel').onchange = (e) => { settings.ollamaModel = e.target.value; save(); checkAI(); };
+  $('#ollamaAskModel').onchange = (e) => { settings.ollamaAskModel = e.target.value; save(); };
   $('#ollamaRefresh').onclick = async () => { await checkAI(); toast('Checked Ollama'); };
   // Gets Ollama (Windows installs it, Chrome opens its download page) and waits for it to run.
   $('#getOllama').onclick = async () => {

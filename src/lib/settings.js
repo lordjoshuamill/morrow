@@ -63,6 +63,8 @@ export const DEFAULTS = {
   model: DEFAULT_MODEL,
   ollamaUrl: 'http://localhost:11434',
   ollamaModel: '',
+  // The model Ask uses. Empty: the biggest Qwen3 up to 8B that is installed, else the sorting model.
+  ollamaAskModel: '',
   statusLabels: DEFAULT_STATUS_LABELS,
   smartLabels: DEFAULT_SMART_LABELS,
   instructions: [],

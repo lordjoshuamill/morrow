@@ -8,7 +8,12 @@ export function makeClient(apiKey) {
   return new Anthropic({ apiKey, dangerouslyAllowBrowser: true, maxRetries: 2 });
 }
 
+// Claude reads much more at once, so Ask in steps sends it more of the list and longer results.
+export const CLAUDE_AGENT_ITEMS = 60;
+export const CLAUDE_AGENT_BUDGET = 24000;
+
 export function buildRequest(email, settings, opts = {}) {
+  if (opts.mode === 'agent') opts = { maxItems: CLAUDE_AGENT_ITEMS, budget: CLAUDE_AGENT_BUDGET, ...opts };
   const p = buildPrompt(email, settings, opts);
   const req = {
     model: settings.model,
@@ -30,5 +35,5 @@ export async function classify(client, email, settings, opts = {}) {
   const res = req.betas ? await client.beta.messages.create(req) : await client.messages.create(req);
   if (res.stop_reason === 'refusal') return { ...normalizeFor({}, settings, mode, opts), skipped: 'refusal', usage: res.usage };
   const text = res.content.filter((b) => b.type === 'text').map((b) => b.text).join('');
-  return { ...parseDecision(text, settings, mode, opts), usage: res.usage };
+  return { ...parseDecision(text, settings, mode, mode === 'agent' ? { maxItems: CLAUDE_AGENT_ITEMS, budget: CLAUDE_AGENT_BUDGET, ...opts } : opts), usage: res.usage };
 }

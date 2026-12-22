@@ -491,6 +491,13 @@ body.full.in-settings #overview, body.full.in-settings .reader { display: none !
 .act-result { font-size: 13px; color: var(--green, #30d158); flex: 1; }
 .act-cancelled, .act-undone { opacity: .75; }
 .turn.still, .act-card.still { animation: none; }
+/* 0.29: Ask in steps. What it is doing, the steps it took, and the drafts it saved. */
+.ask-count { color: var(--text-3); font-variant-numeric: tabular-nums; }
+.ask-steps { font-size: 11.5px; margin: 2px 0 0; color: var(--text-3); }
+.ask-drafts .act-list { gap: 8px; }
+.ask-drafts .act-list li { display: grid; grid-template-columns: 1fr; gap: 3px; }
+.ask-drafts .act-list li > .ref, .ask-drafts .act-list li > span { display: grid; grid-template-columns: auto 1fr; gap: 8px; min-width: 0; text-align: left; }
+.ask-drafts .draft-peek { font-size: 12px; margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.4; }
 
 /* ---------- 0.18: the email view, laid out like Apple Mail ---------- */
 /* A toolbar of icon buttons on glass capsules: Archive, Done, Snooze and Move together, Gmail on its own. */
