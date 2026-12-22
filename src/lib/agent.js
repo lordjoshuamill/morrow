@@ -19,6 +19,19 @@ const dayTime = (ts) => (ts ? new Date(ts).toISOString().slice(0, 16).replace('T
 // the AI into writing replies nobody asked for.
 export const wantsDraft = (q = '') => /\b(draft|drafts|reply|replies|respond|response|write back|write to|answer (him|her|them|it|this|that|back)|get back to|email (him|her|them) back)\b/i.test(String(q));
 
+// Words in an answer that say a draft was written or saved.
+export const claimsDraft = (text = '') => /\b(i'?ve|i have|i)\s+(also\s+)?(drafted|written|wrote|saved|prepared|created)\b[^.]*\b(draft|repl|response|email)|\bdraft(ed)?\b[^.]*\b(saved|ready|in (gmail|your drafts))\b|\bdrafted a reply\b/i.test(String(text));
+
+// A step that didn't work, as the panel lists it under the answer.
+export function failedLabel(tool) {
+  switch (tool) {
+    case 'draft_reply': return 'Couldn’t write a draft';
+    case 'read_email': case 'read_thread': return 'Couldn’t open an email';
+    case 'search_mail': return 'Couldn’t search your mail';
+    default: return 'A step didn’t work';
+  }
+}
+
 // What the panel shows while a step runs.
 export function stepLabel(tool, args = {}) {
   const q = oneLine(args.query, 60);
@@ -48,9 +61,15 @@ export function makeTools({ gmail, workspace = null, finder = null, apps = {}, w
     const { main } = splitQuoted(extractBody(msg.payload || {}));
     return main || oneLine(msg.snippet, 400);
   };
+  // Small models sometimes make up an id ("context", "1", the sender's name). Morrow checks it
+  // before asking Gmail, and tells the AI which ids it can use.
   const needId = (id) => {
-    const x = String(id || '').trim();
-    if (!x) throw new Error('Give the id of an email from the list or a search');
+    const x = String(id || '').trim().replace(/^["'<]+|["'>.,]+$/g, '');
+    const known = refs.has(x) || inList.has(x);
+    if (!x || (!known && !/^[0-9a-f]{12,24}$/i.test(x))) {
+      const some = [...refs.keys(), ...inList.keys()].slice(0, 3);
+      throw Object.assign(new Error(`${x ? `There is no email with id ${oneLine(x, 40)}.` : 'No id was given.'} Use the id of an email from the list or from your search results${some.length ? `, like ${some.join(', ')}` : ''}.`), { badId: true });
+    }
     return x;
   };
   const tools = {
@@ -206,15 +225,18 @@ export async function askAgent({ decide, kit, state, question, history = [], tag
     }
     await onStep({ tool: d.tool, label: stepLabel(d.tool, d.args), n: steps.length + 1 });
     let text;
+    let ok = true;
     try {
       const out = await kit.tools[d.tool](d.args);
       text = out?.text || 'Nothing found.';
       if (out?.draft) drafts.push(out.draft);
+      else if (d.tool === 'draft_reply') ok = false;
     } catch (e) {
+      ok = false;
       if (e?.status === 429) text = 'Gmail asked Morrow to slow down. Answer with what you have.';
-      else text = `That did not work: ${oneLine(e?.message || e, 200)}`;
+      else text = `That did not work: ${oneLine(e?.message || e, 240)}${d.tool === 'draft_reply' ? ' No draft was saved.' : ''}`;
     }
-    steps.push({ tool: d.tool, args: d.args, text });
+    steps.push({ tool: d.tool, args: d.args, text, ok });
   }
 
   if (!final) {
@@ -226,17 +248,24 @@ export async function askAgent({ decide, kit, state, question, history = [], tag
       action: null,
     };
   }
+  // Small models sometimes say they wrote a draft when none was saved. The user would go looking
+  // for it in Gmail, so Morrow says plainly that there isn't one.
+  let answer = final.answer;
+  if (!drafts.length && claimsDraft(answer)) {
+    const tried = steps.some((s) => s.tool === 'draft_reply');
+    answer = `${answer.trim()}\n\n${tried ? "Morrow couldn't save that draft, so nothing is in Gmail Drafts. Try asking again." : 'No draft was saved in Gmail. Ask Morrow to draft a reply if you want one.'}`;
+  }
   const inList = new Set(items.map((i) => String(i.id)));
   const itemIds = final.itemIds || [];
   const refs = itemIds.filter((id) => !inList.has(id)).map((id) => kit?.refs?.get(id)).filter(Boolean);
   return {
     state,
-    answer: final.answer,
+    answer,
     itemIds,
     refs,
     action: final.action || null,
     drafts: drafts.map((x) => ({ id: x.id || '', to: oneLine(x.to, 160), subject: oneLine(x.subject, 160), text: String(x.text || '').slice(0, 1500) })),
-    steps: steps.map((s) => stepLabel(s.tool, s.args)),
+    steps: steps.map((s) => (s.ok === false ? failedLabel(s.tool) : stepLabel(s.tool, s.args))),
     models,
     steppedUp: strong,
   };

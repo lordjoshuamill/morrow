@@ -579,6 +579,9 @@ function agentPrompt(settings, opts = {}) {
     'Work through every part of the question. If the user asks for several things, do them one after another, then answer about all of them.',
     '',
     'When you answer: write in plain text, briefly, at most six short sentences, no markdown. Say what you found and what you did. If you could not find something, say so plainly. Never make up emails, people, dates or amounts.',
+    `Your answer is for ${who}: talk to them as "you". Never write the answer as a reply to the sender. A reply to someone goes only in draft_reply.`,
+    'Only say you wrote or saved a draft when a draft_reply step above says "Saved a draft". If no draft was saved, do not say you drafted anything.',
+    'Use only ids that appear in the list or in your results. Never make up an id.',
     'In item_ids, list the ids of the emails your answer is about, most relevant first, at most eight. Use only ids from the list or from your results.',
     'Statuses: needs_reply means someone is waiting on an answer, todo means there is something to do, fyi is for information, promotion is marketing.',
     '',
@@ -618,7 +621,8 @@ export function agentSteps(steps = [], budget = 9000) {
   return out;
 }
 
-export function buildAgentContent({ items = [], question = '', history = [], now = Date.now(), maxItems = 30, tags, steps = [], stepsLeft = 0, budget = 9000 } = {}) {
+export function buildAgentContent(opts = {}) {
+  const { items = [], question = '', history = [], now = Date.now(), maxItems = 30, tags, steps = [], stepsLeft = 0, budget = 9000 } = opts;
   const focus = new Set((tags?.items || []).map(String));
   const list = askItems(items, maxItems, focus);
   const turns = (history || []).slice(-4).flatMap((t) => [`User: ${oneLine(t.q, 300)}`, `Morrow: ${oneLine(t.a, 600)}`]);
@@ -634,6 +638,8 @@ export function buildAgentContent({ items = [], question = '', history = [], now
     '',
     `The user's question: ${oneLine(question, 500)}`,
     ...(done.length ? ['', 'Steps you took so far, with what each one found:', ...done] : []),
+    ...((opts.tools || []).includes('draft_reply') || steps.some((x) => x.tool === 'draft_reply')
+      ? ['', `Drafts saved in Gmail so far: ${steps.filter((x) => x.tool === 'draft_reply' && x.ok !== false).length}.`] : []),
     '',
     stepsLeft > 0 ? `Steps left: ${stepsLeft}. Your next step:` : 'No steps left. Give your answer now.',
   ].join('\n');
