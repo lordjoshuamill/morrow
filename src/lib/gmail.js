@@ -136,7 +136,8 @@ export function makeGmail(getToken, fetchImpl = fetch, onAuthFail = async () => 
     // The drafts in the account, newest first: [{ id, message: { id, threadId } }]. Used to find one in a thread.
     listDrafts: (max = 100) => call(`/drafts?maxResults=${max}`).then((r) => r?.drafts || []),
     deleteDraft: (id) => call(`/drafts/${id}`, { method: 'DELETE' }),
-    ...(canSend ? { sendDraft: (id) => call('/drafts/send', post({ id })) } : {}),
+    ...(canSend ? { // With raw, Gmail puts those words in the draft and sends it in one step.
+    sendDraft: (id, raw = '', threadId) => call('/drafts/send', post({ id, ...(raw ? { message: { raw, ...(threadId ? { threadId } : {}) } } : {}) })) } : {}),
     // The addresses this account sends as, so Morrow never sorts or answers the user's own mail.
     listOwnAddresses: () => call('/settings/sendAs').then((r) => (r?.sendAs || []).map((a) => String(a.sendAsEmail || '').toLowerCase()).filter(Boolean)),
   };

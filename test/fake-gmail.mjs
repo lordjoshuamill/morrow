@@ -110,8 +110,9 @@ export function fakeGmail(messages = [], { labels = [{ id: 'INBOX', name: 'INBOX
       return null;
     },
   };
-  if (canSend) gmail.sendDraft = async (id) => {
+  if (canSend) gmail.sendDraft = async (id, raw = '') => {
     if (!(id in gmail.draftText)) throw Object.assign(new Error('Gmail 404: Requested entity was not found.'), { status: 404 });
+    if (raw) { gmail.draftText[id] = bodyOf(raw); gmail.draftHeaders[id] = headersOf(raw); }
     calls.sent.push({ id, text: gmail.draftText[id], headers: Object.fromEntries((gmail.draftHeaders[id] || []).map((h) => [h.name, h.value])) });
     delete gmail.draftText[id];
     return { id: `s-${id}`, threadId: calls.drafts.find((d) => d.id === id)?.threadId || 't-new' };

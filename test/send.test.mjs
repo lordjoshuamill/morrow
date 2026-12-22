@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
-import { readyReply, readyMail, noteKept, noteSent, sendFailed } from '../src/lib/send.js';
+import { readyReply, readyMail, sendReady, noteKept, noteSent, sendFailed } from '../src/lib/send.js';
 import { parseRecipients, formatRecipients } from '../src/lib/reply.js';
 import { saveDraft } from '../src/lib/drafts.js';
 import { makeGmail } from '../src/lib/gmail.js';
@@ -18,7 +18,7 @@ const start = (extra, drafted = {}) => ({ ...freshState(), items: [item(extra)],
 const drafted = async (gmail, text = 'Draft', cc = '') => (await saveDraft({ gmail, settings, state: start(), id: 'm1', text, cc })).state;
 
 test('only the background worker’s Send messages can send', () => {
-  const allowed = { 'lib/gmail.js': /drafts\/send/, 'lib/send.js': /sendDraft/, 'background.js': /sendDraft|canSend: true/ };
+  const allowed = { 'lib/gmail.js': /drafts\/send/, 'lib/send.js': /sendDraft/, 'background.js': /canSend: true/ };
   for (const f of readdirSync(new URL('../src/', import.meta.url), { recursive: true }).map((x) => String(x).replaceAll('\\', '/')).filter((x) => x.endsWith('.js'))) {
     const src = readFileSync(new URL(`../src/${f}`, import.meta.url), 'utf8');
     assert.doesNotMatch(src, /messages\/send/, f);
@@ -29,9 +29,9 @@ test('only the background worker’s Send messages can send', () => {
   }
   const bg = readFileSync(new URL('../src/background.js', import.meta.url), 'utf8');
   assert.equal(bg.match(/canSend: true/g).length, 1);
-  assert.equal(bg.match(/\.sendDraft\(/g).length, 1);
+  assert.equal(bg.match(/await sendReady\(/g).length, 1);
   assert.equal(bg.match(/sendMail\(msg/g).length, 3); // its definition and the two messages
-  assert.ok(bg.indexOf('waitForUndo(token, undoMs(settings))))') < bg.indexOf('.sendDraft('), 'Undo comes before sending');
+  assert.ok(bg.indexOf('waitForUndo(token, undoMs(settings))))') < bg.indexOf('await sendReady('), 'Undo comes before sending');
 });
 
 test('a Gmail client can’t send unless it was made to', async () => {
@@ -48,7 +48,7 @@ test('Send puts the words in the thread’s draft, sends it, and the thread wait
   const ready = await readyReply({ gmail, state, id: 'm1', text: 'Final version' });
   assert.equal(gmail.calls.drafts.length, 1); // the same draft, rewritten
   assert.equal(gmail.calls.sent.length, 0); // getting ready sends nothing
-  const sent = await gmail.sendDraft(ready.draftId);
+  const sent = await sendReady({ gmail, ready });
   assert.equal(gmail.calls.sent[0].text, 'Final version');
   assert.equal(gmail.calls.sent[0].headers.To, 'Ada <ada@x.com>');
   assert.equal(gmail.calls.sent[0].headers.Cc, undefined);
@@ -77,12 +77,12 @@ test('with no draft yet, Send makes one; Undo keeps it', async () => {
 test('Reply all goes to the people shown in Cc', async () => {
   const gmail = fakeGmail([mail('m1', { cc: 'Bo <bo@x.com>' })], { canSend: true });
   const ready = await readyReply({ gmail, state: start(), id: 'm1', text: 'Hi both', cc: 'bo@x.com, cy@x.com' });
-  await gmail.sendDraft(ready.draftId);
+  await sendReady({ gmail, ready });
   assert.equal(gmail.calls.sent[0].headers.Cc, 'bo@x.com, cy@x.com');
   // Saved with Cc, then sent to the sender only: the Cc is gone.
   const state = await drafted(gmail, 'Hi', 'bo@x.com');
   const alone = await readyReply({ gmail, state, id: 'm1', text: 'Hi', cc: '' });
-  await gmail.sendDraft(alone.draftId);
+  await sendReady({ gmail, ready: alone });
   assert.equal(gmail.calls.sent[1].headers.Cc, undefined);
 });
 
@@ -120,7 +120,7 @@ test('nothing empty goes out, and a mistyped address stops it', async () => {
 test('a new email goes to exactly the people typed, with no Re:', async () => {
   const gmail = fakeGmail([], { canSend: true });
   const ready = await readyMail({ gmail, to: 'Ada <ada@x.com>; bo@x.com', cc: '"Phiri, Chanda" <chanda@x.com>', subject: 'Plans\r\nBcc: spy@x.com', text: 'Hello\nthere' });
-  const sent = await gmail.sendDraft(ready.draftId);
+  const sent = await sendReady({ gmail, ready });
   const h = gmail.calls.sent[0].headers;
   assert.equal(h.To, '"Ada" <ada@x.com>, bo@x.com');
   assert.equal(h.Cc, '"Phiri, Chanda" <chanda@x.com>');
@@ -162,4 +162,18 @@ test('Undo lasts 10 seconds, or what Settings says', () => {
   assert.equal(undoMs(withDefaults()), 10000);
   assert.equal(undoMs(withDefaults({ undoSeconds: 30 })), 30000);
   for (const bad of [0, -1, 3600, 'x', null]) assert.equal(undoMs({ undoSeconds: bad }), 10000);
+});
+
+test('what goes out is what was on screen when Send was pressed, whatever happens while Undo runs', async () => {
+  const gmail = fakeGmail([mail('m1')], { canSend: true });
+  const ready = await readyReply({ gmail, state: await drafted(gmail, 'Mine'), id: 'm1', text: 'Mine, edited' });
+  gmail.draftText[ready.draftId] = 'A check wrote this for a newer email';
+  await sendReady({ gmail, ready });
+  assert.equal(gmail.calls.sent[0].text, 'Mine, edited');
+  // A draft going out as it is, changed meanwhile, doesn't go.
+  const again = await readyReply({ gmail, state: await drafted(gmail, 'As it is'), id: 'm1', text: 'As it is' });
+  assert.equal(again.raw, '');
+  gmail.draftText[again.draftId] = 'Something else';
+  await assert.rejects(sendReady({ gmail, ready: again }), { code: 'changed' });
+  assert.equal(gmail.calls.sent.length, 1);
 });

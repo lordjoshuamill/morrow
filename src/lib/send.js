@@ -46,19 +46,21 @@ export async function readyReply({ gmail, state, id, text, cc = '' }) {
   const ccList = parseRecipients(cc);
   const email = parseMessage(await gmail.getMessage(id));
   const mine = item.draftId && state.drafted[item.threadId] === item.draftId;
-  const raw = () => buildReplyRaw({ to: email.from, cc: formatRecipients(ccList), subject: email.subject, inReplyTo: email.messageId, references: email.references, body });
+  const raw = buildReplyRaw({ to: email.from, cc: formatRecipients(ccList), subject: email.subject, inReplyTo: email.messageId, references: email.references, body });
   let draftId = '';
+  let asIs = false;
   if (mine) {
     try {
       const plan = draftPlan(await gmail.getDraft(item.draftId), { text: body, saved: item.draftText, to: email.fromEmail, cc: ccList.map((r) => r.email), savedCc: splitAddresses(item.draftCc || '') });
-      draftId = plan === 'send' ? item.draftId : (await gmail.updateDraft(item.draftId, raw(), email.threadId))?.id || item.draftId;
+      asIs = plan === 'send';
+      draftId = asIs ? item.draftId : (await gmail.updateDraft(item.draftId, raw, email.threadId))?.id || item.draftId;
     } catch (e) {
       // Sent or deleted in Gmail since: this one starts fresh.
       if (e?.status !== 404) throw e;
     }
   }
-  if (!draftId) draftId = (await gmail.createDraft(raw(), email.threadId)).id;
-  return { id, threadId: email.threadId, draftId, oldDraftId: mine ? item.draftId : '', body, cc: formatRecipients(ccList), to: email.from, subject: email.subject };
+  if (!draftId) draftId = (await gmail.createDraft(raw, email.threadId)).id;
+  return { id, raw: asIs ? '' : raw, threadId: email.threadId, draftId, oldDraftId: mine ? item.draftId : '', body, cc: formatRecipients(ccList), to: email.from, subject: email.subject };
 }
 
 // Undone, or Gmail said no: what the user wrote stays as the thread's draft.
@@ -86,7 +88,18 @@ export async function readyMail({ gmail, draftId = '', to = '', cc = '', subject
     }
   }
   if (!id) id = (await gmail.createDraft(raw)).id;
-  return { ...mail, draftId: id };
+  return { ...mail, draftId: id, raw };
+}
+
+// The send itself. While Undo ran, a check may have rewritten the thread's draft for a newer email,
+// so the user's own words go along with it. A draft that goes out as it is (it can hold files) is
+// looked at once more first.
+export async function sendReady({ gmail, ready }) {
+  if (ready.raw) return gmail.sendDraft(ready.draftId, ready.raw, ready.threadId);
+  const now = await gmail.getDraft(ready.draftId);
+  const same = { text: ready.body, to: splitAddresses(ready.to)[0], cc: splitAddresses(ready.cc) };
+  if (draftPlan(now, { ...same, saved: ready.body, savedCc: same.cc }) !== 'send') throw changedInGmail();
+  return gmail.sendDraft(ready.draftId);
 }
 
 // After it went out: the draft is gone, and the thread waits on the other side.
@@ -114,6 +127,7 @@ export async function noteSent({ gmail, state, settings, myEmail = '', ready, th
 // What to tell the user when sending failed. Without an answer from Gmail nobody knows whether it
 // went, so it never says "try again" there: that could send it twice.
 export function sendFailed(e) {
+  if (e?.code === 'changed') return `Not sent. ${e.message}`;
   const status = Number(e?.status || 0);
   if (status === 429) return 'Not sent. Gmail asked Morrow to slow down, so try again in a minute. Your words are saved as a draft.';
   if (status >= 400 && status < 500) return `Not sent. ${String(e.message || '').replace(/^Gmail \d+: /, 'Gmail said: ')}. Your words are saved as a draft.`;

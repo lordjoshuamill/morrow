@@ -7,7 +7,7 @@ import { parseMessage } from './lib/mime.js';
 import { relabel, statusLabelName } from './lib/labels.js';
 import { startImport, importStep } from './lib/importer.js';
 import { redraft, draftReply, saveDraft, learnStyle } from './lib/drafts.js';
-import { readyReply, readyMail, noteKept, noteSent, sendFailed } from './lib/send.js';
+import { readyReply, readyMail, sendReady, noteKept, noteSent, sendFailed } from './lib/send.js';
 import { readEmail, markOpened, setStatus, archive, unarchive, markDone, summarize, translate, removeDraft } from './lib/inbox.js';
 import { markPromise, openPromises } from './lib/promises.js';
 import { makeMcp, newMcpKey } from './lib/mcp.js';
@@ -767,9 +767,10 @@ async function sendMail(msg, isReply) {
       log.info('Send undone');
       return { ok: true, undone: true, draftId: ready.draftId };
     }
+    sendingNow.delete(token); // From here Undo is too late, and says so.
     let sent;
     try {
-      sent = await gmail.sendDraft(ready.draftId);
+      sent = await sendReady({ gmail, ready });
     } catch (e) {
       keep();
       return { ok: false, error: sendFailed(e), draftId: ready.draftId };
