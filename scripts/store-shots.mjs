@@ -31,9 +31,11 @@ const ctx = await chromium.launchPersistentContext(mkdtempSync(join(tmpdir(), 'm
 // The emails the panel opens, fresh "from Gmail". Only what the screenshots need.
 const b64 = (x) => Buffer.from(x).toString('base64url');
 const mails = {
+  4: { from: 'Hosting <billing@example.com>', subject: 'Renewal invoice due Friday', body: 'Your yearly renewal is due on Friday.' },
   2: { from: 'Thandiwe Banda <thandiwe@example.com>', subject: 'Gallery walk-through on Thursday?', body: 'Could you come by the gallery on Thursday at 10 for a quick walk-through? I\'d love your eye on the lighting in the back room. Friday morning works too.\n\nThanks,\nThandiwe\n\nOn Mon, Dec 7, 2026 you wrote:\n> Happy to help with the layout.' },
 };
 await ctx.route('https://gmail.googleapis.com/**', (route) => {
+  if (route.request().method() === 'POST' && new URL(route.request().url()).pathname.endsWith('/drafts')) return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ id: 'own', message: { id: 'own-m', threadId: 'd' } }) });
   const id = new URL(route.request().url()).pathname.split('/').pop();
   const m = mails[id];
   if (!m) return route.fulfill({ status: 404, body: 'nope' });
@@ -135,7 +137,8 @@ for (const scheme of ['light', 'dark']) {
   await page.waitForTimeout(500);
   await page.screenshot({ path: `/tmp/full-short-${scheme}.png` });
   // Open the reply window, so the pictures show the draft too.
-  await page.keyboard.press('r');
+  await page.click('#reply-btn');
+  await page.locator('#compose:not(.min) #draft-text').waitFor();
   await page.waitForTimeout(700);
   // Let any fade that a late re-render restarted finish, so nothing is caught half drawn.
   await page.addStyleTag({ content: '*,*::before,*::after{animation:none!important}' });
@@ -232,5 +235,21 @@ await page.setViewportSize({ width: 440, height: 280 });
 await page.goto(`chrome-extension://${id}/store-tile.html`);
 await page.waitForTimeout(400);
 await page.screenshot({ path: 'store/promo-small-440x280.png' });
+// Not a picture but a check: an email with no draft still has a Reply button, a box to write in,
+// and a way to the thread in Gmail once the draft is saved.
+for (const [w, h, view] of [[1440, 900, '?view=full'], [400, 820, '']]) {
+  await page.setViewportSize({ width: w, height: h });
+  await page.goto(`chrome-extension://${id}/panel.html${view}`);
+  await page.waitForTimeout(900);
+  await page.locator('#main [data-id="4"]').click();
+  await page.click('#reply-btn');
+  await page.waitForFunction(() => document.activeElement?.id === 'draft-text', null, { timeout: 8000 });
+  await page.locator('#draft-text').fill('Thanks, I will pay it today.');
+  await page.click('#save-draft');
+  await page.locator('#send-in-gmail').waitFor({ timeout: 15000 });
+  if ((await page.inputValue('#draft-text')) !== 'Thanks, I will pay it today.') throw new Error('The saved reply is not in the box');
+  const st = (await sw.evaluate(() => chrome.storage.local.get('state'))).state;
+  await sw.evaluate((state) => chrome.storage.local.set({ state: { ...state, items: state.items.map((i) => (i.id === '4' ? { ...i, draftId: '', draftText: '' } : i)), drafted: {} } }), st);
+}
 await ctx.close();
 console.log('Saved store screenshots');

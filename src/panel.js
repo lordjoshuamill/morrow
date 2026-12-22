@@ -723,7 +723,8 @@ function renderDetail() {
   const when = item.date || item.at;
   d.replaceChildren(
     el('div', { class: 'detail-nav' },
-      el('button', { type: 'button', class: 'quiet back', onclick: back, 'aria-label': 'Back to inbox', title: 'Back (Esc)' }, el('span', { 'aria-hidden': 'true' }, '←'), 'Inbox'),
+      el('button', { type: 'button', class: 'quiet back', onclick: back, 'aria-label': 'Back to inbox', title: 'Back (Esc)' }, el('span', { 'aria-hidden': 'true' }, '←'), el('span', { class: 'back-text' }, 'Inbox')),
+      el('button', { type: 'button', class: 'primary reply-btn', id: 'reply-btn', title: 'Reply (r)', onclick: openReply }, tbIcon('reply'), 'Reply'),
       refs.tools,
       el('span', { class: 'nav-gap' }),
       el('div', { class: 'glass' },
@@ -760,6 +761,7 @@ function chip(text, color, cls = '') {
 
 // Toolbar icons, drawn like SF Symbols: thin strokes, round ends.
 const TB_ICONS = {
+  reply: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 14 4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 6 6v4"/></svg>',
   archive: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="5" rx="1.5"/><path d="M5 9v9a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V9M10 13h4"/></svg>',
   done: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="m8 12.5 2.6 2.6L16 9.5"/></svg>',
   snooze: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 1.5M5 4 2.5 6.5M19 4l2.5 2.5"/></svg>',
@@ -1089,7 +1091,7 @@ function tourStops() {
   const stops = [
     { sel: '#main', title: 'Your inbox, sorted', text: 'Mail that needs you comes first, then To do, Waiting and FYI. Press j and k to move through it, and e to archive.' },
     FULL && { sel: '#sidebar', title: 'Mailboxes', text: 'Jump to Needs reply, Drafts ready, Snoozed, Newsletters and your own labels.' },
-    firstRow && { node: firstRow, title: 'Open an email', text: 'You’ll see a short summary and the draft reply. Tap Shorter or Warmer, or say what to change. Morrow never sends anything.' },
+    firstRow && { node: firstRow, title: 'Open an email', text: 'You’ll see a short summary. Reply opens the draft: edit it, tap Shorter or Warmer, or say what to change. Morrow never sends anything.' },
     { sel: '#review-btn', title: 'Review one by one', text: 'Go through what needs you one email at a time: keep the draft, mark it done, archive or snooze, each with one key. Press v to start, and ? inside for every key.' },
     { sel: '#ask-form', title: 'Ask or tell Morrow', text: 'Ask what needs you today, or say “archive all promotions”. Type @ to tag people, emails and files.' },
     { sel: '#pause', title: 'Pause and Settings', text: `Pause stops sorting until you resume. ${FULL ? 'Settings sits at the bottom of the left column' : 'Your photo opens Settings'}, or press the comma key, to change your AI or replay this tour.${globalThis.chrome?.morrowDesktop ? ' Morrow also waits in your tray by the clock.' : ''}` },
@@ -1808,34 +1810,42 @@ function renderDraft() {
       el('button', { type: 'button', class: 'compose-btn', id: 'compose-big', title: ui.composeBig ? 'Make smaller' : 'Make bigger', 'aria-label': ui.composeBig ? 'Make the reply window smaller' : 'Make the reply window bigger', onclick: () => setCompose(true, !ui.composeBig) }, ui.composeBig ? '⤡' : '⤢'),
       el('button', { type: 'button', class: 'compose-btn', id: 'compose-min', title: ui.composeOpen ? 'Minimize' : 'Open', 'aria-label': ui.composeOpen ? 'Minimize the reply window' : 'Open the reply window', onclick: () => setCompose(!ui.composeOpen) }, ui.composeOpen ? '–' : '⌃'))
     : el('div', { class: 'draft-head' }, el('h3', {}, 'Draft reply'), saveState)];
-  if (hasDraft) {
-    const text = el('textarea', { id: 'draft-text', rows: '7', 'aria-label': 'Draft reply text', spellcheck: 'true', disabled: busy || undefined });
-    text.value = ui.edits.get(v.id) ?? item.draftText ?? '';
-    if (ui.edits.has(v.id)) v.saveState = 'dirty';
-    text.addEventListener('input', () => {
-      v.saveState = 'dirty';
-      ui.edits.set(v.id, text.value);
-      updateSaveState();
-    });
-    text.addEventListener('keydown', (e) => {
-      if ((e.metaKey || e.ctrlKey) && e.key === 's') {
-        e.preventDefault();
-        saveDraft();
-      }
-    });
-    const field = el('div', { class: 'draft-field' }, text);
-    attachMention(text, { host: field, placement: 'below', load: (q, show) => { mentionFiles = false; return mentionSources(q, show); }, pick: (it, at, caret) => insertInDraft(text, draftInsert(it), at, caret) });
-    kids.push(field, el('div', { class: 'draft-foot' },
-      el('button', { type: 'button', class: 'primary', id: 'save-draft', onclick: saveDraft, disabled: busy || undefined }, 'Save to Gmail'),
-      appOn(ui.settings, 'calendar') ? el('button', { type: 'button', id: 'suggest-times', disabled: busy || undefined, onclick: suggestTimes, title: 'Add your free times from Google Calendar' }, timesIcon(), 'Suggest times') : null,
-      el('span', { class: 'muted small' }, 'Saved in the thread. Morrow never sends.')));
-  } else {
-    kids.push(el('div', { class: 'no-draft' },
-      el('p', { class: 'muted' }, busy ? 'Writing a reply…' : 'No draft yet.'),
-      el('button', { type: 'button', class: 'primary', onclick: writeReply, disabled: busy || undefined }, busy ? 'Writing' : 'Write a reply')));
-  }
+  // The box is there with or without a draft, so you can always write the reply yourself.
+  const text = el('textarea', { id: 'draft-text', rows: '7', 'aria-label': 'Draft reply text', placeholder: hasDraft ? undefined : v.busy === 'draft' ? 'Writing a reply…' : `Write your reply to ${first}, or let Morrow write it`, spellcheck: 'true', disabled: busy || undefined });
+  text.value = ui.edits.get(v.id) ?? item.draftText ?? '';
+  if (ui.edits.has(v.id)) v.saveState = 'dirty';
+  text.addEventListener('input', () => {
+    v.saveState = 'dirty';
+    ui.edits.set(v.id, text.value);
+    updateSaveState();
+  });
+  text.addEventListener('keydown', (e) => {
+    if ((e.metaKey || e.ctrlKey) && e.key === 's') {
+      e.preventDefault();
+      saveDraft();
+    }
+  });
+  const field = el('div', { class: 'draft-field' }, text);
+  attachMention(text, { host: field, placement: 'below', load: (q, show) => { mentionFiles = false; return mentionSources(q, show); }, pick: (it, at, caret) => insertInDraft(text, draftInsert(it), at, caret) });
+  kids.push(field, el('div', { class: 'draft-foot' },
+    el('button', { type: 'button', class: 'primary', id: 'save-draft', onclick: saveDraft, disabled: busy || undefined }, 'Save to Gmail'),
+    hasDraft ? null : el('button', { type: 'button', id: 'write-reply', onclick: writeReply, disabled: busy || undefined }, busy ? 'Writing…' : 'Write it for me'),
+    appOn(ui.settings, 'calendar') ? el('button', { type: 'button', id: 'suggest-times', disabled: busy || undefined, onclick: suggestTimes, title: 'Add your free times from Google Calendar' }, timesIcon(), 'Suggest times') : null,
+    // Morrow never sends, so once the draft is saved this goes to the thread to send it.
+    item.draftId ? el('a', { class: 'button small', id: 'send-in-gmail', href: threadLink(item.threadId, ui.settings.account), target: '_blank', rel: 'noopener' }, 'Send it from Gmail') : null,
+    el('span', { class: 'muted small' }, hasDraft ? 'Saved in the thread. Morrow never sends.' : 'Saves a draft in the thread. Morrow never sends.')));
   kids.push(askMorrowBox(item, busy));
+  // A redraw while you type keeps your place in the box.
+  const held = refs.draft.contains(document.activeElement) && document.activeElement.matches('#draft-text, #ask-morrow') ? document.activeElement : null;
+  const place = held && { id: held.id, start: held.selectionStart, end: held.selectionEnd, top: held.scrollTop };
   refs.draft.replaceChildren(...kids);
+  const again = place && document.getElementById(place.id);
+  if (again && !again.disabled) {
+    if (place.id === 'ask-morrow') again.value = asked;
+    again.focus({ preventScroll: true });
+    again.setSelectionRange(place.start, place.end);
+    again.scrollTop = place.top;
+  }
   if (asked && $('#ask-morrow')) $('#ask-morrow').value = asked;
   updateSaveState();
 }
@@ -1852,6 +1862,20 @@ function setCompose(open, big = ui.composeBig) {
   refs.compose.className = `compose${ui.composeOpen ? '' : ' min'}${ui.composeBig ? ' big' : ''}`;
   if (ui.composeOpen) ($('#draft-text') || $('#ask-morrow'))?.focus({ preventScroll: true });
   else $('#compose-toggle')?.focus({ preventScroll: true });
+}
+
+// The Reply button and r: the reply window in the full view, the draft under the email in the
+// side panel. An email Morrow hasn't sorted yet goes to Needs reply first.
+async function openReply() {
+  const id = ui.view?.id;
+  if (!id || !itemById(id)) return;
+  if (itemById(id).unsorted) {
+    await adopt(id, 'needs_reply');
+    if (ui.view?.id !== id || itemById(id)?.unsorted) return;
+  }
+  if (FULL) return setCompose(true);
+  refs.draft.scrollIntoView({ block: 'center' });
+  ($('#draft-text') || $('#ask-morrow'))?.focus({ preventScroll: true });
 }
 
 const timesIcon = () => {
@@ -2066,7 +2090,13 @@ function rewrite(instruction) {
 
 function writeReply() {
   const id = ui.view.id;
-  busyCall('draft', { type: 'draftReply', id }, () => toast('Draft saved to Gmail'));
+  // Words already in the box are notes for the reply, not something to throw away.
+  if ($('#draft-text')?.value.trim()) return rewrite('Turn my notes into a finished reply.');
+  busyCall('draft', { type: 'draftReply', id }, () => {
+    ui.edits.delete(id);
+    ui.view.saveState = '';
+    toast('Draft saved to Gmail');
+  });
 }
 
 function summarizeOne() {
@@ -2088,9 +2118,14 @@ async function saveDraft() {
   const res = await send({ type: 'saveDraft', id: v.id, text });
   if (ui.view !== v) return;
   if (res?.ok) {
-    if (t.value === text) {
+    // Read the saved draft first, so the box never falls back to what was there before.
+    await load();
+    if (ui.view !== v) return;
+    const box = $('#draft-text');
+    if (!box || box.value === text) {
       ui.edits.delete(v.id);
       v.saveState = 'saved';
+      renderDraft();
     } else v.saveState = 'dirty';
   } else {
     v.saveState = 'dirty';
@@ -2458,8 +2493,7 @@ document.addEventListener('keydown', (e) => {
       markDone(ui.view.id);
     } else if (e.key === 'r') {
       e.preventDefault();
-      if (FULL) setCompose(true);
-      else $('#ask-morrow')?.focus();
+      openReply();
     } else if (e.key === 'a' && FULL) {
       e.preventDefault();
       focusAsk();

@@ -145,7 +145,6 @@ button.link:hover:not(:disabled) { background: none; text-decoration: underline;
 .save-state.dirty { color: var(--warn); }
 .draft textarea { min-height: 140px; font-size: 14px; }
 .draft-foot { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
-.no-draft { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .ask-morrow { display: grid; gap: 10px; padding-top: 12px; border-top: 0.5px solid var(--hair); }
 .ask-morrow .row { display: flex; gap: 6px; }
 .ask-morrow input { height: 34px; padding: 0 12px; font-size: 13px; border-radius: 999px; }
@@ -512,6 +511,11 @@ body.full.in-settings #overview, body.full.in-settings .reader { display: none !
 .tb[aria-expanded="true"] { background: var(--fill); color: var(--text); }
 .tb svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
 .tools .pop-wrap { display: inline-flex; }
+/* Reply comes first and says its name, so it is never something to look for. */
+.detail-nav .reply-btn { flex: none; height: 34px; padding: 0 15px 0 12px; gap: 7px; border-radius: 17px; font-size: 13px; }
+.reply-btn svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+/* In a narrow pane the icons drop to a second line instead of running under the window's buttons. */
+.full .detail-nav { flex-wrap: wrap; }
 .detail-nav .glass { height: 34px; box-sizing: border-box; }
 .full .detail-nav .back { display: none; }
 
@@ -607,6 +611,8 @@ body.full.in-settings #overview, body.full.in-settings .reader { display: none !
 @media (max-width: 400px) {
   body:not(.full) .brand-name, body:not(.full) .brand-date { display: none; }
   body:not(.full) .top .actions { gap: 4px; }
+  body:not(.full) .detail-nav { gap: 6px; }
+  body:not(.full) .back-text { display: none; }
 }
 
 /* The reply window: the full view's draft sits at the bottom of the reading pane, as in Gmail,

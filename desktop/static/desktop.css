@@ -3,7 +3,7 @@ html.desktop body.full .top { -webkit-app-region: drag; }
 /* Windows' minimise, maximise and close buttons sit over the window's top-right corner, so whatever
    reaches that corner keeps clear of them. The left column's top row does not reach it. */
 html.desktop body.full .detail-nav, html.desktop body.full .list-head { padding-right: 150px; -webkit-app-region: drag; }
-html.desktop body.full .detail-nav button, html.desktop body.full .list-head button, html.desktop body.full .list-head input { -webkit-app-region: no-drag; }
+html.desktop body.full .detail-nav button, html.desktop body.full .detail-nav a, html.desktop body.full .list-head button, html.desktop body.full .list-head input { -webkit-app-region: no-drag; }
 @media (min-width: 881px) { html.desktop body.full .list-head { padding-right: 0; } }
 html.desktop body.full .top button, html.desktop body.full .top input, html.desktop body.full .top a,
 html.desktop body.full .top select, html.desktop body.full .top [role=button] { -webkit-app-region: no-drag; }
