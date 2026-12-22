@@ -2,6 +2,7 @@
 import { parseMessage, trimQuoted } from './mime.js';
 import { countUse, createReply, placeReply, normalizeState } from './run.js';
 import { buildReplyRaw } from './reply.js';
+import { learningOn, recordDraftFix } from './smart.js';
 
 export const MAX_DRAFT = 4000;
 
@@ -40,7 +41,7 @@ export async function redraft({ gmail, decide, state, id, instruction = '', prev
 // "Save to Gmail" in the panel's draft editor. Morrow's own draft is updated in place; a draft
 // Morrow didn't make is never touched, so a new one is made instead. The reply goes to the sender.
 // The saved text is the user's own version: Start over keeps it.
-export async function saveDraft({ gmail, state, id, text, now = Date.now() }) {
+export async function saveDraft({ gmail, state, settings, id, text, now = Date.now() }) {
   state = normalizeState(state);
   const item = findItem(state, id);
   const body = String(text ?? '').replace(/\r\n/g, '\n').slice(0, MAX_DRAFT);
@@ -58,6 +59,8 @@ export async function saveDraft({ gmail, state, id, text, now = Date.now() }) {
     }
   }
   if (!draftId) draftId = (await gmail.createDraft(raw, email.threadId)).id;
+  // The first time the user rewrites Morrow's own draft, keep both versions as a lesson.
+  if (mine && !item.userEdited && learningOn(settings)) recordDraftFix(state, item, item.draftText, body, now);
   Object.assign(item, { draftId, draftText: body, userEdited: true, savedAt: now });
   state.drafted[item.threadId] = draftId;
   if (!state.replyHandled.includes(item.threadId)) state.replyHandled.push(item.threadId);

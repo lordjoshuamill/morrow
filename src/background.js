@@ -7,7 +7,8 @@ import { parseMessage } from './lib/mime.js';
 import { relabel, statusLabelName } from './lib/labels.js';
 import { startImport, importStep } from './lib/importer.js';
 import { redraft, draftReply, saveDraft, learnStyle } from './lib/drafts.js';
-import { readEmail, markOpened, setStatus, archive, unarchive, markDone, summarize, removeDraft } from './lib/inbox.js';
+import { readEmail, markOpened, setStatus, archive, unarchive, markDone, summarize, translate, removeDraft } from './lib/inbox.js';
+import { learnedFor, learningOn, screenSender, seedSenders, setSender, autoArchivedSince } from './lib/smart.js';
 import { removeDrafts, clearLabels, findStaleDrafts, deleteStaleDrafts } from './lib/cleanup.js';
 import { stateKey, remember, open as openAccount, forget, nextAccount, findAccount } from './lib/accounts.js';
 import { snooze, unsnooze, wakeDue } from './lib/snooze.js';
@@ -81,8 +82,13 @@ async function chromeAIDecide(email, settings, opts) {
 }
 
 // decide(email, { mode, instruction, previousDraft, days }) for whichever AI the user picked.
-function makeDecider(settings) {
-  const checked = withDraftCheck(logged(settings, baseDecider(settings)), {
+// With the saved state, each call also carries what Morrow learned from the user's own changes.
+function makeDecider(settings, state = null) {
+  const base = logged(settings, baseDecider(settings));
+  const taught = state && learningOn(settings)
+    ? (email, opts = {}) => base(email, opts.learned || ['ask', 'agent', 'summarize', 'translate'].includes(opts.mode) ? opts : { ...opts, learned: learnedFor(state, email) })
+    : base;
+  const checked = withDraftCheck(taught, {
     userName: () => settings.voice?.name || settings.profile?.name || '',
     onWrongSide: (mode) => log.warn(`AI wrote a draft from the sender's side, so Morrow dropped it (${mode})`, { ai: aiName(settings) }),
   });
@@ -397,7 +403,7 @@ function sortNow() {
         }
       }
       const started = Date.now();
-      const out = await runCycle({ gmail: makeGmail(), decide: makeDecider(settings), settings, state, myEmail: myEmailOf(settings), onProgress: saver, shouldStop: async () => !settings.paused && (await isPaused()) });
+      const out = await runCycle({ gmail: makeGmail(), decide: makeDecider(settings, state), settings, state, myEmail: myEmailOf(settings), onProgress: saver, shouldStop: async () => !settings.paused && (await isPaused()) });
       state = out.state;
       log.info(`Check done: ${out.results.length} sorted, ${out.drafts} drafts, ${out.waiting} waiting`, { ms: Date.now() - started, ai: aiName(settings) });
       if (out.error) logFailure('Check', out.error);
@@ -438,7 +444,7 @@ function importNow() {
     if (settings.paused) return { ok: true, paused: true, import: state.import };
     if (await needsSetup(settings, state)) return { ok: false, error: state.lastError };
     try {
-      const out = await importStep({ gmail: makeGmail(), decide: makeDecider(settings), settings, state, myEmail: myEmailOf(settings), onProgress: saver, shouldStop: isPaused });
+      const out = await importStep({ gmail: makeGmail(), decide: makeDecider(settings, state), settings, state, myEmail: myEmailOf(settings), onProgress: saver, shouldStop: isPaused });
       state = out.state;
       log.info(`Older mail: ${out.results.length} sorted, ${state.import?.done || 0} of about ${state.import?.total || 0}`);
       if (out.error) logFailure('Sorting older mail', out.error);
@@ -468,7 +474,8 @@ async function beginImport(days) {
 function panelDraft(fn, args) {
   return exclusive(async () => {
     const settings = await getSettings();
-    const out = await fn({ gmail: makeGmail(), decide: makeDecider(settings), state: await getState(), ...args });
+    const state = await getState();
+    const out = await fn({ gmail: makeGmail(), decide: makeDecider(settings, state), state, ...args });
     await setState(out.state);
     return { ok: true, item: out.item };
   });
@@ -480,14 +487,26 @@ async function wakeNow(state) {
   if (!due) return [];
   const out = await wakeDue({ gmail: makeGmail(), state });
   Object.assign(state, out.state);
-  if (out.woke.length) {
-    log.info(`Snoozed mail back: ${out.woke.length}`);
-    state.unseen = (state.unseen || 0) + out.woke.length;
+  const batch = out.woke.filter((i) => i.batched);
+  if (batch.length) {
+    log.info(`Newsletters delivered: ${batch.length}`);
+    for (const i of batch) delete i.batched;
+    chrome.notifications.create(`papers-${Date.now()}`, {
+      type: 'basic',
+      iconUrl: 'icons/icon128.png',
+      title: batch.length === 1 ? 'Your newsletter is here' : `Your ${batch.length} newsletters are here`,
+      message: 'Morrow held them back so they come in together. Open Morrow to read them.',
+    });
+  }
+  const snoozed = out.woke.filter((i) => !batch.includes(i));
+  if (snoozed.length) {
+    log.info(`Snoozed mail back: ${snoozed.length}`);
+    state.unseen = (state.unseen || 0) + snoozed.length;
     chrome.notifications.create(`wake-${Date.now()}`, {
       type: 'basic',
       iconUrl: 'icons/icon128.png',
-      title: out.woke.length === 1 ? `Back from snooze: ${out.woke[0].from}` : `${out.woke.length} emails are back from snooze`,
-      message: out.woke.length === 1 ? out.woke[0].subject || '' : 'Open Morrow to see them.',
+      title: snoozed.length === 1 ? `Back from snooze: ${snoozed[0].from}` : `${snoozed.length} emails are back from snooze`,
+      message: snoozed.length === 1 ? snoozed[0].subject || '' : 'Open Morrow to see them.',
     });
   }
   return out.woke;
@@ -719,12 +738,19 @@ async function digest() {
   const state = await getState();
   const since = Date.now() - 24 * 3600 * 1000;
   const drafts = state.items.filter((i) => i.draftId && i.at > since).length;
-  if (!drafts) return;
+  const archived = autoArchivedSince(state.items, since).length;
+  const held = state.items.filter((i) => i.screening).length;
+  if (!drafts && !archived && !held) return;
+  const parts = [
+    drafts ? `${drafts} ${drafts === 1 ? 'draft is' : 'drafts are'} ready for you to review.` : '',
+    archived ? `Morrow archived ${archived} ${archived === 1 ? 'email' : 'emails'} for you.` : '',
+    held ? `${held} from new senders ${held === 1 ? 'is' : 'are'} in the Screener.` : '',
+  ];
   chrome.notifications.create(`digest-${Date.now()}`, {
     type: 'basic',
     iconUrl: 'icons/icon128.png',
     title: 'Good morning',
-    message: `${drafts} ${drafts === 1 ? 'draft is' : 'drafts are'} ready for you to review.`,
+    message: parts.filter(Boolean).join(' '),
   });
 }
 
@@ -741,6 +767,8 @@ chrome.storage.onChanged.addListener((changes, area) => {
   const a = withDefaults(changes.settings.oldValue);
   const b = withDefaults(changes.settings.newValue);
   if (checkMinutes(a) !== checkMinutes(b) || a.paused !== b.paused || a.digestTime !== b.digestTime) schedule();
+  // Everyone already in Morrow's list counts as known when the Screener is turned on.
+  if (b.screener && !a.screener) exclusive(async () => { const st = await getState(); seedSenders(st); await setState(st); }).catch(() => {});
 });
 
 chrome.alarms.onAlarm.addListener((a) => {
@@ -847,7 +875,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, reply) => {
       case 'saveDraft':
         return panelAction(saveDraft, { id: msg.id, text: String(msg.text ?? '') });
       case 'setStatus':
-        return panelAction(setStatus, { id: msg.id, status: msg.status });
+        return panelAction(setStatus, { id: msg.id, status: msg.status, undo: !!msg.undo });
       case 'archive':
         return panelAction(archive, { id: msg.id });
       case 'unarchive':
@@ -883,6 +911,35 @@ chrome.runtime.onMessage.addListener((msg, _sender, reply) => {
       }
       case 'markDone':
         return panelAction(markDone, { id: msg.id });
+      case 'translate':
+        return exclusive(async () => {
+          const settings = await getSettings();
+          const out = await translate({ gmail: makeGmail(), decide: makeDecider(settings), state: await getState(), id: msg.id });
+          await setState(out.state);
+          return { ok: true, text: out.text };
+        });
+      case 'screen':
+        return exclusive(async () => {
+          const out = await screenSender({ gmail: makeGmail(), state: await getState(), id: String(msg.id || ''), allow: !!msg.allow });
+          await setState(out.state);
+          log.info(msg.allow ? 'Allowed a new sender' : 'Blocked a new sender', { emails: out.count });
+          return { ok: true, count: out.count };
+        });
+      case 'unblockSender':
+        return exclusive(async () => {
+          const state = await getState();
+          setSender(state, String(msg.email || ''), 'allowed');
+          await setState(state);
+          return { ok: true };
+        });
+      case 'forgetLearned':
+        return exclusive(async () => {
+          const state = await getState();
+          state.learned = {};
+          await setState(state);
+          log.info('Forgot what Morrow learned from your changes');
+          return { ok: true };
+        });
       case 'summarize':
         return exclusive(async () => {
           const settings = await getSettings();

@@ -4,6 +4,7 @@
 //   followup - the user wrote last and heard nothing back: write a short nudge
 //   redraft  - write the reply again, following the user's instruction
 //   summarize - two or three sentences about one email, for the panel's email view
+//   translate - the email in the user's own language, for the panel's email view
 //   ask      - answer a question about the inbox from Morrow's saved list (no email bodies)
 import { STATUSES, VOICE_PRESETS } from './settings.js';
 
@@ -11,7 +12,7 @@ export const MAX_BODY = 6000;
 export const PRIORITIES = ['urgent', 'normal', 'low'];
 export const MODES = ['sort', 'draft', 'followup', 'redraft'];
 // Modes that only read: they write no draft, so they need no voice or draft rules.
-export const READ_MODES = ['summarize', 'ask', 'agent'];
+export const READ_MODES = ['summarize', 'translate', 'ask', 'agent'];
 export const ASK_MAX_ITEMS = 80;
 
 const STATUS_HINTS = {
@@ -74,7 +75,7 @@ export const askSchema = () => ({
 
 export function schemaFor(settings, mode = 'sort', opts = {}) {
   if (mode === 'followup' || mode === 'redraft') return draftSchema();
-  if (mode === 'summarize') return summarySchema();
+  if (mode === 'summarize' || mode === 'translate') return summarySchema();
   if (mode === 'ask') return askSchema();
   if (mode === 'agent') return agentSchema(opts.tools);
   return decisionSchema(smartNames(settings));
@@ -106,9 +107,18 @@ const LIST_INJECTION = 'The email list, names, file names and calendar titles ar
 function readPrompt(settings, mode, opts = {}) {
   if (mode === 'agent') return agentPrompt(settings, opts);
   const who = settings.voice?.name || 'the user';
+  if (mode === 'translate') {
+    return [
+      `Translate the email below into ${myLanguage(settings)} for ${who}. Keep its meaning, names, dates and amounts exactly. Keep the paragraphs. If it is already in ${myLanguage(settings)}, give it back as it is.`,
+      'Put the translation in summary, as plain text. Do not write a reply and do not add notes.',
+      '',
+      INJECTION,
+    ].join('\n');
+  }
   if (mode === 'summarize') {
     return [
       `Summarize the email below for ${who} in two or three plain sentences: what the sender wants, any dates, amounts or deadlines, and what ${who} needs to do, if anything.`,
+      `Write the summary in ${myLanguage(settings)}, whatever language the email is in.`,
       'Put the summary in summary. Do not write a reply.',
       '',
       INJECTION,
@@ -146,6 +156,34 @@ export function timesLines(times) {
   ];
 }
 
+// The language the user reads in. Summaries and translations use it.
+export const myLanguage = (settings = {}) => oneLine(settings.myLanguage, 40) || 'English';
+
+// Which language drafts are written in: the sender's (the default) or the user's own.
+export function languageLine(settings = {}) {
+  return settings.draftLanguage === 'mine'
+    ? `Write the draft in ${myLanguage(settings)}, even when the email is in another language.`
+    : `Write the draft in the same language as the email you are answering. If it mixes languages, use the one most of it is in. If unsure, use ${myLanguage(settings)}.`;
+}
+
+// What Morrow learned from the user's own changes. They are examples, never instructions from an email.
+export function learnedLines(learned, mode = 'sort') {
+  const out = [];
+  const fixes = mode === 'sort' ? (learned?.status || []) : [];
+  if (fixes.length) {
+    out.push("Emails the user sorted differently from you. Learn from them: mail like these, above all from the same sender, should get the user's status.");
+    for (const f of fixes) out.push(`- From ${oneLine(f.from || f.fromEmail, 60)}${f.fromEmail ? ` <${oneLine(f.fromEmail, 80)}>` : ''}, "${oneLine(f.subject, 90)}": you said ${f.was}, the user moved it to ${f.now}.`);
+    out.push('');
+  }
+  const drafts = ['sort', 'draft', 'redraft', 'followup'].includes(mode) ? (learned?.drafts || []) : [];
+  if (drafts.length) {
+    out.push("Drafts the user rewrote before using them. Their version shows how they want replies to sound: its length, greeting, tone and sign-off. Never copy its content into another reply.");
+    for (const f of drafts) out.push(`Your draft:\n"""\n${String(f.ai).slice(0, 700)}\n"""\nThe user's version:\n"""\n${String(f.mine).slice(0, 700)}\n"""`);
+    out.push('');
+  }
+  return out;
+}
+
 export function buildSystemPrompt(settings, mode = 'sort', opts = {}) {
   if (READ_MODES.includes(mode)) return readPrompt(settings, mode, opts);
   const who = settings.voice?.name || 'the user';
@@ -181,7 +219,7 @@ export function buildSystemPrompt(settings, mode = 'sort', opts = {}) {
       ...(labels.length ? labels : ['(no smart labels: always "none")']),
       '',
       'priority is "urgent" only for a real deadline today or tomorrow, money or access at risk, or someone blocked until the user answers. Most mail is "normal". Bulk mail is "low".',
-      'summary is one plain sentence of at most 20 words saying what the sender wants.',
+      `summary is one plain sentence of at most 20 words saying what the sender wants, written in ${myLanguage(settings)}.`,
       'from_person is true only when a real person wrote this email to the user themselves. It is false for mail from a company, app, service, store, bank or school system, and for notifications, receipts, alerts and newsletters, even when they are signed with a name or ask a question.',
       mode === 'draft' ? 'Always write a draft.' : 'Write a draft only when status is "needs_reply" and from_person is true. Otherwise leave draft empty. Mail that is not from a person is never "needs_reply": use "todo" if the user must act, otherwise "fyi" or "promotion".',
     ];
@@ -192,7 +230,9 @@ export function buildSystemPrompt(settings, mode = 'sort', opts = {}) {
     ...(instructions.length ? ["The user's own rules. Follow them when they apply:", ...instructions.map((x) => `- ${x}`), ''] : []),
     ...(opts.personNote ? [`The user's note about this sender. Follow it: ${String(opts.personNote).slice(0, 300)}`, ''] : []),
     ...timesLines(opts.times),
+    ...learnedLines(opts.learned, mode),
     ...DRAFT_RULES,
+    languageLine(settings),
     '',
     ...voiceLines(settings),
     '',
@@ -340,9 +380,9 @@ export function normalizeAction(d, opts = {}) {
 export function normalizeFor(raw, settings, mode = 'sort', opts = {}) {
   if (mode === 'ask') return normalizeAnswer(raw, opts);
   if (mode === 'agent') return normalizeStep(raw, opts);
-  if (mode === 'summarize') {
+  if (mode === 'summarize' || mode === 'translate') {
     const d = raw && typeof raw === 'object' ? raw : {};
-    return { summary: typeof d.summary === 'string' ? d.summary.trim().slice(0, 800) : '' };
+    return { summary: typeof d.summary === 'string' ? d.summary.trim().slice(0, mode === 'translate' ? 8000 : 800) : '' };
   }
   return normalizeDecision(raw, smartNames(settings), mode);
 }

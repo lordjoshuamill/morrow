@@ -1,4 +1,4 @@
-import { withDefaults, MODELS, SWATCHES, PROVIDERS, STATUS_KEYS, VOICE_PRESETS, CHECK_OPTIONS, checkMinutes, onDesktop } from './lib/settings.js';
+import { withDefaults, MODELS, SWATCHES, PROVIDERS, STATUS_KEYS, VOICE_PRESETS, CHECK_OPTIONS, checkMinutes, onDesktop, LANGUAGES } from './lib/settings.js';
 import { listOllamaModelInfo, pickModel, pickAskModel, isSmallModel, SUGGESTED_MODELS, pullOllamaModel } from './lib/providers/ollama.js';
 import { chromeAIStatus, chromeAIOptions } from './lib/providers/chromeai.js';
 import { monthlyEstimate, formatUSD } from './lib/cost.js';
@@ -531,6 +531,62 @@ function renderOtherAccounts() {
     } }, 'Switch'))));
 }
 
+// ---------- Smart inbox ----------
+
+function renderSmartState() {
+  const fixes = (state.learned?.status || []).length;
+  const drafts = (state.learned?.drafts || []).length;
+  const line = $('#learnedLine');
+  if (line) line.textContent = fixes || drafts ? `Learned from ${fixes} status ${fixes === 1 ? 'change' : 'changes'} and ${drafts} rewritten ${drafts === 1 ? 'draft' : 'drafts'}. When you move the same sender's mail twice, Morrow sorts it that way from then on.` : 'Nothing learned yet. Move an email to another status or rewrite a draft, and Morrow keeps it as an example.';
+  const blocked = Object.entries(state.senders || {}).filter(([, v]) => v === 'blocked').map(([k]) => k).sort();
+  const list = $('#blockedList');
+  if (!list) return;
+  list.hidden = !blocked.length;
+  list.replaceChildren(...(blocked.length ? [el('p', { class: 'muted small' }, 'Blocked senders')] : []), ...blocked.map((addr) => el('div', { class: 'row' },
+    el('span', { class: 'grow' }, addr),
+    el('button', { type: 'button', class: 'quiet', onclick: async () => { await send({ type: 'unblockSender', email: addr }); toast('Unblocked'); } }, 'Unblock'))));
+}
+
+function bindSmart() {
+  if (!$('#smart')) return;
+  const check = (id, get, set) => {
+    const box = $(`#${id}`);
+    box.checked = get();
+    box.onchange = () => { set(box.checked); save(); syncSmart(); };
+  };
+  check('learnFromFixes', () => settings.learnFromFixes, (v) => (settings.learnFromFixes = v));
+  check('aa_on', () => settings.autoArchive.on, (v) => (settings.autoArchive = { ...settings.autoArchive, on: v }));
+  for (const k of ['promotion', 'fyi']) {
+    check(`aa_${k}`, () => settings.autoArchive.statuses.includes(k), (v) => {
+      const set = new Set(settings.autoArchive.statuses);
+      v ? set.add(k) : set.delete(k);
+      settings.autoArchive = { ...settings.autoArchive, statuses: ['promotion', 'fyi'].filter((x) => set.has(x)) };
+    });
+  }
+  check('screener', () => settings.screener, (v) => (settings.screener = v));
+  check('nl_batch', () => settings.newsletters.batch, (v) => (settings.newsletters = { ...settings.newsletters, batch: v }));
+  const [t1, t2] = [$('#nl_time1'), $('#nl_time2')];
+  t1.value = settings.newsletters.times[0] || '12:00';
+  t2.value = settings.newsletters.times[1] || '';
+  const times = () => { settings.newsletters = { ...settings.newsletters, times: [t1.value || '12:00', t2.value].filter(Boolean) }; save(); };
+  t1.onchange = times;
+  t2.onchange = times;
+  const dl = $('#draftLanguage');
+  dl.value = settings.draftLanguage;
+  dl.onchange = () => { settings.draftLanguage = dl.value; save(); };
+  $('#languages').replaceChildren(...LANGUAGES.map((l) => el('option', { value: l })));
+  bindText('myLanguage', () => settings.myLanguage, (v) => (settings.myLanguage = v.trim().slice(0, 40)));
+  $('#forgetLearned').onclick = async () => { await send({ type: 'forgetLearned' }); toast('Morrow forgot what it learned'); };
+  syncSmart();
+  renderSmartState();
+}
+
+function syncSmart() {
+  for (const k of ['promotion', 'fyi']) $(`#aa_${k}`).disabled = !settings.autoArchive.on;
+  $('#nl_time1').disabled = !settings.newsletters.batch;
+  $('#nl_time2').disabled = !settings.newsletters.batch;
+}
+
 async function init() {
   settings = withDefaults((await chrome.storage.local.get('settings')).settings);
   state = (await chrome.storage.local.get('state')).state || {};
@@ -638,6 +694,7 @@ async function init() {
     else if (m?.type === 'ollamaSetup' && m.status === 'checking') $('#getOllamaStatus').textContent = 'Checking that Ollama signed the installer…';
   });
 
+  bindSmart();
   renderApps();
   for (const k of APP_KEYS) if (settings.googleApps?.[k] && appsGranted(settings.googleScopes)[k]) checkApp(k);
   renderStatusLabels();
@@ -676,6 +733,7 @@ async function init() {
     state = changes.state.newValue || {};
     renderAccount();
     renderSetup();
+    renderSmartState();
   });
 
   const links = [...document.querySelectorAll('nav a')];

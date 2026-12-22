@@ -163,14 +163,15 @@ async function act(type, id, patch, { toastText, undo, extra } = {}) {
   return res;
 }
 
-function setStatus(id, status) {
+function setStatus(id, status, { undo = false } = {}) {
   const before = itemById(id);
   if (before?.unsorted) return adopt(id, status);
   if (!before || statusOf(before) === status) return;
   const prev = statusOf(before);
   act('setStatus', id, { status, done: false }, {
+    ...(undo ? { extra: { undo: true } } : {}),
     toastText: `Moved to ${STATUS_NAMES[status]}`,
-    undo: () => (prev === 'done' ? markDone(id, { quiet: true }) : setStatus(id, prev)),
+    undo: () => (prev === 'done' ? markDone(id, { quiet: true }) : setStatus(id, prev, { undo: true })),
   });
 }
 
@@ -245,6 +246,19 @@ async function archiveIds(ids, what) {
   await load();
 }
 
+// Undo auto-archive for a whole list at once.
+async function putAllBack(ids) {
+  const todo = ids.filter((id) => itemById(id)?.archived);
+  if (!todo.length) return;
+  for (const id of todo) ui.patches.set(id, { ...(ui.patches.get(id) || {}), archived: false });
+  toast(`Put ${plural(todo.length, 'email')} back in your inbox`);
+  rerender();
+  const res = await send({ type: 'archiveMany', ids: todo, undo: true });
+  for (const id of todo) ui.patches.delete(id);
+  if (!res?.ok) { hideToast(); showNotice(res?.error || 'Morrow could not put them back'); }
+  await load();
+}
+
 function leaveIfOpen(id) {
   if (ui.view?.id === id) back();
 }
@@ -285,6 +299,9 @@ function importBlock(imp) {
 }
 
 const QUICK_ICONS = {
+  allow: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><path d="M3 19.5a6 6 0 0 1 12 0"/><path d="m15.5 12 2 2 4-4.5"/></svg>',
+  block: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="m6 6 12 12"/></svg>',
+  back: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 13h5l2 3h4l2-3h5"/><path d="M12 3v9m-3.5-3.5L12 12l3.5-3.5"/></svg>',
   archive: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="5" rx="1.5"/><path d="M5 9v9a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V9M10 13h4"/></svg>',
   done: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg>',
 };
@@ -295,9 +312,29 @@ function quickActions(item, status) {
     b.innerHTML = QUICK_ICONS[kind];
     return b;
   };
+  if (item.screening) return el('span', { class: 'quick' }, btn('allow', 'Allow sender', (id) => screenSender(id, true)), btn('block', 'Block sender', (id) => screenSender(id, false)));
   return el('span', { class: 'quick' },
     status === 'needs_reply' || status === 'todo' ? btn('done', 'Mark done', markDone) : null,
-    item.archived ? null : btn('archive', 'Archive', archive));
+    item.archived ? (item.snoozedUntil ? null : btn('back', 'Move to inbox', putBack)) : btn('archive', 'Archive', archive));
+}
+
+// The Screener: Allow brings the sender's held mail back to the inbox; Block keeps it out.
+async function screenSender(id, allow) {
+  const item = itemById(id);
+  if (!item) return;
+  leaveIfOpen(id);
+  ui.patches.set(id, { ...(ui.patches.get(id) || {}), screening: 0, archived: !allow });
+  toast(allow ? `${item.from || 'Sender'} allowed` : `${item.from || 'Sender'} blocked. Their mail stays out of your inbox.`);
+  rerender();
+  const res = await send({ type: 'screen', id, allow });
+  ui.patches.delete(id);
+  if (!res?.ok) { hideToast(); showNotice(res?.error || 'Morrow could not do that'); }
+  await load();
+}
+
+function putBack(id) {
+  if (!itemById(id)) return;
+  act('unarchive', id, { archived: false, autoArchived: 0 }, { toastText: 'Back in your inbox', undo: () => act('archive', id, { archived: true }) });
 }
 
 function row(item, { newest = false } = {}) {
@@ -313,8 +350,12 @@ function row(item, { newest = false } = {}) {
         : el('span', { class: 'when num' }, relTime(item.wokeAt || item.date || item.at)),
       el('span', { class: 'subject' }, item.priority === 'urgent' ? el('span', { class: 'urgent' }, 'Urgent') : null, item.subject || '(no subject)'),
       item.summary ? el('span', { class: 'summary' }, item.summary) : null,
-      newest || item.draftId || item.smartLabel || (item.wokeAt && !item.snoozedUntil)
+      newest || item.draftId || item.smartLabel || (item.wokeAt && !item.snoozedUntil) || item.screening || item.autoArchived || item.batched || item.learned
         ? el('span', { class: 'item-tags' },
+          item.screening ? el('span', { class: 'mark-new' }, 'New sender') : null,
+          item.autoArchived && item.archived ? el('span', { class: 'muted' }, 'Archived for you') : null,
+          item.batched && item.snoozedUntil ? el('span', { class: 'muted' }, 'Newsletter, comes in with the rest') : null,
+          item.learned ? el('span', { class: 'muted', title: 'You moved this sender’s mail here before' }, 'Sorted like last time') : null,
           newest ? (item.unsorted ? el('span', { class: 'tag st unsorted' }, el('i', { class: 'dot ring', 'aria-hidden': 'true' }), 'Not sorted yet')
             : el('span', { class: 'tag st' }, el('i', { class: 'dot', style: `background:${colorOf(status)}`, 'aria-hidden': 'true' }), STATUS_NAMES[status] || 'Sorted')) : null,
           item.wokeAt && !item.snoozedUntil ? el('span', { class: 'mark-woke' }, 'Back from snooze') : null,
@@ -383,6 +424,8 @@ const EMPTY = {
   newsletters: ['No newsletters yet', 'Senders of bulk mail in the last 30 days show up here, with a way to unsubscribe.'],
   done: ['Nothing done yet', 'Mail you mark done in Morrow lands here for 30 days.'],
   archived: ['Nothing archived', 'Mail you archive from Morrow lands here for 30 days.'],
+  screener: ['Nobody new is waiting', 'When the Screener is on, mail from people who have never written to you waits here until you allow them.'],
+  autoarchived: ['Nothing archived for you', 'When auto-archive is on in Settings, the noise Morrow takes out of your inbox is listed here, ready to put back.'],
   label: ['Nothing here yet', 'Mail Morrow gives this label in the last 30 days shows up here.'],
 };
 
@@ -474,7 +517,14 @@ function renderOverview() {
     const rows = t === 'waiting' ? groups.waiting.map((w) => waitingRow(w, now)) : groups[t].map(make);
     if (rows.length) out.push(section(boxName(t), rows, { cls: 'first', limit: 50 }));
   } else {
-    const rows = boxItems({ ...state, items: items() }, t, { now, query: ui.query }).map(make);
+    const list = boxItems({ ...state, items: items() }, t, { now, query: ui.query });
+    if (list.length && t === 'screener') out.push(el('p', { class: 'muted small box-note' }, 'These people have never written to you before. Allow brings their mail into your inbox, and Morrow drafts a reply if one is needed. Block keeps it out.'));
+    if (list.length && t === 'autoarchived') {
+      out.push(el('div', { class: 'box-note row' },
+        el('p', { class: 'muted small' }, 'Morrow archived these for you. They are still in Gmail with their labels.'),
+        el('button', { type: 'button', class: 'small quiet', onclick: () => putAllBack(list.map((i) => i.id)) }, 'Put all back')));
+    }
+    const rows = list.map(make);
     if (rows.length) out.push(section(boxName(t), rows, { cls: 'first', limit: 100 }));
   }
   const hasRows = out.some((n) => n.classList?.contains('group') || n.classList?.contains('brief'));
@@ -917,6 +967,11 @@ function briefCard(groups, now, dismissable, popup = false) {
   const extras = [];
   if (b.waiting) extras.push(`Waiting on ${plural(b.waiting, 'reply', 'replies')}.`);
   if (b.wakingToday) extras.push(`${plural(b.wakingToday, 'snoozed email')} ${b.wakingToday === 1 ? 'comes' : 'come'} back today.`);
+  const go = (key, text) => el('button', { type: 'button', class: 'link', onclick: () => (FULL ? pick(key) : (ui.tab = key, renderOverview())) }, text);
+  const recap = [
+    b.autoArchived ? go('autoarchived', `Morrow archived ${plural(b.autoArchived, 'email')} for you`) : null,
+    b.screening ? go('screener', `${plural(b.screening, 'new sender')} in the Screener`) : null,
+  ].filter(Boolean);
   const tops = b.top.map((id) => itemById(id)).filter(Boolean);
   return el('section', { class: 'brief', 'aria-label': 'Your day' },
     el('div', { class: 'brief-head' },
@@ -930,9 +985,12 @@ function briefCard(groups, now, dismissable, popup = false) {
     // On top of the inbox the list below already shows the mail, so the card stays short there.
     dismissable && !popup ? null : tops.length ? el('ul', { class: 'mail brief-top' }, tops.map(row)) : el('p', { class: 'muted small' }, 'Nothing needs you right now.'),
     extras.length ? el('p', { class: 'muted small brief-more' }, extras.join(' ')) : null,
+    recap.length ? el('p', { class: 'small brief-recap' }, ...recap.flatMap((n, i) => (i ? [' · ', n] : [n]))) : null,
     !FULL ? el('div', { class: 'brief-links' },
       el('button', { type: 'button', class: 'link', onclick: () => { ui.tab = 'snoozed'; renderOverview(); } }, 'Snoozed'),
-      el('button', { type: 'button', class: 'link', onclick: () => { ui.tab = 'newsletters'; renderOverview(); } }, 'Newsletters')) : null);
+      el('button', { type: 'button', class: 'link', onclick: () => { ui.tab = 'newsletters'; renderOverview(); } }, 'Newsletters'),
+      ui.settings.screener ? el('button', { type: 'button', class: 'link', onclick: () => { ui.tab = 'screener'; renderOverview(); } }, 'Screener') : null,
+      ui.settings.autoArchive?.on ? el('button', { type: 'button', class: 'link', onclick: () => { ui.tab = 'autoarchived'; renderOverview(); } }, 'Archived for you') : null) : null);
 }
 
 // A company's logo for its mail, when the setting is on and the sender isn't one person.
@@ -1429,6 +1487,13 @@ function newslettersBlock(now) {
 
 function renderSummary() {
   const item = itemById(ui.view.id);
+  if (ui.view.busy === 'translate' || ui.view.translation) {
+    refs.summary.replaceChildren(
+      el('p', { class: 'eyebrow' }, 'Translation'),
+      ui.view.busy === 'translate' ? el('p', { class: 'muted' }, 'Translating…') : el('p', { class: 'translation' }, ui.view.translation),
+      ui.view.translation ? el('button', { type: 'button', class: 'link small', onclick: () => { ui.view.translation = ''; renderSummary(); } }, 'Hide translation') : null);
+    return;
+  }
   const text = ui.view.summary || item?.summary || '';
   refs.summary.replaceChildren(
     el('p', { class: 'eyebrow' }, ui.view.summary ? 'Summary' : 'In short'),
@@ -1740,7 +1805,8 @@ function askMorrowBox(item, busy) {
     el('p', { class: 'eyebrow' }, 'Ask Morrow'),
     el('div', { class: 'chips' },
       QUICK.map(([label, instruction]) => el('button', { type: 'button', class: 'chip', disabled: busy || undefined, onclick: () => rewrite(instruction) }, label)),
-      el('button', { type: 'button', class: 'chip alt', disabled: busy || undefined, onclick: summarizeOne }, 'Summarize')),
+      el('button', { type: 'button', class: 'chip alt', disabled: busy || undefined, onclick: summarizeOne }, 'Summarize'),
+      el('button', { type: 'button', class: 'chip alt', disabled: busy || undefined, onclick: translateOne }, 'Translate')),
     el('div', { class: 'row' }, input, go));
   form.onsubmit = (e) => {
     e.preventDefault();
@@ -1753,7 +1819,7 @@ async function busyCall(kind, msg, done) {
   const v = ui.view;
   v.busy = kind;
   renderDraft();
-  if (kind === 'summarize') renderSummary();
+  if (kind === 'summarize' || kind === 'translate') renderSummary();
   const res = await send(msg);
   if (ui.view !== v) return;
   v.busy = '';
@@ -1781,7 +1847,12 @@ function writeReply() {
 }
 
 function summarizeOne() {
-  busyCall('summarize', { type: 'summarize', id: ui.view.id }, (res) => (ui.view.summary = res.summary));
+  busyCall('summarize', { type: 'summarize', id: ui.view.id }, (res) => { ui.view.summary = res.summary; ui.view.translation = ''; });
+}
+
+// The email in the user's own language, shown where the summary is. Nothing is saved or sent.
+function translateOne() {
+  busyCall('translate', { type: 'translate', id: ui.view.id }, (res) => (ui.view.translation = res.text));
 }
 
 async function saveDraft() {
@@ -2265,6 +2336,8 @@ const ICONS = {
   urgent: '<path d="M12 4v10M12 19v.5"/>',
   done: '<circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/>',
   archived: '<rect x="3" y="4" width="18" height="5" rx="1"/><path d="M5 9v10h14V9M10 13h4"/>',
+  screener: '<circle cx="9" cy="8" r="3.5"/><path d="M3 19.5a6 6 0 0 1 12 0"/><path d="M17 8v6M14 11h6"/>',
+  autoarchived: '<rect x="3" y="4" width="18" height="5" rx="1"/><path d="M5 9v10h14V9"/><path d="M12 3.5l.9 1.9 2 .3-1.5 1.4.4 2-1.8-1-1.8 1 .4-2-1.5-1.4 2-.3z" transform="translate(0 8.5)"/>',
   label: '<path d="M3 12V5a2 2 0 0 1 2-2h7l9 9-9 9-9-9z"/>',
   today: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>',
   snoozed: '<circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 2.5M5 3 2 6M19 3l3 3"/>',
@@ -2332,7 +2405,10 @@ function renderSidebar(groups, now) {
   const smart = (ui.settings.smartLabels || []).filter((l) => l.name);
   $('#sidebar').replaceChildren(...[
     block('mailboxes', 'Mailboxes', [row('all'), row('needs_reply', statusColor('needs_reply')), row('todo', statusColor('todo')), row('waiting', statusColor('waiting')), row('fyi', statusColor('fyi')), row('promotion', statusColor('promotion'))]),
-    block('morrow', 'Morrow', [row('today', 'var(--orange)'), row('drafts'), row('urgent', 'var(--red)'), row('snoozed', 'var(--indigo)'), row('newsletters'), row('done', 'var(--green)'), row('archived')]),
+    block('morrow', 'Morrow', [row('today', 'var(--orange)'), row('drafts'), row('urgent', 'var(--red)'), row('snoozed', 'var(--indigo)'), row('newsletters'),
+      ui.settings.screener || count('screener') ? row('screener', 'var(--orange)') : null,
+      ui.settings.autoArchive?.on || count('autoarchived') ? row('autoarchived') : null,
+      row('done', 'var(--green)'), row('archived')].filter(Boolean)),
     block('labels', 'Smart labels', smart.map((l) => row(`label:${l.name}`, l.color))),
     setupCard(),
   ].filter(Boolean));
@@ -2428,6 +2504,7 @@ const SETTINGS_SECTIONS = [
   ['connect', 'Gmail', '#0a84ff', '<rect x="3" y="5" width="18" height="14" rx="2.5"/><path d="m4 7 8 6 8-6"/>'],
   ['apps', 'Google apps', '#34c759', '<rect x="4" y="4" width="6.5" height="6.5" rx="1.8"/><rect x="13.5" y="4" width="6.5" height="6.5" rx="1.8"/><rect x="4" y="13.5" width="6.5" height="6.5" rx="1.8"/><rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1.8"/>'],
   ['labels', 'Labels', '#ff9f0a', '<path d="M3 12V5a2 2 0 0 1 2-2h7l9 9-9 9-9-9z"/><circle cx="8" cy="8" r="1.5"/>'],
+  ['smart', 'Smart inbox', '#ff9f0a', '<path d="M12 3a6 6 0 0 0-3.5 10.9V17h7v-3.1A6 6 0 0 0 12 3z"/><path d="M9.5 20.5h5"/>'],
   ['rules', 'Rules', '#5e5ce6', '<path d="M4 6h16M4 12h10M4 18h7"/>'],
   ['voice', 'Your voice', '#ff375f', '<path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/>'],
   ['rhythm', 'Rhythm', '#30d158', '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>'],
@@ -2441,7 +2518,7 @@ const SETTINGS_SECTIONS = [
 // Settings are grouped under small headings, as Linear does.
 const SETTINGS_GROUPS = [
   ['Account', ['connect', 'apps']],
-  ['Mail', ['labels', 'rules', 'voice', 'rhythm', 'cleanup']],
+  ['Mail', ['labels', 'smart', 'rules', 'voice', 'rhythm', 'cleanup']],
   ['Morrow', ['ai', 'updates', 'chrome', 'logs']],
   ['Danger zone', ['startover']],
 ];

@@ -93,7 +93,17 @@ export const DEFAULTS = {
   // The tour of the app, and the setup card that points out skipped steps.
   tourDone: false,
   setupHidden: false,
+  // Smart inbox. Learning is on; the rest waits until the user turns it on.
+  learnFromFixes: true,
+  autoArchive: { on: false, statuses: ['promotion'] },
+  screener: false,
+  newsletters: { batch: false, times: ['12:00'] },
+  // Drafts in the sender's language, or always in the user's own.
+  draftLanguage: 'sender',
+  myLanguage: '',
 };
+
+export const LANGUAGES = ['English', 'French', 'Portuguese', 'Spanish', 'German', 'Italian', 'Dutch', 'Swahili', 'Arabic', 'Chinese', 'Japanese', 'Korean', 'Hindi', 'Russian', 'Turkish'];
 
 const OLD_DEFAULT_LABELS = ['important', 'clients', 'money', 'updates', 'newsletters', 'notifications'];
 // Where 0.3 filters pointed at the old default labels.
@@ -150,6 +160,18 @@ export function withDefaults(saved = {}) {
     loadImages: s.loadImages !== false,
     showLogos: s.showLogos !== false,
     tourDone: !!s.tourDone,
+    learnFromFixes: s.learnFromFixes !== false,
+    autoArchive: {
+      on: !!s.autoArchive?.on,
+      statuses: Array.isArray(s.autoArchive?.statuses) ? s.autoArchive.statuses.filter((x) => ['promotion', 'fyi'].includes(x)) : ['promotion'],
+    },
+    screener: !!s.screener,
+    newsletters: {
+      batch: !!s.newsletters?.batch,
+      times: Array.isArray(s.newsletters?.times) ? [...new Set(s.newsletters.times.filter((t) => /^\d{1,2}:\d{2}$/.test(String(t))))].slice(0, 4) : ['12:00'],
+    },
+    draftLanguage: s.draftLanguage === 'mine' ? 'mine' : 'sender',
+    myLanguage: typeof s.myLanguage === 'string' ? s.myLanguage.trim().slice(0, 40) : '',
     setupHidden: !!s.setupHidden,
     imageSenders: Array.isArray(s.imageSenders) ? [...new Set(s.imageSenders.filter((x) => typeof x === 'string' && x.includes('@')).map((x) => x.trim().toLowerCase()))].slice(-300) : [],
     profile: { name: String(s.profile?.name || ''), photo: /^https:\/\//.test(s.profile?.photo || '') ? s.profile.photo : '' },

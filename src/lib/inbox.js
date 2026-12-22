@@ -5,6 +5,7 @@ import { countUse, normalizeState } from './run.js';
 import { relabel, statusLabelName } from './labels.js';
 import { STATUSES } from './settings.js';
 import { ASK_MAX_ITEMS } from './prompt.js';
+import { learningOn, recordStatusFix } from './smart.js';
 
 export const MAX_VIEW_BODY = 20000;
 // Bigger HTML than this is shown as text instead.
@@ -86,7 +87,7 @@ export function markOpened(state, id) {
 const otherStatusNames = (settings, keep) => STATUSES.filter((s) => s !== keep).map((s) => statusLabelName(settings, s));
 
 // Move an email to another status: the old Morrow status label comes off and the new one goes on.
-export async function setStatus({ gmail, state, settings, id, status }) {
+export async function setStatus({ gmail, state, settings, id, status, undo = false }) {
   if (!STATUSES.includes(status)) throw new Error('Unknown status');
   state = normalizeState(state);
   const item = findItem(state, id);
@@ -97,6 +98,8 @@ export async function setStatus({ gmail, state, settings, id, status }) {
   // Coming back from Done also brings the conversation back to the inbox.
   if (item.done) await gmail.modifyThread(item.threadId, ['INBOX'], []);
   Object.assign(item, { status, done: false, archived: item.done ? false : item.archived, prevStatus: '' });
+  // Undo is not a lesson: it only puts back what the user just changed.
+  if (!undo && !prev.done && learningOn(settings)) recordStatusFix(state, item, prev.status);
   return { state, item, prev };
 }
 
@@ -142,6 +145,16 @@ export async function summarize({ gmail, decide, state, id }) {
   countUse(state, d);
   if (d.skipped || !d.summary) throw new Error('The AI did not write a summary. Try again.');
   return { state, summary: d.summary };
+}
+
+// The email in the user's own language, for the email view's Translate button.
+export async function translate({ gmail, decide, state, id }) {
+  state = normalizeState(state);
+  const email = parseMessage(await gmail.getMessage(id));
+  const d = await decide(email, { mode: 'translate' });
+  countUse(state, d);
+  if (d.skipped || !d.summary) throw new Error('The AI did not translate it. Try again.');
+  return { state, text: d.summary };
 }
 
 // Answer a question about the inbox from Morrow's own list: sender, subject, summary, status,

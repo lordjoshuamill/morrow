@@ -10,6 +10,7 @@ import { manualDrafts, followUps } from './threads.js';
 import { automatedDecision } from './automated.js';
 import { findPerson, personSkipsAI, personDecision, applyPerson } from './people.js';
 import { parseUnsubscribe } from './newsletters.js';
+import { learnedStatus, learningOn, screenerOn, senderState, isNewSender, autoArchives, batchesNewsletter, nextDelivery } from './smart.js';
 
 export const MAX_PER_RUN = 15;
 export const DAY = 24 * 3600 * 1000;
@@ -40,13 +41,15 @@ export function freshState() {
     followedUp: {}, // threadId -> when Morrow drafted its one follow-up
     sentChecked: {}, // threadId -> when Morrow last looked at it
     opened: [], // ids of emails the user opened in the side panel, newest first
+    senders: {}, // address -> known | allowed | blocked, for the Screener
+    learned: {}, // { status: [...], drafts: [...] } from the user's own changes
     import: null,
   };
 }
 
 export function normalizeState(state = {}) {
   const s = { ...freshState(), ...state };
-  for (const k of ['attempts', 'drafted', 'waiting', 'followedUp', 'sentChecked', 'labelIds']) s[k] = { ...(s[k] || {}) };
+  for (const k of ['attempts', 'drafted', 'waiting', 'followedUp', 'sentChecked', 'labelIds', 'senders', 'learned']) s[k] = { ...(s[k] || {}) };
   for (const k of ['processed', 'items', 'replyHandled', 'opened']) s[k] = [...(s[k] || [])];
   if (s.import) s.import = { ...s.import, counted: [...(s.import.counted || [])] };
   return s;
@@ -162,13 +165,18 @@ function alreadyDrafted(state, email) {
 }
 
 // Sort one email: one status label, at most one smart label, and a draft when it needs a reply.
-export async function processEmail({ gmail, decide, settings, state, now }, email) {
+export async function processEmail({ gmail, decide, settings, state, now, live = false }, email) {
   // A rule for this person comes first, then filters, then mail from machines, then the AI.
+  // A sender the user blocked in the Screener skips all of it.
   const person = findPerson(email, settings.people);
-  const rule = person ? null : matchRule(email, settings.rules);
+  const blocked = screenerOn(settings) && senderState(state, email.fromEmail) === 'blocked';
+  const rule = person || blocked ? null : matchRule(email, settings.rules);
   let d;
-  const auto = rule || person ? null : automatedDecision(email, settings);
-  if (person && personSkipsAI(person)) d = personDecision(person, settings, email);
+  const auto = rule || person || blocked ? null : automatedDecision(email, settings);
+  // Only new mail goes through the Screener: sorting older mail never hides anything.
+  const screen = live && !blocked && !person && !rule && !auto && screenerOn(settings) && (await isNewSender(gmail, state, email));
+  if (blocked) d = { status: 'promotion', priority: 'low', summary: (email.snippet || '').slice(0, 140), byRule: true, noDraft: true };
+  else if (person && personSkipsAI(person)) d = personDecision(person, settings, email);
   else if (rule) d = ruleDecision(rule, settings);
   else if (auto) d = auto;
   else {
@@ -176,11 +184,16 @@ export async function processEmail({ gmail, decide, settings, state, now }, emai
     countUse(state, d);
     if (person) d = applyPerson(d, person, settings);
   }
+  // The user moved this sender's mail to the same status twice: that wins over the AI and the
+  // guess for machine mail. A rule the user wrote still comes first.
+  const learned = (auto || !(person || rule || blocked)) && !d.skipped && learningOn(settings) ? learnedStatus(state, email) : '';
+  if (learned && learned !== d.status) d = { ...d, status: learned, needsReply: false, draft: '', learned: true };
+  if (screen) d = { ...d, needsReply: false, draft: '' };
   if (!d.skipped) await relabel(gmail, state, 'message', email.id, [statusLabelName(settings, d.status), d.smartLabel]);
 
-  const item = makeItem(email, d, now);
+  const item = makeItem(email, d, now, d.learned ? { learned: true } : {});
   // A filter's Needs Reply is left for the hand-marked pass, which writes the draft.
-  if (d.status === 'needs_reply' && (!d.byRule || d.noDraft)) markReplyHandled(state, email.threadId);
+  if (d.status === 'needs_reply' && (!d.byRule || d.noDraft || screen)) markReplyHandled(state, email.threadId);
   const recent = !email.internalDate || now - email.internalDate <= DRAFT_MAX_AGE;
   if (recent && d.needsReply && d.draft && !alreadyDrafted(state, email)) {
     const placed = await placeReply(gmail, state, email, d.draft.slice(0, 4000));
@@ -188,7 +201,37 @@ export async function processEmail({ gmail, decide, settings, state, now }, emai
     item.draftText = placed.draftId ? placed.draftText : '';
     if (placed.draftId) state.drafted[email.threadId] = placed.draftId;
   }
+  if (!d.skipped) await afterSort({ gmail, settings, state, now, live }, email, d, item, { screen, blocked });
   return upsertItem(state, item);
+}
+
+// What happens to new mail once it is sorted: the Screener holds first-time senders, blocked
+// senders' mail is archived, newsletters wait for their time, and noise the user picked is archived.
+// Each one only takes the mail out of the inbox; it stays in Gmail with its labels.
+async function afterSort({ gmail, settings, state, now, live }, email, d, item, { screen, blocked }) {
+  if (blocked) {
+    await gmail.modifyThread(email.threadId, [], ['INBOX']);
+    Object.assign(item, { archived: true, blocked: true });
+    return;
+  }
+  if (!live) return;
+  if (screen) {
+    await gmail.modifyThread(email.threadId, [], ['INBOX']);
+    Object.assign(item, { archived: true, screening: now });
+    return;
+  }
+  if (batchesNewsletter(settings, d, email, item)) {
+    const until = nextDelivery(settings.newsletters.times, now);
+    if (until) {
+      await gmail.modifyThread(email.threadId, [], ['INBOX']);
+      Object.assign(item, { snoozedUntil: until, snoozedAt: now, batched: true });
+      return;
+    }
+  }
+  if (autoArchives(settings, d, item)) {
+    await gmail.modifyThread(email.threadId, [], ['INBOX']);
+    Object.assign(item, { archived: true, autoArchived: now });
+  }
 }
 
 // Run one email with retry bookkeeping. Returns the item, null when skipped, or throws a pass-stopping error.
@@ -247,7 +290,7 @@ export function tidy(state) {
 export async function runCycle({ gmail, decide, settings, state, now = Date.now(), myEmail = '', onProgress = async () => {}, shouldStop = () => false }) {
   state = normalizeState(state);
   newDay(state, now);
-  const ctx = { gmail, decide, settings, state, now, myEmail };
+  const ctx = { gmail, decide, settings, state, now, myEmail, live: true };
 
   const seen = new Set(state.processed);
   const space = room(settings, state, MAX_PER_RUN);
