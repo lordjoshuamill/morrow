@@ -98,9 +98,9 @@ await main.evaluate(() => Promise.all([
   chrome.storage.session.set({ auth: { token: 'tok', expiresAt: Date.now() + 3600e3 } }),
 ]));
 await main.goto(main.url().split('#')[0]);
-await main.waitForSelector('#ask-launch', { timeout: 15000 });
+await main.waitForSelector('#overview #ask-input', { state: 'visible', timeout: 15000 });
 await wait(800);
-await main.click('#ask-launch');
+await main.click('#ask-input');
 await main.fill('#ask-input', 'Find the Kayjo invoice and draft a reply saying I will pay on Friday');
 await main.press('#ask-input', 'Enter');
 const progress = [];

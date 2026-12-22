@@ -33,6 +33,7 @@
         <a href="#logs"><span class="nav-ic" style="--c:#8e8e93" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M8 6h12M8 12h12M8 18h12"/><circle cx="4" cy="6" r="1"/><circle cx="4" cy="12" r="1"/><circle cx="4" cy="18" r="1"/></svg></span>Logs</a>
         <a href="#cleanup"><span class="nav-ic" style="--c:#ff9500" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 7h16"/><path d="M10 11v6M14 11v6"/><path d="M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12"/><path d="M9 7V4h6v3"/></svg></span>Clean up drafts</a>
         <a href="#updates" data-desktop><span class="nav-ic" style="--c:#0a84ff" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 4v11"/><path d="m7 10 5 5 5-5"/><path d="M5 20h14"/></svg></span>Updates</a>
+        <a href="#windowslink" data-chromeonly><span class="nav-ic" style="--c:#0a84ff" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg></span>Morrow for Windows</a>
         <a href="#chrome" data-desktop><span class="nav-ic" style="--c:#34c759" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3.5"/><path d="M12 8.5h8.5M8.97 13.75 4.7 6.4M15.03 13.75 10.8 21"/></svg></span>Chrome extension</a>
         <a href="#startover"><span class="nav-ic" style="--c:#ff3b30" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7"/><path d="M3 4v5h5"/></svg></span>Start over</a>
       </nav>
@@ -370,6 +371,30 @@
         <h2>Chrome extension</h2>
         <p class="lead muted">Use Morrow in Chrome’s side panel too, right beside Gmail. It’s free. Sign in there once with the same Google account.</p>
         <div class="row"><button class="primary" type="button" id="getExtension">Get it from the Chrome Web Store</button></div>
+        <label class="check"><input type="checkbox" id="chromeLinkOn" /> Link the Chrome extension to this app</label>
+        <small class="muted">Linked, what you do in one shows up in the other: statuses, Done, archived and snoozed mail, Screener choices, what Morrow learned from your fixes, promises, and your rules, people, labels and voice. This app does the sorting, so the extension doesn't sort the same mail again.</small>
+        <div id="chromeLinkSetup" hidden>
+          <div class="field">Paste this code in the Chrome extension
+            <small>In Chrome: Morrow's Settings, Morrow for Windows, then paste and press Link.</small>
+            <pre class="logview" id="chromeLinkCode"></pre>
+            <div class="row"><button type="button" id="copyChromeLink">Copy</button></div>
+          </div>
+          <div class="row"><button type="button" class="quiet" id="chromeLinkNewKey">Make a new code</button><span class="muted small" id="chromeLinkStatus" role="status"></span></div>
+          <small class="muted">The code works only on this computer. A new code stops the old one at once. The extension can't send, delete or forward mail through this.</small>
+        </div>
+      </section>
+      <section id="windowslink" data-chromeonly>
+        <h2>Morrow for Windows</h2>
+        <p class="lead muted">Using Morrow for Windows on this computer too? Link them, and what you do in one shows up in the other: statuses, Done, archived and snoozed mail, Screener choices, what Morrow learned from your fixes, promises, and your rules, people, labels and voice. While the Windows app is sorting, this extension shows its work instead of sorting the same mail again. Your AI and keys stay separate.</p>
+        <div id="windowsLinkForm">
+          <label class="field">Link code from Morrow for Windows
+            <small>In Morrow for Windows: Settings, Chrome extension, turn on the link and copy the code.</small>
+            <input id="windowsLinkCode" type="password" autocomplete="off" spellcheck="false" placeholder="morrow-link:…" aria-label="Link code from Morrow for Windows" />
+          </label>
+          <div class="row"><button type="button" class="primary" id="windowsLinkBtn">Link</button></div>
+        </div>
+        <div class="row"><span class="muted small" id="windowsLinkStatus" role="status"></span></div>
+        <div class="row" id="windowsLinkActions" hidden><button type="button" id="windowsLinkNow">Catch up now</button><button type="button" class="quiet danger" id="windowsUnlink">Unlink</button></div>
       </section>
       <section id="startover">
         <h2>Start over</h2>

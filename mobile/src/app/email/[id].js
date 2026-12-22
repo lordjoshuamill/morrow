@@ -96,7 +96,7 @@ export default function Email() {
 
         <Card style={{ gap: 8, backgroundColor: t.accentSoft }}>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-            <Icon name="sparkles" size={14} color={t.accent} />
+            <Icon name="sun.horizon" size={14} color={t.accent} />
             <Text style={[type.foot, { color: t.accent, fontWeight: '600', flex: 1 }]}>Summary</Text>
             {busy === 'summary' ? <ActivityIndicator size="small" /> : (
               <Pressable hitSlop={8} onPress={() => run('summary', () => engine.summarize(String(id)), setSummary)}>
@@ -153,7 +153,7 @@ export default function Email() {
             </>
           ) : (
             <View style={{ flexDirection: 'row', gap: 8 }}>
-              <Button style={{ flex: 1 }} title="Write a draft" icon="sparkles" busy={busy === 'draft'}
+              <Button style={{ flex: 1 }} title="Write a draft" icon="sun.horizon" busy={busy === 'draft'}
                 onPress={() => run('draft', () => engine.draft(String(id)), (d) => { setDraft(d); setText(d.text); })} />
               <Button kind="tinted" title="Type it" onPress={() => setEditing(true)} />
             </View>

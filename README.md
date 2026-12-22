@@ -85,7 +85,12 @@ Morrow for Windows puts the same app in the system tray, so your mail keeps gett
 - **Updates install themselves.** When a new version is ready, the tray shows Restart to Update.
 - **One installer.** [Download Morrow-Setup.exe](https://github.com/lordjoshuamill/morrow/releases/latest/download/Morrow-Setup.exe) and open it. That link always gets the latest version. The app isn't signed yet, so Windows may show "Windows protected your PC": click More info, then Run anyway.
 
-Run one Morrow per Gmail account. If you use both, pause sorting in the Chrome extension while the Windows app sorts. Build and test notes are in [`desktop/README.md`](desktop/README.md).
+**Link all three.** Using the Chrome extension, the Windows app and the iPhone app together? Link them, and what you do in one shows up in the others, so nothing is done twice: statuses, Done, archived and snoozed mail, Screener choices, what Morrow learned from your fixes, promises, which mail is already sorted, and your rules, people, labels and voice. Each app keeps its own AI, keys and schedule.
+
+- **Chrome extension:** in Morrow for Windows, open **Settings > Chrome extension**, turn on the link and copy the code. In the extension, open **Settings > Morrow for Windows**, paste it and press **Link**. While the Windows app sorts, the extension shows its work instead of sorting the same mail again, and its Sort now asks the Windows app to sort.
+- **iPhone:** pair it as below. The phone shares what you do there through the same Phone link.
+
+The Windows app holds the shared record, so it has to be running for the others to catch up (they carry on by themselves meanwhile). The Chrome extension reaches it on the same computer only. Nothing in the link can send, delete or forward mail. Build and test notes are in [`desktop/README.md`](desktop/README.md).
 
 ## Morrow for iPhone
 
@@ -98,7 +103,7 @@ Run one Morrow per Gmail account. If you use both, pause sorting in the Chrome e
 
 The same Morrow on your phone: the inbox sorted by what needs you, Morrow's summaries, reply drafts to edit and save to Gmail, and Ask Morrow with all its steps. It never sends.
 
-- **Free with your computer.** Turn on **Settings > iPhone** in Morrow for Windows and scan the code with the phone. The phone uses your computer's AI and shows the list, summaries and drafts it made. At home that's your Wi-Fi; anywhere else, add [Tailscale](https://tailscale.com) (free) to both.
+- **Free with your computer.** Turn on **Settings > iPhone** in Morrow for Windows and scan the code with the phone. The phone uses your computer's AI, shows the list, summaries and drafts it made, and shares back what you do on the phone. At home that's your Wi-Fi; anywhere else, add [Tailscale](https://tailscale.com) (free) to both.
 - **Online Qwen when the computer is off.** DeepInfra or OpenRouter with your own key, about a dollar a month.
 - **Install** through TestFlight for now. The steps, and how it's built, are in [`mobile/README.md`](mobile/README.md).
 

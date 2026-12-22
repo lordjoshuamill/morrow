@@ -23,4 +23,4 @@ Google sign-in uses the OAuth client "Morrow for Windows" (type Desktop app) in 
 
 `npm test` runs the unit tests, then starts the built app under a virtual screen and checks the worker, storage, messages and the tray flyout.
 
-Only one Morrow should sort a Gmail account at a time. While the Windows app sorts, pause sorting in the Chrome extension.
+The link with the Chrome extension (Settings > Chrome extension) listens on 127.0.0.1:47825 only, with the key from the link code, and refuses web pages. With it on, the extension leaves sorting to this app. Without it, only one Morrow should sort a Gmail account at a time: pause sorting in the Chrome extension while this app sorts. The merge itself is in `src/lib/link.js` and tested in `test/link.test.mjs`.

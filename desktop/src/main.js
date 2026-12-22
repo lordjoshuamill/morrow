@@ -3,6 +3,8 @@
 import { app, BrowserWindow, Tray, Menu, ipcMain, protocol, net, shell, Notification, safeStorage, screen, dialog, nativeTheme, powerMonitor } from 'electron';
 import { makeMcpServer, writeBridge } from './mcp-server.js';
 import { makePhoneServer, localAddresses } from './phone-server.js';
+import { makeLinkServer } from './link-server.js';
+import { linkCode } from '../../src/lib/link.js';
 import QRCode from 'qrcode';
 import os from 'node:os';
 import { pairingText, PHONE_PORT } from '../../src/lib/phone.js';
@@ -327,6 +329,23 @@ function startPhone() {
   });
 }
 
+// Link: the Chrome extension on this computer shares what you did with this app, when on in Settings.
+const linkServer = makeLinkServer({ log: (t) => console.warn(t) });
+async function syncLink() {
+  const { settings } = await chrome.storage.local.get('settings');
+  return linkServer.sync(settings?.chromeLink || {});
+}
+function startLink() {
+  globalThis.morrowLinkInfo = async () => {
+    const { settings } = await chrome.storage.local.get('settings');
+    return { available: true, running: linkServer.running(), code: linkCode(settings?.chromeLink?.key || '') };
+  };
+  syncLink().catch(() => {});
+  chrome.storage.onChanged.addListener((c, area) => {
+    if (area === 'local' && c.settings && JSON.stringify(c.settings.oldValue?.chromeLink) !== JSON.stringify(c.settings.newValue?.chromeLink)) syncLink().catch(() => {});
+  });
+}
+
 app.on('second-instance', () => showMain());
 app.on('before-quit', () => { quitting = true; chrome.storage.flush(); });
 app.on('window-all-closed', () => { /* Stay in the tray. */ });
@@ -344,6 +363,7 @@ app.whenReady().then(async () => {
   await import('./worker.js');
   startMcp();
   startPhone();
+  startLink();
   tray = new Tray(path.join(ICONS, 'tray.png'));
   refreshTray();
   tray.on('click', toggleFlyout);

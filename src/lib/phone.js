@@ -7,7 +7,8 @@ export const PHONE_PORT = 47824;
 export const PAIR_PREFIX = 'morrow://pair?';
 const KEY = /^[0-9a-f]{64}$/;
 const MODES = new Set(['sort', 'summarize', 'translate', 'draft', 'redraft', 'agent', 'ask']);
-export const MAX_PHONE_BODY = 512 * 1024;
+// The link sends Morrow's list both ways, which can be bigger than one email.
+export const MAX_PHONE_BODY = 4 * 1024 * 1024;
 
 // The text in the QR code: every address the computer can be reached at, the port, the key and
 // the computer's name. The phone tries the addresses in order.
@@ -78,12 +79,15 @@ export function cleanEmail(e = {}) {
   return out;
 }
 
-// kit: { hello(), decide(email, opts), list({ limit }) }, each async. Returns { status, body }.
+// kit: { hello(), decide(email, opts), list({ limit }), linkPull(body), linkPush(body) }, each async. Returns { status, body }.
 export function makePhone(kit) {
   return async function handle(method, path, body) {
     try {
       if (path === '/phone/hello' && method === 'GET') return { status: 200, body: await kit.hello() };
       if (path === '/phone/list' && method === 'GET') return { status: 200, body: await kit.list({ limit: 300 }) };
+      // Link: the phone and this computer share what you did in either (see link.js).
+      if (path === '/phone/link/pull' && method === 'POST' && kit.linkPull) return { status: 200, body: await kit.linkPull(body || {}, 'iPhone') };
+      if (path === '/phone/link/push' && method === 'POST' && kit.linkPush) return { status: 200, body: await kit.linkPush(body || {}, 'iPhone') };
       if (path === '/phone/decide' && method === 'POST') {
         const d = await kit.decide(cleanEmail(body?.email), cleanOpts(body?.opts));
         return { status: 200, body: d };

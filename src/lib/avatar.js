@@ -105,6 +105,9 @@ export function avatarEl(doc, { name = '', email = '', size = 32, photo = '', lo
   span.setAttribute('aria-hidden', 'true');
   span.style.cssText = `--a:${a};--b:${b};width:${size}px;height:${size}px;font-size:${Math.round(size * 0.4)}px`;
   span.textContent = initials(name, email);
+  // What the avatar shows. It adds a class to itself once its picture loads, so redraws compare
+  // this instead, and keep the drawn picture rather than load it again.
+  span.setAttribute('data-sig', [size, name, email, photo, logo].join('|'));
   if (/^https:\/\//.test(photo)) {
     const img = doc.createElement('img');
     img.alt = '';

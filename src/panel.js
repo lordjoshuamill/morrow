@@ -6,6 +6,7 @@ import { cleanText } from './lib/mime.js';
 import { hasRemoteImages, emailDocument } from './lib/emailhtml.js';
 import { avatarEl, displayName, senderDomain, isCompanySender } from './lib/avatar.js';
 import { makeLogger, catchUncaught } from './lib/log.js';
+import { morph } from './lib/morph.js';
 import { makeEl, relTime, statusOf, groupItems, boxItems, EXTRA_BOXES, emailView, answerView, STATUS_NAMES, DAY, CATEGORIES, inCategory, noticeWords } from './lib/view.js';
 import { snoozeChoices } from './lib/snooze.js';
 import { reviewQueue, reviewPosition, nextIndex, stillOpen, REVIEW_KEYS } from './lib/review.js';
@@ -126,6 +127,10 @@ function showNotice(text, button, kind = 'error') {
   const key = `${kind}\n${text}`;
   // Dismissed: stays away until something new goes wrong.
   if (ui.dismissedNotice === key) { notice.hidden = true; return; }
+  ui.noticeShown = true;
+  // Already showing: leave it be, so a redraw doesn't replay it or pop the same toast again.
+  if (!notice.hidden && notice.dataset.key === key) return;
+  notice.dataset.key = key;
   notice.hidden = false;
   notice.className = `notice ${kind || 'plain'}`;
   const words = kind === 'error' ? noticeWords(text) : { title: text, detail: '' };
@@ -281,16 +286,14 @@ function leaveIfOpen(id) {
 
 function drawStrip(state, nextRun) {
   const strip = $('#strip');
-  strip.querySelectorAll('.past,.run,.next,.now').forEach((n) => n.remove());
   const now = Date.now();
-  strip.append(el('div', { class: 'past', style: `width:${pos(now)}%` }));
-  for (const r of state.runs || []) {
-    strip.append(el('div', { class: `run${r.drafts ? ' drafted' : ''}`, style: `left:${pos(r.at)}%`, title: `${clock(r.at)}: ${r.sorted} sorted, ${r.drafts} drafts` }));
-  }
-  if (nextRun && new Date(nextRun).toDateString() === new Date().toDateString()) {
-    strip.append(el('div', { class: 'next', style: `left:${pos(nextRun)}%`, title: `Next check at ${clock(nextRun)}` }));
-  }
-  strip.append(el('div', { class: 'now', style: `left:${pos(now)}%` }));
+  morph(strip, [
+    [...strip.children].filter((n) => !n.matches('.past,.run,.next,.now')).map((n) => n.cloneNode(true)),
+    el('div', { class: 'past', style: `width:${pos(now)}%` }),
+    (state.runs || []).map((r) => el('div', { class: `run${r.drafts ? ' drafted' : ''}`, style: `left:${pos(r.at)}%`, title: `${clock(r.at)}: ${r.sorted} sorted, ${r.drafts} drafts` })),
+    nextRun && new Date(nextRun).toDateString() === new Date().toDateString() ? el('div', { class: 'next', style: `left:${pos(nextRun)}%`, title: `Next check at ${clock(nextRun)}` }) : null,
+    el('div', { class: 'now', style: `left:${pos(now)}%` }),
+  ]);
 }
 
 function headline(drafts, state, nextRun) {
@@ -354,7 +357,7 @@ function putBack(id) {
 function row(item, { newest = false } = {}) {
   const status = statusOf(item);
   const isNew = item.unsorted ? !!item.unread && !ui.opened.has(item.id) : !ui.opened.has(item.id);
-  return el('li', { class: [isNew ? 'new' : '', ui.view?.id === item.id ? 'sel' : ''].join(' ').trim() },
+  return el('li', { class: [isNew ? 'new' : '', ui.view?.id === item.id ? 'sel' : ''].join(' ').trim(), 'data-key': item.id },
     item.done || item.unsorted ? null : quickActions(item, status),
     el('button', { type: 'button', class: 'open', 'data-row': '', 'data-id': item.id, onclick: () => openEmail(item.id),
       'aria-label': `${isNew ? 'New. ' : ''}${item.from || 'Unknown sender'}: ${item.subject || '(no subject)'}. ${STATUS_NAMES[status] || ''}${item.draftId ? ', draft ready' : ''}` },
@@ -384,7 +387,7 @@ function row(item, { newest = false } = {}) {
 function waitingRow(w, now = Date.now()) {
   const days = Math.max(0, Math.floor((now - w.since) / DAY));
   const to = (w.to || '').replace(/<[^>]+>/g, '').replace(/"/g, '').split(',')[0].trim() || 'Someone';
-  return el('li', {},
+  return el('li', { 'data-key': `waiting:${w.threadId}` },
     el('a', { class: 'open', 'data-row': '', href: threadLink(w.threadId, ui.settings.account), target: '_blank', rel: 'noopener', title: 'Open in Gmail' },
       el('span', { class: 'who' }, to),
       el('span', { class: 'when num' }, days ? plural(days, 'day') : 'today'),
@@ -392,14 +395,14 @@ function waitingRow(w, now = Date.now()) {
       el('span', { class: 'item-tags' }, w.followUpDraftId ? el('span', { class: 'mark-ok' }, 'Follow-up drafted') : el('span', { class: 'muted' }, days ? `Waiting ${plural(days, 'day')} for a reply` : 'Waiting for a reply'))));
 }
 
-function list(rows, limit) {
-  const ul = el('ul', { class: 'mail' }, rows.slice(0, limit));
-  if (rows.length <= limit) return [ul];
-  const more = el('button', { class: 'quiet more', type: 'button' }, `Show ${rows.length - limit} more`);
-  more.onclick = () => {
-    ul.replaceChildren(...rows);
-    more.remove();
-  };
+// A long section shows its first rows and a Show more button. Morrow remembers which sections
+// you opened up, so the next check doesn't fold them back.
+const shownAll = new Set();
+function list(rows, limit, key = '') {
+  const all = rows.length <= limit || shownAll.has(key);
+  const ul = el('ul', { class: 'mail' }, all ? rows : rows.slice(0, limit));
+  if (all) return [ul];
+  const more = el('button', { class: 'quiet more', type: 'button', onclick: () => { shownAll.add(key); renderOverview(); } }, `Show ${rows.length - limit} more`);
   return [ul, more];
 }
 
@@ -412,8 +415,8 @@ function section(title, rows, { cls = '', limit = 6, collapsed = false } = {}) {
   const status = SECTION_STATUS[title];
   const dot = status && LIVE[status] ? liveIcon(status, colorOf(status), 'group-dot') : el('i', { class: 'group-dot', 'aria-hidden': 'true', style: status ? `background:${colorOf(status)}` : null });
   const saved = folded()[title];
-  const d = el('details', { class: `group ${cls}` },
-    el('summary', {}, el('h2', {}, dot, el('span', { class: 'group-name' }, title), count)), list(rows, limit));
+  const d = el('details', { class: `group ${cls}`, 'data-key': title },
+    el('summary', {}, el('h2', {}, dot, el('span', { class: 'group-name' }, title), count)), list(rows, limit, `${ui.tab}:${ui.cat}:${title}`));
   d.open = !(saved ?? collapsed);
   d.addEventListener('toggle', () => {
     const all = folded();
@@ -456,7 +459,7 @@ const splitEmoji = (name) => { const m = String(name).match(EMOJI_START); return
 
 function renderTabs(groups) {
   const counts = { all: groups.needs_reply.length + groups.todo.length + groups.waiting.length + groups.fyi.length + groups.promotion.length, ...Object.fromEntries(Object.entries(groups).map(([k, v]) => [k, v.length])) };
-  $('#tabs').replaceChildren(...TABS.map(([key, label]) =>
+  morph($('#tabs'), TABS.map(([key, label]) =>
     el('button', { type: 'button', role: 'tab', id: `tab-${key}`, 'aria-selected': String(ui.tab === key), 'aria-controls': 'main', tabindex: ui.tab === key ? '0' : '-1',
       class: ui.tab === key ? 'tab on' : 'tab', onclick: () => { if (ui.tab === key) return; ui.tab = key; renderOverview(); animateIn($('#main')); } },
       label, el('span', { class: 'count num' }, String(counts[key])))));
@@ -560,7 +563,7 @@ function renderOverview() {
         : EMPTY[t] || EMPTY.label;
     out.push(el('section', { class: 'empty' }, el('h2', {}, title), el('p', { class: 'muted' }, text)));
   }
-  swapIn(main, out);
+  morph(main, out);
   if (FULL) { if (ui.place === 'settings') renderSettingsRail(); else renderSidebar(allGroups, now); }
   if (focusedId) {
     const back = [...main.querySelectorAll('[data-row]')].find((n) => (n.dataset.id || n.getAttribute('href')) === focusedId);
@@ -602,7 +605,7 @@ function renderCategories(groups) {
   bar.hidden = !groups;
   if (!groups) return;
   const count = (key) => { const g = inCategory(groups, key); return g.needs_reply.length + g.todo.length + g.fyi.length + g.promotion.length; };
-  bar.replaceChildren(...CATEGORIES.map(([key, name]) => {
+  morph(bar, CATEGORIES.map(([key, name]) => {
     const on = ui.cat === key;
     const b = el('button', { type: 'button', class: `cat${on ? ' on' : ''}`, id: `cat-${key}`, role: 'tab', 'aria-selected': String(on), title: `${name} (${count(key)})`, 'aria-label': `${name}, ${count(key)}`,
       onclick: () => { if (on) return; ui.cat = key; localStorage.setItem('morrow.category', key); renderOverview(); animateIn($('#main')); $('#main').scrollTop = 0; } });
@@ -622,7 +625,8 @@ const PLAY_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.5v1
 function renderPauseButton() {
   const p = $('#pause');
   const paused = !!ui.settings.paused;
-  p.innerHTML = paused ? PLAY_ICON : PAUSE_ICON; // Morrow's own fixed icons.
+  const shape = paused ? 'play' : 'pause';
+  if (p.dataset.shape !== shape) { p.innerHTML = paused ? PLAY_ICON : PAUSE_ICON; p.dataset.shape = shape; } // Morrow's own fixed icons.
   p.title = paused ? 'Resume sorting' : 'Pause sorting';
   p.setAttribute('aria-label', p.title);
   p.setAttribute('aria-pressed', String(paused));
@@ -637,13 +641,14 @@ function renderSortButton() {
   b.disabled = running;
   b.classList.toggle('busy', running);
   if (FULL) {
-    // A quiet round button in the title bar; the words show in the line under the date.
-    b.innerHTML = REFRESH;
+    // A quiet round button in the title bar; the words show in the line under the date. The icon
+    // is drawn once, so its spin while sorting doesn't start over with every check.
+    if (!b.querySelector('svg')) b.innerHTML = REFRESH;
     b.title = running ? sortWords() : 'Sort now: check for new mail';
     b.setAttribute('aria-label', b.title);
     return;
   }
-  b.replaceChildren(running ? el('span', { class: 'spin', 'aria-hidden': 'true' }) : '', sortWords());
+  morph(b, [running ? el('span', { class: 'spin', 'aria-hidden': 'true' }) : null, sortWords()]);
 }
 
 // ---------- The email view ----------
@@ -770,31 +775,31 @@ function renderDetailMeta() {
   if (!item) return;
   const status = statusOf(item);
   if (item.unsorted) {
-    refs.meta.replaceChildren(el('span', { class: 'chip-label unsorted' }, el('i', { class: 'dot ring', 'aria-hidden': 'true' }), 'Not sorted yet'));
-    refs.tools.replaceChildren(el('span', { class: 'pop-wrap' }, el('button', { type: 'button', class: 'tb', id: 'move-btn', title: 'Move to… (m)', 'aria-label': 'Move to…', 'aria-haspopup': 'true', 'aria-expanded': 'false', onclick: (e) => { e.stopPropagation(); toggleMove(item.id); } }, tbIcon('move'))));
-    refs.actions.replaceChildren();
+    morph(refs.meta, el('span', { class: 'chip-label unsorted' }, el('i', { class: 'dot ring', 'aria-hidden': 'true' }), 'Not sorted yet'));
+    morph(refs.tools, el('span', { class: 'pop-wrap' }, el('button', { type: 'button', class: 'tb', id: 'move-btn', title: 'Move to… (m)', 'aria-label': 'Move to…', 'aria-haspopup': 'true', 'aria-expanded': 'false', onclick: (e) => { e.stopPropagation(); toggleMove(item.id); } }, tbIcon('move'))));
+    morph(refs.actions, []);
     return;
   }
-  refs.meta.replaceChildren(...[
+  morph(refs.meta, [
     chip(STATUS_NAMES[status] || 'Sorted', colorOf(status), 'status'),
     item.smartLabel ? chip(item.smartLabel, '', 'smart') : null,
     item.priority === 'urgent' ? chip('Urgent', '', 'urgent') : null,
-    el('button', { type: 'button', class: 'link', id: 'person-rule', onclick: () => personSheet(item) }, 'Rule for this sender'),
-  ].filter(Boolean));
+    el('button', { type: 'button', class: 'link', id: 'person-rule', onclick: () => personSheet(itemById(item.id) || item) }, 'Rule for this sender'),
+  ]);
   const tb = (icon, label, attrs) => el('button', { type: 'button', class: 'tb', title: label, 'aria-label': label.replace(/ \(.\)$/, ''), ...attrs }, tbIcon(icon));
-  refs.tools.replaceChildren(...[
+  morph(refs.tools, [
     tb('archive', 'Archive (e)', { onclick: () => archive(item.id) }),
     status === 'needs_reply' || status === 'todo' ? tb('done', 'Mark done (d)', { onclick: () => markDone(item.id) }) : null,
     el('span', { class: 'pop-wrap' }, tb('snooze', item.snoozedUntil ? 'Change snooze (s)' : 'Snooze (s)', { id: 'snooze-btn', 'aria-haspopup': 'true', 'aria-expanded': 'false', onclick: (e) => { e.stopPropagation(); toggleSnooze(item.id); } })),
     el('span', { class: 'pop-wrap' }, tb('move', 'Move to… (m)', { id: 'move-btn', 'aria-haspopup': 'true', 'aria-expanded': 'false', onclick: (e) => { e.stopPropagation(); toggleMove(item.id); } })),
-  ].filter(Boolean));
-  refs.actions.replaceChildren(...[
+  ]);
+  morph(refs.actions, [
     item.snoozedUntil
       ? el('div', { class: 'snooze-banner' },
         el('span', {}, `Snoozed until ${wakeWords(item.snoozedUntil).replace(/^Today, /, 'today at ')}. It comes back to your inbox, unread.`),
         el('button', { type: 'button', class: 'small', onclick: () => unsnoozeItem(item.id) }, 'Unsnooze'))
       : null,
-  ].filter(Boolean));
+  ]);
 }
 
 // The Move menu: one status for the email, with a tick on the one it has now.
@@ -1236,24 +1241,24 @@ function renderReview() {
     el('button', { type: 'button', class: 'icon-btn', id: 'rv-close', title: 'Leave (Esc)', 'aria-label': 'Leave review', onclick: endReview }, '×'));
   const bar = el('div', { class: 'rv-bar', 'aria-hidden': 'true' }, el('i', { style: `width:${rv.queue.length ? Math.round((Math.min(rv.i, rv.queue.length) / rv.queue.length) * 100) : 100}%` }));
   if (rv.help) {
-    box.replaceChildren(head, bar, el('div', { class: 'rv-help' },
+    morph(box, [head, bar, el('div', { class: 'rv-help' },
       el('p', { class: 'muted small' }, 'Keys work anywhere in Review, except while you type in the draft. There, Ctrl and Enter keeps the draft and moves on, and Esc stops typing.'),
-      el('dl', {}, REVIEW_KEYS.map(([k, words]) => [el('dt', {}, el('kbd', {}, k)), el('dd', {}, words)]))));
+      el('dl', {}, REVIEW_KEYS.map(([k, words]) => [el('dt', {}, el('kbd', {}, k)), el('dd', {}, words)])))]);
     return;
   }
   if (!item) {
     const handled = [...rv.handled.values()];
     const n = (what) => handled.filter((h) => h === what).length;
     const parts = [n('done') && `${n('done')} done`, n('archived') && `${n('archived')} archived`, n('snoozed') && `${n('snoozed')} snoozed`, n('moved') && `${n('moved')} moved`].filter(Boolean);
-    box.replaceChildren(head, bar, el('div', { class: 'rv-end' },
+    morph(box, [head, bar, el('div', { class: 'rv-end' },
       el('img', { class: 'app-mark', src: 'icons/icon128.png', width: '56', height: '56', alt: '' }),
       el('h3', {}, rv.queue.length ? 'You’re all caught up' : 'Nothing needs you'),
       el('p', { class: 'muted' }, rv.queue.length ? (parts.length ? `${parts.join(', ')}. Nice work.` : 'You went through everything.') : 'No replies or to-dos are waiting. New ones show up here after the next check.'),
       el('div', { class: 'rv-end-actions' },
         rv.undo.length ? el('button', { type: 'button', id: 'rv-end-undo', onclick: rvUndo }, 'Undo last') : null,
         rv.queue.length ? el('button', { type: 'button', id: 'rv-again', onclick: () => rvGo(nextIndex(rv.queue, 0, 1, itemById, rv.handled)) }, 'Go through again') : null,
-        el('button', { type: 'button', class: 'primary', id: 'rv-finish', onclick: endReview }, 'Close'))));
-    box.querySelector('#rv-finish').focus({ preventScroll: true });
+        el('button', { type: 'button', class: 'primary', id: 'rv-finish', onclick: endReview }, 'Close')))]);
+    if (!box.contains(document.activeElement)) box.querySelector('#rv-finish').focus({ preventScroll: true });
     return;
   }
   const handled = rv.handled.get(item.id);
@@ -1272,7 +1277,7 @@ function renderReview() {
     item.summary ? el('p', { class: 'rv-summary' }, item.summary) : null,
     el('div', { class: `rv-main${rv.showEmail ? ' with-email' : ''}` }, rvEmailPart(item), rvDraftPart(item)));
   const upNext = rv.queue.slice(rv.i + 1).map(itemById).filter((i) => i && (rv.handled.has(i.id) ? false : stillOpen(i))).slice(0, 3);
-  swapIn(box, [head, bar,
+  morph(box, [head, bar,
     el('div', { class: 'rv-scroll' }, card,
       upNext.length ? el('section', { class: 'rv-next', 'aria-label': 'Up next' },
         el('p', { class: 'eyebrow' }, 'Up next'),
@@ -1771,7 +1776,7 @@ function renderUpNext() {
   const rows = rowsInList().filter((n) => n.dataset.id && itemById(n.dataset.id));
   const at = rows.findIndex((n) => n.dataset.id === ui.view.id);
   const next = at >= 0 ? itemById(rows[at + 1]?.dataset.id) : null;
-  swapIn(refs.next, [next
+  morph(refs.next, [next
     ? el('button', { type: 'button', class: 'up-next', id: 'up-next', onclick: () => { stashEdit(); openEmail(next.id); } },
       el('span', { class: 'eyebrow' }, 'Up next'),
       avatarEl(document, { name: next.from || next.fromEmail, email: next.fromEmail, size: 28, photo: photoFor(next), logo: logoFor(next) }),
@@ -1784,6 +1789,12 @@ function renderDraft() {
   const v = ui.view;
   const item = itemById(v.id);
   if (!item) return;
+  // Checks redraw the page often while Morrow sorts. When nothing the reply window shows has
+  // changed, leave it alone, so its buttons don't flicker and nothing you typed is lost.
+  const drawn = JSON.stringify([v.id, item.from, item.draftId, item.draftText, v.busy, ui.edits.get(v.id) ?? null, !!ui.composeOpen, !!ui.composeBig, appOn(ui.settings, 'calendar')]);
+  if (refs.draft.drawn === drawn && refs.draft.childElementCount) return updateSaveState();
+  refs.draft.drawn = drawn;
+  const asked = $('#ask-morrow')?.value || '';
   const busy = !!v.busy;
   const hasDraft = !!(item.draftId || item.draftText);
   const saveState = el('span', { class: `save-state ${v.saveState}`, id: 'save-state', 'aria-live': 'polite' }, saveLabel(v.busy === 'redraft' || v.busy === 'draft' ? 'writing' : v.saveState));
@@ -1825,6 +1836,7 @@ function renderDraft() {
   }
   kids.push(askMorrowBox(item, busy));
   refs.draft.replaceChildren(...kids);
+  if (asked && $('#ask-morrow')) $('#ask-morrow').value = asked;
   updateSaveState();
 }
 
@@ -2089,30 +2101,15 @@ async function saveDraft() {
 
 // ---------- Ask about your inbox ----------
 
-// In the full view Ask lives in a floating window, like Ask Linear: a small button in the corner
-// opens it over the reader, so the list keeps its full height. The side panel keeps its bar.
-const ASK_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.5 13.9 9l5.6 1.9-5.6 1.9L12 18.5l-1.9-5.7L4.5 10.9 10.1 9z"/><path d="M19 3v3M17.5 4.5h3"/></svg>';
+// In the full view Ask sits at the foot of the list, done Linear's way: a card with what you type
+// on top and a quiet toolbar under it. Answers show above it in the list column, so nothing floats
+// over the reader or the reply window. The side panel keeps its bar.
+// Dawn, Morrow's AI mark: a small sun rising over a line, like the logo.
+const DAWN_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 17.5h17"/><path d="M7 17.5a5 5 0 0 1 10 0"/><path d="M12 5.5V8M6.2 8.6l1.6 1.6M17.8 8.6l-1.6 1.6"/></svg>';
 const SEND_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6"/></svg>';
-const WIN_ICONS = {
-  min: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 12h12"/></svg>',
-  big: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4h6v6M10 20H4v-6M20 4l-7 7M4 20l7-7"/></svg>',
-  small: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 10h-6V4M4 14h6v6M14 10l7-7M10 14l-7 7"/></svg>',
-  close: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>',
-};
 const svgIn = (node, markup) => { node.innerHTML = markup; return node; }; // Morrow's own fixed icons.
-function buildAskWindow() {
-  const winBtn = (key, label, onclick) => svgIn(el('button', { type: 'button', class: 'win-btn', id: `ask-${key}`, title: label, 'aria-label': label, onclick }), WIN_ICONS[key]);
-  const win = el('section', { class: 'ask-win', id: 'ask-win', role: 'dialog', 'aria-label': 'Ask Morrow', hidden: true },
-    el('header', { class: 'ask-head' },
-      svgIn(el('span', { class: 'ask-head-ic', 'aria-hidden': 'true' }), ASK_ICON),
-      el('span', { class: 'ask-title', id: 'ask-title' }, 'Ask Morrow'),
-      winBtn('big', 'Make bigger', () => setAsk(ui.ask === 'big' ? 'open' : 'big')),
-      winBtn('close', 'Close (Esc)', () => setAsk('closed'))),
-    $('#chat'));
-  const launch = el('button', { type: 'button', class: 'ask-launch', id: 'ask-launch', hidden: true, title: 'Ask Morrow (a)', onclick: () => setAsk(ui.ask === 'open' || ui.ask === 'big' ? 'closed' : 'open') },
-    svgIn(el('span', { class: 'ask-launch-ic', 'aria-hidden': 'true' }), ASK_ICON), el('span', {}, 'Ask Morrow'), el('kbd', { 'aria-hidden': 'true' }, 'A'));
-  document.body.append(win, launch);
-  $('#chat-suggest').before(el('div', { class: 'ask-empty' }, el('b', {}, 'Ask about your inbox'), el('p', {}, 'Ask a question or tell Morrow what to do. Type @ to bring in a person, an email, a label, a file or your free times.')));
+function buildAskComposer() {
+  $('#overview').append($('#chat'));
   // The composer: what you type on top, a quiet toolbar under it, and a round send button.
   const go = $('#ask-go');
   go.setAttribute('aria-label', 'Ask');
@@ -2120,24 +2117,22 @@ function buildAskWindow() {
   svgIn(go, SEND_ICON);
   const at = el('button', { type: 'button', class: 'ask-at', id: 'ask-at', title: 'Tag a person, email, label, file or free times', 'aria-label': 'Tag something with @',
     onclick: () => { const i = $('#ask-input'); i.focus(); i.setRangeText(i.value && !/\s$/.test(i.value.slice(0, i.selectionStart)) ? ' @' : '@', i.selectionStart, i.selectionEnd, 'end'); i.dispatchEvent(new Event('input', { bubbles: true })); } }, '@');
-  $('#ask-form').append(el('div', { class: 'ask-tools' }, at, el('span', { class: 'ask-hint muted small' }, 'Enter to ask'), go));
+  $('#ask-form').append(el('div', { class: 'ask-tools' }, el('span', { class: 'ask-label' }, svgIn(el('span', { class: 'ask-label-ic', 'aria-hidden': 'true' }), DAWN_ICON), 'Ask Morrow'), at, el('span', { class: 'ask-hint muted small' }, 'Enter to ask'), go));
   $('#ask-input').placeholder = 'Ask or tell Morrow…';
-  $('#ask-input').addEventListener('input', () => go.classList.toggle('ready', !!$('#ask-input').value.trim() || ui.askTokens?.length > 0));
+  const typed = () => {
+    const has = !!$('#ask-input').value.trim() || ui.askTokens?.length > 0;
+    go.classList.toggle('ready', has);
+    // Suggestions show only while the box is empty and in use, so the list stays calm.
+    $('#chat').classList.toggle('typed', has);
+  };
+  $('#ask-input').addEventListener('input', typed);
+  $('#ask-form').addEventListener('submit', () => setTimeout(typed));
 }
-function setAsk(state) {
-  if (!FULL) { $('#ask-input').focus(); return; }
-  ui.ask = state;
-  const win = $('#ask-win');
-  win.hidden = state === 'closed';
-  win.classList.toggle('big', state === 'big');
-  $('#ask-launch').classList.toggle('on', state === 'open' || state === 'big');
-  $('#ask-launch').setAttribute('aria-expanded', String(state === 'open' || state === 'big'));
-  const big = $('#ask-big');
-  svgIn(big, state === 'big' ? WIN_ICONS.small : WIN_ICONS.big);
-  big.title = state === 'big' ? 'Make smaller' : 'Make bigger';
-  big.setAttribute('aria-label', big.title);
-  if (state === 'open' || state === 'big') { renderChat(); $('#ask-input').focus(); }
-  else if (win.contains(document.activeElement)) $('#ask-launch').focus();
+// The a key, and the r key on the list, go to the Ask box. On a narrow window the open email
+// covers the list, so it steps back to the list first.
+function focusAsk() {
+  if (FULL && ui.view && !$('#ask-input').offsetParent) { stashEdit(); back(); }
+  $('#ask-input').focus();
 }
 
 function renderChat() {
@@ -2164,11 +2159,6 @@ function renderChat() {
   log.hidden = !ui.chat.length;
   $('#chat-suggest').replaceChildren(...(ui.chat.length ? [] : SUGGEST.map((q) => el('button', { type: 'button', class: 'chip', onclick: () => askInbox(q) }, q))));
   log.scrollTop = atEnd || grew ? log.scrollHeight : keepTop;
-  if (FULL && $('#ask-title')) {
-    $('#ask-title').textContent = ui.chat[0]?.q ? ui.chat[0].q : 'Ask Morrow';
-    // A dot on the button says a conversation is waiting behind it.
-    $('#ask-launch').classList.toggle('has-chat', ui.chat.length > 0);
-  }
 }
 
 // While Ask works: what it is doing now, and how many steps it has taken.
@@ -2277,7 +2267,6 @@ async function runAskAction(turn, undo) {
 }
 
 async function askInbox(question) {
-  if (FULL && ui.ask !== 'open' && ui.ask !== 'big') setAsk('open');
   const tokens = ui.askTokens;
   const q = String(question || '').trim() || (tokens.length ? 'Tell me about these.' : '');
   if (!q || ui.chat.some((t) => t.pending)) return;
@@ -2353,13 +2342,13 @@ function renderPage() {
   const nextRun = settings.paused ? 0 : ui.status?.nextRun || 0;
   $('#date').textContent = new Date().toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long' });
   drawAvatar();
-  $('#notice').hidden = true;
+  ui.noticeShown = false;
 
   if (!ready()) {
+    $('#notice').hidden = true;
     $('#line').textContent = 'Not set up yet.';
     $('#tools').hidden = true;
     $('#chat').hidden = true;
-    if (FULL) { $('#ask-launch').hidden = true; $('#ask-win').hidden = true; }
     $('#main').replaceChildren($('#setup').content.cloneNode(true));
     $('#main').querySelector('[data-open-settings]').onclick = () => { closeSettings(); openWelcome('welcome'); };
     drawStrip({}, 0);
@@ -2367,7 +2356,6 @@ function renderPage() {
   }
   $('#tools').hidden = false;
   $('#chat').hidden = false;
-  if (FULL) { $('#ask-launch').hidden = false; if (!ui.ask) setAsk('closed'); }
 
   if (state.needsAuth) showNotice('Gmail needs you to sign in again.', el('button', { onclick: () => openSettings('connect') }, 'Reconnect Gmail'));
   else if (/slow down/i.test(state.lastError || '')) showNotice(state.lastError, null, 'info');
@@ -2376,6 +2364,7 @@ function renderPage() {
   else if (settings.provider === 'ollama' && isSmallModel(settings.ollamaModel)) {
     showNotice(`${settings.ollamaModel} is a very small model, so labels and drafts will be rough. Pick a bigger one, such as qwen2.5:3b, in Settings.`, el('button', { onclick: () => openSettings('ai') }, 'Open settings'), '');
   }
+  if (!ui.noticeShown) $('#notice').hidden = true;
   const drafts = groupItems({ ...state, items: items() }).needs_reply.filter((i) => i.draftId).length;
   $('#line').textContent = FULL && (ui.sorting || ui.status.running) ? `${sortWords()}…` : headline(drafts, state, nextRun);
   drawStrip(state, nextRun);
@@ -2412,10 +2401,10 @@ document.addEventListener('keydown', (e) => {
       closePop();
       return $('#snooze-btn')?.focus();
     }
-    // Esc in Ask Morrow closes the window; what you asked stays for when you open it again.
-    if (FULL && t.closest?.('#ask-win')) {
+    // Esc in the Ask box leaves it; the conversation stays above it, and the email stays open.
+    if (FULL && t.closest?.('#chat')) {
       e.preventDefault();
-      return setAsk('closed');
+      return t.blur();
     }
     // Esc in the reply window makes it small first, and keeps what you typed.
     if (ui.view && ui.composeOpen && t.closest?.('#compose')) {
@@ -2473,7 +2462,7 @@ document.addEventListener('keydown', (e) => {
       else $('#ask-morrow')?.focus();
     } else if (e.key === 'a' && FULL) {
       e.preventDefault();
-      setAsk('open');
+      focusAsk();
     }
     return;
   }
@@ -2498,8 +2487,7 @@ document.addEventListener('keydown', (e) => {
     }
   } else if (e.key === 'r' || e.key === 'a') {
     e.preventDefault();
-    if (FULL) setAsk('open');
-    else $('#ask-input').focus();
+    focusAsk();
   } else if (e.key === 'v') {
     e.preventDefault();
     startReview();
@@ -2620,12 +2608,13 @@ function renderSidebar(groups, now) {
     const head = el('button', { type: 'button', class: 'mb-head', 'aria-expanded': String(!closed), onclick: () => {
       closedSections.has(id) ? closedSections.delete(id) : closedSections.add(id);
       localStorage.setItem('morrow.closedSections', JSON.stringify([...closedSections]));
-      renderSidebar(groups, now);
+      // Drawn from the newest mail, since this button can outlive the redraw that made it.
+      renderOverview();
     } }, title, el('span', { class: 'mb-chev', 'aria-hidden': 'true' }));
-    return el('section', { class: `mb-section${closed ? ' closed' : ''}` }, head, el('div', { class: 'mb-rows' }, rows));
+    return el('section', { class: `mb-section${closed ? ' closed' : ''}`, 'data-key': id }, head, el('div', { class: 'mb-rows' }, rows));
   };
   const smart = (ui.settings.smartLabels || []).filter((l) => l.name);
-  $('#sidebar').replaceChildren(...[
+  morph($('#sidebar'), [
     block('mailboxes', 'Mailboxes', [...(manyAccounts() ? [row('everyone', 'var(--accent)')] : []), row('all'), row('needs_reply', statusColor('needs_reply')), row('todo', statusColor('todo')), row('waiting', statusColor('waiting')), row('fyi', statusColor('fyi')), row('promotion', statusColor('promotion'))]),
     block('morrow', 'Morrow', [row('today', 'var(--orange)'), row('drafts'), row('urgent', 'var(--red)'), row('snoozed', 'var(--indigo)'), row('newsletters'),
       ui.settings.meetingBriefs !== false && appOn(ui.settings, 'calendar') ? row('meetings', 'var(--indigo)') : null,
@@ -2646,7 +2635,7 @@ function renderSidebar(groups, now) {
             : t === 'everyone' ? everyoneCount(now)
         : groups[t] ? groups[t].length : boxItems(all, t, { now, query: ui.query }).length;
   const what = t === 'today' ? `${shown} need${shown === 1 ? 's' : ''} you` : t === 'newsletters' ? plural(shown, 'sender') : plural(shown, 'email');
-  $('#list-head').replaceChildren(el('h2', {}, boxName(ui.tab)), el('p', { class: 'muted small num' }, ui.query && t !== 'today' ? `${shown} matching “${ui.query}”` : what));
+  morph($('#list-head'), [el('h2', {}, boxName(ui.tab)), el('p', { class: 'muted small num' }, ui.query && t !== 'today' ? `${shown} matching “${ui.query}”` : what)]);
 }
 
 // Up and down move through the sidebar, as in Mail.
@@ -2671,38 +2660,10 @@ function drawAvatar() {
   const { settings } = ui;
   const name = displayName(settings);
   const b = $('#settings');
-  if (settings.account) swapIn(b, [avatarEl(document, { name, email: settings.account, size: FULL ? 28 : 30, photo: settings.profile?.photo })]);
+  if (settings.account) morph(b, [avatarEl(document, { name, email: settings.account, size: FULL ? 28 : 30, photo: settings.profile?.photo })]);
   else b.innerHTML = GEAR;
   b.classList.toggle('has-avatar', !!settings.account);
   b.title = settings.account ? `${name || settings.account}: Settings` : 'Settings';
-}
-
-// Redraws part of the page without a flash. Background checks redraw often while Morrow sorts,
-// so any row or picture that would look exactly the same keeps its old node: pictures stay
-// painted instead of loading again, and nothing blinks. Only what changed is new.
-const KEEP = 'li, .avatar';
-function swapIn(parent, kids) {
-  const old = new Map();
-  for (const n of parent.querySelectorAll(KEEP)) {
-    const k = n.outerHTML;
-    if (!old.has(k)) old.set(k, []);
-    old.get(k).push(n);
-  }
-  const frag = document.createDocumentFragment();
-  frag.append(...kids.flat(Infinity).filter((k) => k != null && k !== false));
-  if (old.size) {
-    const kept = [];
-    for (const n of [...frag.querySelectorAll(KEEP)]) {
-      if (!frag.contains(n)) continue; // Inside a row that was already kept.
-      const list = old.get(n.outerHTML);
-      const o = list?.find((c) => !kept.some((k) => k.contains(c)));
-      if (!o) continue;
-      list.splice(list.indexOf(o), 1);
-      kept.push(o);
-      n.replaceWith(o);
-    }
-  }
-  parent.replaceChildren(frag);
 }
 
 // Replays a short entrance on a part of the page, for changes the person asked for.
@@ -2808,7 +2769,7 @@ function closeSettings() {
 function renderSettingsRail() {
   const { settings } = ui;
   const name = displayName(settings);
-  swapIn($('#sidebar'), [
+  morph($('#sidebar'), [
     el('button', { type: 'button', class: 'mb set-back', onclick: closeSettings }, BACK_ICON(), el('span', { class: 'mb-name' }, 'Back to mail')),
     el('button', { type: 'button', class: `set-account${ui.settingsSection === 'connect' ? ' on' : ''}`, onclick: () => goSection('connect') },
       avatarEl(document, { name, email: settings.account, size: 36, photo: settings.profile?.photo }),
@@ -2820,7 +2781,8 @@ function renderSettingsRail() {
           el('button', { type: 'button', class: `mb${ui.settingsSection === id ? ' on' : ''}`, 'aria-current': ui.settingsSection === id ? 'true' : undefined, onclick: () => goSection(id) },
             sectionIcon(color, paths), el('span', { class: 'mb-name' }, label))))) : null;
     })]);
-  $('#list-head')?.replaceChildren();
+  const head = $('#list-head');
+  if (head) morph(head, []);
 }
 
 const BACK_ICON = () => {
@@ -2948,7 +2910,7 @@ function layoutFull() {
   bindUpdateCard();
   $('#tools').before(el('header', { id: 'list-head', class: 'list-head' }));
   $('#tools .search').after(el('div', { class: 'cats', id: 'cats', role: 'tablist', 'aria-label': 'Categories', hidden: true }));
-  buildAskWindow();
+  buildAskComposer();
   const reader = el('section', { class: 'reader', 'aria-label': 'Reading pane' },
     el('div', { class: 'reader-empty', id: 'reader-empty' },
       el('img', { class: 'app-mark', src: 'icons/icon128.png', width: '56', height: '56', alt: '' }),
