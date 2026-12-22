@@ -1,6 +1,8 @@
 // Building blocks for the side panel that don't need Chrome, so they can be tested.
 // Email text is untrusted: it only ever reaches the page as text nodes, never as HTML.
 
+import { markListens } from './morph.js';
+
 // el('div', { class: 'x', onclick }, 'text', child) with any document. Strings become text nodes.
 export function makeEl(doc) {
   return function el(tag, attrs = {}, ...kids) {
@@ -10,7 +12,7 @@ export function makeEl(doc) {
       if (k === 'class') n.className = v;
       else if (k === 'style') n.style.cssText = v;
       else if (k === 'text') n.textContent = v;
-      else if (k.startsWith('on')) n.addEventListener(k.slice(2), v);
+      else if (k.startsWith('on')) { n.addEventListener(k.slice(2), v); markListens(n); }
       else n.setAttribute(k, v === true ? '' : v);
     }
     for (const k of kids.flat(Infinity)) if (k != null && k !== false) n.append(typeof k === 'string' || typeof k === 'number' ? String(k) : k);

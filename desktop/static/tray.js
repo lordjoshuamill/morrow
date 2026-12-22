@@ -35,10 +35,17 @@ async function render() {
   $('#line').textContent = !settings.account ? 'Connect Gmail to start'
     : settings.paused ? 'Sorting is paused'
     : `${next.length} need you${checked ? ` · checked ${checked}` : ''}`;
-  $('#list').replaceChildren(...next.slice(0, 4).map((i) => el('button', { type: 'button', class: 'row', onclick: () => morrowDesktop.open(`#open=${encodeURIComponent(i.id)}`) },
+  const rows = next.slice(0, 4).map((i) => el('button', { type: 'button', class: 'row', 'data-id': i.id, onclick: () => morrowDesktop.open(`#open=${encodeURIComponent(i.id)}`) },
     el('span', { class: 'av', style: `background:${colorOf(i.fromEmail || i.from)}`, 'aria-hidden': 'true' }, initials(i.from)),
     el('span', { class: 'who' }, el('b', {}, i.from || i.fromEmail || 'Unknown'), el('small', {}, i.subject || '(no subject)')),
-    tag(i))));
+    tag(i)));
+  // Storage changes with every email sorted. Redraw the rows only when they look different, so
+  // the one under the pointer doesn't flicker.
+  const drawn = rows.map((r) => r.outerHTML).join('');
+  if ($('#list').dataset.drawn !== drawn) {
+    $('#list').replaceChildren(...rows);
+    $('#list').dataset.drawn = drawn;
+  }
   $('#listLabel').hidden = !next.length;
   $('#empty').hidden = !!next.length || !settings.account;
   $('#review').disabled = !next.length;
@@ -46,7 +53,8 @@ async function render() {
   p.setAttribute('aria-pressed', String(!!settings.paused));
   p.title = settings.paused ? 'Resume sorting' : 'Pause sorting';
   p.setAttribute('aria-label', p.title);
-  p.innerHTML = settings.paused ? PLAY : PAUSE;
+  const shape = settings.paused ? 'play' : 'pause';
+  if (p.dataset.shape !== shape) { p.innerHTML = settings.paused ? PLAY : PAUSE; p.dataset.shape = shape; }
   $('#sortNow').disabled = !settings.account || !!settings.paused;
 }
 const PAUSE = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6v12M15 6v12"/></svg>';
