@@ -117,6 +117,8 @@ export const DEFAULTS = {
   granolaKey: '',
   // Other AI apps (MCP) on this computer, Morrow for Windows only: read mail and save drafts.
   mcp: { on: false, key: '' },
+  // Phone link, Morrow for Windows only: Morrow for iPhone uses this computer's AI and list.
+  phone: { on: false, key: '' },
   // With several Gmail accounts, keep sorting all of them, not only the open one.
   sortAllAccounts: true,
 };
@@ -196,6 +198,7 @@ export function withDefaults(saved = {}) {
     granolaKey: typeof s.granolaKey === 'string' ? s.granolaKey.trim().slice(0, 200) : '',
     sortAllAccounts: s.sortAllAccounts !== false,
     mcp: { on: !!s.mcp?.on, key: /^[0-9a-f]{64}$/.test(s.mcp?.key || '') ? s.mcp.key : '' },
+    phone: { on: !!s.phone?.on, key: /^[0-9a-f]{64}$/.test(s.phone?.key || '') ? s.phone.key : '' },
     myLanguage: typeof s.myLanguage === 'string' ? s.myLanguage.trim().slice(0, 40) : '',
     setupHidden: !!s.setupHidden,
     imageSenders: Array.isArray(s.imageSenders) ? [...new Set(s.imageSenders.filter((x) => typeof x === 'string' && x.includes('@')).map((x) => x.trim().toLowerCase()))].slice(-300) : [],

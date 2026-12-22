@@ -9,7 +9,8 @@
   },
   "devDependencies": {
     "electron": "^45.7.0",
-    "electron-builder": "^26.18.0"
+    "electron-builder": "^26.18.0",
+    "qrcode": "^1.5.4"
   },
   "dependencies": {
     "electron-updater": "^6.8.11"
