@@ -56,24 +56,18 @@ jobs:
           xcrun simctl install "$DEV" "$APP"
           BUNDLE=$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$APP/Info.plist")
           mkdir -p store/raw
-          # The app opens the inbox, then an email at 12 s, Ask at 23 s, Settings at 33 s and Drafts at 43 s.
-          tour() {
+          # Each launch of the screenshot build opens the next screen: inbox, email, Ask, Settings, Drafts.
+          shot() {
             xcrun simctl terminate "$DEV" "$BUNDLE" 2>/dev/null || true
-            xcrun simctl ui "$DEV" appearance "$1"
-            sleep 2
+            sleep 1
             xcrun simctl launch "$DEV" "$BUNDLE"
-            sleep 8;  xcrun simctl io "$DEV" screenshot "store/raw/1-inbox-$1.png"
-            sleep 9;  xcrun simctl io "$DEV" screenshot "store/raw/2-email-$1.png"
-            sleep 11; xcrun simctl io "$DEV" screenshot "store/raw/3-ask-$1.png"
-            sleep 10; xcrun simctl io "$DEV" screenshot "store/raw/5-settings-$1.png"
-            sleep 10; xcrun simctl io "$DEV" screenshot "store/raw/6-drafts-$1.png"
+            sleep 10
+            xcrun simctl io "$DEV" screenshot "store/raw/$1"
           }
-          tour light
-          tour dark
-          mv store/raw/1-inbox-dark.png store/raw/4-inbox-dark.png
-          mv store/raw/2-email-light.png store/raw/2-email.png
-          mv store/raw/3-ask-light.png store/raw/3-ask.png
-          mv store/raw/5-settings-light.png store/raw/5-settings.png
+          xcrun simctl ui "$DEV" appearance light
+          shot 1-inbox-light.png; shot 2-email.png; shot 3-ask.png; shot 5-settings.png; shot 6-drafts.png
+          xcrun simctl ui "$DEV" appearance dark
+          shot 4-inbox-dark.png; shot 2-email-dark.png; shot 3-ask-dark.png; shot 5-settings-dark.png; shot 6-drafts-dark.png
           sips -g pixelWidth -g pixelHeight store/raw/1-inbox-light.png
       - name: Frame them for the App Store
         working-directory: mobile
@@ -89,6 +83,7 @@ jobs:
         run: |
           git config user.name "L. Joshua Mill"
           git config user.email "${{ github.actor_id }}+${{ github.actor }}@users.noreply.github.com"
+          git rm -rq --cached mobile/store/raw mobile/store/app-store 2>/dev/null || true
           git add mobile/store
           git diff --cached --quiet && exit 0
           git commit -m "iPhone App Store screenshots from the Simulator"
