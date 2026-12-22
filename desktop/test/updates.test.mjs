@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
-import { makeUpdates, trayItems } from '../src/updates.js';
+import { makeUpdates, autoCheck, trayItems } from '../src/updates.js';
 
 function fakeUpdater({ found = null, fail = false, failDownload = false } = {}) {
   const u = new EventEmitter();
@@ -86,4 +86,89 @@ test('a build that is not installed never checks', async () => {
   const up = makeUpdates({ updater: u, packaged: false });
   assert.equal((await up.check()).status, 'dev');
   assert.equal(calls, 0);
+});
+
+test('a look in the background is quiet, finds an update and tells you once', async () => {
+  const seen = [];
+  const notes = [];
+  const u = fakeUpdater({ found: '0.28.0' });
+  const up = makeUpdates({ updater: u, current: '0.27.0', broadcast: (s) => seen.push(s.status), notify: (n) => notes.push(n.title) });
+  let s = await up.poke(0);
+  assert.equal(s.status, 'available');
+  assert.ok(!seen.includes('checking'));
+  assert.deepEqual(notes, ['Morrow 0.28.0 is available']);
+  // It keeps looking while the update waits for Download, but says nothing new for the same one.
+  await up.poke(0);
+  assert.equal(notes.length, 1);
+});
+
+test('a newer release than the one waiting replaces it', async () => {
+  const notes = [];
+  const u = fakeUpdater({ found: '0.28.0' });
+  const up = makeUpdates({ updater: u, notify: (n) => notes.push(n.title) });
+  await up.poke(0);
+  u.checkForUpdates = async () => { u.emit('checking-for-update'); u.emit('update-available', { version: '0.29.0' }); };
+  const s = await up.poke(0);
+  assert.equal(s.version, '0.29.0');
+  assert.deepEqual(notes, ['Morrow 0.28.0 is available', 'Morrow 0.29.0 is available']);
+});
+
+test('offline in the background shows no error, and a pressed check still does', async () => {
+  const seen = [];
+  const up = makeUpdates({ updater: fakeUpdater({ fail: true }), broadcast: (s) => seen.push(s.status) });
+  const s = await up.poke(0);
+  assert.equal(s.status, 'idle');
+  assert.deepEqual(seen, []);
+  assert.equal(up.lookFailed(), true);
+  const m = await up.check();
+  assert.equal(m.status, 'error');
+});
+
+test('poke skips a look made a moment ago, and nothing looks while it downloads', async () => {
+  let t = 1000;
+  let looks = 0;
+  const u = fakeUpdater();
+  const orig = u.checkForUpdates;
+  u.checkForUpdates = async () => { looks += 1; return orig(); };
+  const up = makeUpdates({ updater: u, now: () => t });
+  await up.poke();
+  await up.poke();
+  assert.equal(looks, 1);
+  t += 11 * 60 * 1000;
+  await up.poke();
+  assert.equal(looks, 2);
+});
+
+test('the schedule looks soon after opening, every 30 minutes, and sooner after a failed look', async () => {
+  let t = 0;
+  let first;
+  let tick;
+  const pokes = [];
+  let failed = false;
+  let last = 0;
+  const up = { poke: (gap) => { pokes.push(gap); last = t; return Promise.resolve(); }, lastLook: () => last, lookFailed: () => failed };
+  autoCheck(up, { now: () => t, setTimeout: (f) => { first = f; }, setInterval: (f) => { tick = f; } });
+  t = 15 * 1000; first();
+  assert.equal(pokes.length, 1);
+  t += 10 * 60 * 1000; tick();
+  assert.equal(pokes.length, 1);
+  t += 21 * 60 * 1000; tick();
+  assert.equal(pokes.length, 2);
+  failed = true;
+  t += 6 * 60 * 1000; tick();
+  assert.equal(pokes.length, 3);
+  // A PC that slept for hours looks on the first tick after it wakes.
+  failed = false;
+  t += 5 * 3600 * 1000; tick();
+  assert.equal(pokes.length, 4);
+});
+
+test('pressing Check during a quiet look shows a check of its own', async () => {
+  const seen = [];
+  const up = makeUpdates({ updater: fakeUpdater(), broadcast: (s) => seen.push(s.status) });
+  const bg = up.poke(0);
+  const s = await up.check();
+  await bg;
+  assert.equal(s.status, 'latest');
+  assert.ok(seen.includes('checking'));
 });

@@ -16,7 +16,7 @@ export function updateText(s = {}) {
       return s.error === 'download'
         ? { title: `Couldn't download Morrow ${s.version}`.replace(/ $/, ''), detail: 'Check your connection and try again, or get it from GitHub.', action: 'download', label: 'Try Again', alt: 'releases', altLabel: 'Open GitHub', found: !!s.version }
         : { title: "Couldn't check for updates", detail: 'Check your connection and try again, or get the newest version from GitHub.', action: 'check', label: 'Try Again', alt: 'releases', altLabel: 'Open GitHub' };
-    default: return { title: cur, detail: 'Morrow looks for updates every few hours.', action: 'check', label: 'Check for Updates' };
+    default: return { title: cur, detail: 'Morrow looks for updates on its own and tells you when one is out.', action: 'check', label: 'Check for Updates' };
   }
 }
 
