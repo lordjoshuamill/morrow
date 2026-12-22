@@ -1,6 +1,6 @@
 // Morrow for Windows: the extension's worker and pages in a desktop app that lives in the tray,
 // so Morrow keeps sorting with Chrome closed. Closing the window hides it; Quit is in the tray menu.
-import { app, BrowserWindow, Tray, Menu, ipcMain, protocol, net, shell, Notification, safeStorage, screen, dialog, nativeTheme } from 'electron';
+import { app, BrowserWindow, Tray, Menu, ipcMain, protocol, net, shell, Notification, safeStorage, screen, dialog, nativeTheme, powerMonitor } from 'electron';
 import path from 'node:path';
 import fs from 'node:fs';
 import { pathToFileURL, fileURLToPath } from 'node:url';
@@ -8,7 +8,7 @@ import { makeChrome, deliver } from './chrome-main.js';
 import { makeAuth, readClientFile } from './oauth.js';
 import { offscreen } from './offscreen.js';
 import electronUpdater from 'electron-updater';
-import { makeUpdates, trayItems, RELEASES_URL, fakeUpdater } from './updates.js';
+import { makeUpdates, autoCheck, trayItems, RELEASES_URL, fakeUpdater } from './updates.js';
 import { makeOllamaSetup } from './ollama-setup.js';
 const { autoUpdater } = electronUpdater;
 
@@ -89,7 +89,7 @@ const updates = makeUpdates({
   packaged: app.isPackaged || !!FAKE_UPDATE,
   current: app.getVersion(),
   notify: (n) => desktop.notify('morrow-update', n, () => openApp('#settings/updates')),
-  broadcast: (s) => toFrames('morrow:update', s),
+  broadcast: (s) => { toFrames('morrow:update', s); refreshTray(); },
 });
 autoUpdater.logger = { info: () => {}, warn: (m) => console.warn(String(m)), error: (m) => console.warn(String(m)), debug: () => {} };
 
@@ -114,6 +114,7 @@ function toFrames(channel, payload) {
   }
 }
 
+const shown = new Set();
 const desktop = {
   storageChanged: (changes, area) => toFrames('morrow:storage-changed', { changes, area }),
   broadcast: async (msg) => { toFrames('morrow:message', msg); return undefined; },
@@ -123,7 +124,12 @@ const desktop = {
   notify: (id, opts, onClick) => {
     if (!Notification.isSupported()) return;
     const n = new Notification({ title: opts?.title || 'Morrow', body: opts?.message || '', icon: path.join(ICONS, 'icon128.png'), silent: false });
-    n.on('click', () => { onClick(); showMain(); });
+    // Hold on to it until it's gone, or Windows can lose the click.
+    shown.add(n);
+    const done = () => shown.delete(n);
+    n.on('click', () => { done(); onClick(); showMain(); });
+    n.on('close', done);
+    n.on('failed', done);
     n.show();
   },
   openUrl: (url) => {
@@ -171,6 +177,8 @@ function showMain() {
   if (!main || main.isDestroyed()) createMain();
   const go = () => { if (main.isMinimized()) main.restore(); main.show(); main.focus(); };
   if (main.webContents.isLoading()) main.once('ready-to-show', go); else go();
+  // Opening Morrow looks for an update too, if it hasn't looked in the last 10 minutes.
+  if (app.isPackaged) updates.poke();
 }
 
 function openApp(hash = '', url) {
@@ -237,8 +245,11 @@ async function trayMenu() {
 
 function refreshTray() {
   if (!tray) return;
-  tray.setToolTip(badge ? `Morrow · ${badge} new` : 'Morrow');
-  tray.setImage(path.join(ICONS, badge ? 'tray-dot.png' : 'tray.png'));
+  // A found update puts the dot on the tray icon too, and says so when you point at it.
+  const u = updates.get();
+  const upd = u.status === 'ready' ? `Morrow ${u.version} is ready to install` : ['available', 'downloading'].includes(u.status) ? `Morrow ${u.version} is available` : '';
+  tray.setToolTip([badge ? `Morrow · ${badge} new` : 'Morrow', upd].filter(Boolean).join('\n'));
+  tray.setImage(path.join(ICONS, badge || upd ? 'tray-dot.png' : 'tray.png'));
 }
 
 function ipc() {
@@ -297,7 +308,11 @@ app.whenReady().then(async () => {
   else chrome.runtime.onStartup.dispatch();
   if (!hidden && !first) showMain();
   if (app.isPackaged) {
-    setTimeout(() => updates.check(), 30 * 1000);
-    setInterval(() => updates.check(), 4 * 3600 * 1000);
+    // Morrow looks for updates on its own, so a new release shows up without Check for Updates.
+    autoCheck(updates);
+    // After sleep or a locked screen, give the network a moment, then look if it's been a while.
+    const later = () => setTimeout(() => updates.poke(), 20 * 1000);
+    powerMonitor.on('resume', later);
+    powerMonitor.on('unlock-screen', later);
   }
 });
