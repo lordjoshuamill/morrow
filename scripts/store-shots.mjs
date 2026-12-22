@@ -146,6 +146,8 @@ for (const scheme of ['light', 'dark']) {
   await page.click('#reply-btn');
   await page.locator('#compose:not(.min) #draft-text').waitFor();
   await page.waitForTimeout(700);
+  const wide = await page.evaluate(() => Math.round(document.querySelector('#compose').getBoundingClientRect().width));
+  if (wide < 500) throw new Error(`The open reply window is only ${wide}px wide`);
   // Let any fade that a late re-render restarted finish, so nothing is caught half drawn.
   await page.addStyleTag({ content: '*,*::before,*::after{animation:none!important}' });
   await page.waitForTimeout(200);
@@ -269,7 +271,8 @@ for (const [w, h, view] of [[1440, 900, '?view=full'], [400, 820, '']]) {
   await page.click('#nm-send');
   if (!/not an email address/.test(await page.textContent('#nm-error'))) throw new Error('A bad address was not caught');
   await page.locator('#nm-to').fill('Ada <ada@example.com>');
-  await page.screenshot({ path: `docs/new-email${view ? '' : '-panel'}.png` });
+  await page.waitForTimeout(400);
+  if (view) await page.screenshot({ path: 'docs/new-email.png' });
   await page.click('#nm-send');
   await page.waitForFunction(() => document.querySelector('#toast')?.textContent === 'Sent', null, { timeout: 20000 });
   if (sends.length !== before + 2) throw new Error('The new email was not sent once');

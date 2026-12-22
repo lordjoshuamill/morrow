@@ -537,6 +537,7 @@ body:not(.full) #new-email .label { display: none; }
 /* In a narrow pane the icons drop to a second line instead of running under the window's buttons. */
 .full .detail-nav { flex-wrap: wrap; }
 .detail-nav .glass { height: 34px; box-sizing: border-box; }
+.detail-nav .glass.tools { margin: 0; padding: 3px; }
 .full .detail-nav .back { display: none; }
 
 /* Who it's from, then the subject. */
@@ -643,8 +644,7 @@ body:not(.full) #new-email .label { display: none; }
 .full .reader { --rp: 40px; }
 .full .compose { position: sticky; bottom: calc(-1 * var(--rp)); z-index: 30; align-self: flex-end; margin: auto 0 calc(-1 * var(--rp)); width: min(560px, 100%); max-height: min(72vh, 640px); flex: none;
   display: flex; flex-direction: column; border-radius: 14px 14px 0 0; background: var(--card); overflow: hidden;
-  box-shadow: 0 0 0 0.5px var(--hair), 0 -2px 12px rgba(0, 0, 0, .06), 0 18px 48px rgba(0, 0, 0, .18); animation: compose-in .3s var(--spring) both;
-  transition: width .25s var(--ease), max-height .25s var(--ease); }
+  box-shadow: 0 0 0 0.5px var(--hair), 0 -2px 12px rgba(0, 0, 0, .06), 0 18px 48px rgba(0, 0, 0, .18); animation: compose-in .3s var(--spring) both; }
 .full .compose.big { width: 100%; max-height: 88vh; }
 .full .compose.min { width: min(360px, 100%); }
 .full .compose .draft { margin: 0; padding: 0 16px 16px; border-radius: 0; background: transparent; box-shadow: none; overflow-y: auto; min-height: 0; }
@@ -669,7 +669,7 @@ body:not(.full) #new-email .label { display: none; }
 @media (max-width: 1000px) { .full .reader { --rp: 32px; } }
 @media (max-width: 880px) { .full .reader { --rp: 28px; } }
 @media (max-width: 640px) { .full .reader { --rp: 24px; } }
-@media (prefers-reduced-motion: reduce) { .full .compose { animation: none; transition: none; } }
+@media (prefers-reduced-motion: reduce) { .full .compose { animation: none; } }
 
 /* Review: one email at a time, as a pop-up with a key for each step. */
 .review-btn, .review-btn.empty { display: inline-flex; align-items: center; } /* .empty elsewhere is a grid. */

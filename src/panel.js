@@ -1358,7 +1358,7 @@ function rvDraftPart(item) {
   } else if (!busy) parts.push(el('p', { class: 'muted small' }, 'No draft yet. Write one, or tell Morrow what to say.'));
   if (hasDraft) parts.push(el('div', { class: 'rv-send' },
     el('button', { type: 'button', class: 'primary small', id: 'rv-send', onclick: rvSend, disabled: busy || undefined }, 'Send'),
-    el('span', { class: 'muted small' }, `To ${item.from || ''} <${item.fromEmail || ''}>${item.draftCc ? `, cc ${item.draftCc}` : ''}`)));
+    el('span', { class: 'muted small' }, `To ${nameAnd(item.from, item.fromEmail || rv.email?.fromEmail)}${item.draftCc ? `, cc ${item.draftCc}` : ''}`)));
   parts.push(chips, form);
   return el('section', { class: `rv-draft${busy ? ' busy' : ''}`, 'aria-label': 'Draft reply' }, parts);
 }
@@ -1825,7 +1825,7 @@ function renderDraft() {
   if (!item) return;
   // Checks redraw the page often while Morrow sorts. When nothing the reply window shows has
   // changed, leave it alone, so its buttons don't flicker and nothing you typed is lost.
-  const drawn = JSON.stringify([v.id, item.from, item.draftId, item.draftText, v.busy, ui.edits.get(v.id) ?? null, !!ui.composeOpen, !!ui.composeBig, appOn(ui.settings, 'calendar'), item.fromEmail, ccOf(v, item), othersOn(v, item)]);
+  const drawn = JSON.stringify([v.id, item.from, item.draftId, item.draftText, v.busy, ui.edits.get(v.id) ?? null, !!ui.composeOpen, !!ui.composeBig, appOn(ui.settings, 'calendar'), v.email?.fromEmail || item.fromEmail, ccOf(v, item), othersOn(v, item)]);
   if (refs.draft.drawn === drawn && refs.draft.childElementCount) return updateSaveState();
   refs.draft.drawn = drawn;
   const asked = $('#ask-morrow')?.value || '';
@@ -1896,13 +1896,14 @@ function othersOn(v, item) {
 }
 const ccOf = (v, item) => v.cc ?? item.draftCc ?? '';
 
+const nameAnd = (name, email) => (name && email && name !== email ? `${name} <${email}>` : email || name || '');
 // Who the reply goes to, always in view above the words, with Reply all when others are on it.
 function toLine(v, item, busy) {
   const cc = ccOf(v, item);
   const others = othersOn(v, item);
   const to = v.email?.fromEmail || item.fromEmail || '';
   return el('div', { class: 'to-line' },
-    el('p', { class: 'small' }, el('span', { class: 'muted' }, 'To '), item.from && item.from !== to ? `${item.from} <${to}>` : to,
+    el('p', { class: 'small' }, el('span', { class: 'muted' }, 'To '), nameAnd(item.from, to),
       cc ? [el('br'), el('span', { class: 'muted' }, 'Cc '), cc] : null),
     others || cc ? el('button', { type: 'button', class: 'link', id: 'reply-all', disabled: busy || undefined, onclick: () => { v.cc = cc ? '' : others; if (v.saveState !== 'dirty' && item.draftId) { v.saveState = 'dirty'; ui.edits.set(v.id, $('#draft-text')?.value ?? item.draftText ?? ''); } renderDraft(); } }, cc ? 'Reply to sender only' : 'Reply all') : null);
 }
@@ -1978,21 +1979,21 @@ function newMail() {
   if (!ready() || document.querySelector('.sheet-back')) return;
   const m = (ui.newMail ||= blankMail());
   const people = peopleFromItems(ui.state.items || []).slice(0, 200);
+  const error = el('p', { class: 'nm-error small', id: 'nm-error', role: 'alert' }, m.error);
+  m.error = '';
   const field = (key, label, attrs = {}) => {
     const n = el('input', { id: `nm-${key}`, 'aria-label': label, placeholder: label, autocomplete: 'off', ...attrs });
     n.value = m[key];
-    n.addEventListener('input', () => { m[key] = n.value; });
+    n.addEventListener('input', () => { m[key] = n.value; error.textContent = ''; });
     return n;
   };
   const text = el('textarea', { id: 'nm-text', rows: '10', 'aria-label': 'Your email', placeholder: 'Write your email', spellcheck: 'true' });
   text.value = m.text;
-  text.addEventListener('input', () => { m.text = text.value; });
+  text.addEventListener('input', () => { m.text = text.value; error.textContent = ''; });
   const cc = field('cc', 'Cc', { list: 'nm-people', spellcheck: 'false' });
   cc.hidden = !m.cc;
   const addCc = el('button', { type: 'button', class: 'link', id: 'nm-add-cc', onclick: () => { cc.hidden = false; addCc.hidden = true; cc.focus(); } }, 'Add Cc');
   addCc.hidden = !!m.cc;
-  const error = el('p', { class: 'nm-error small', id: 'nm-error', role: 'alert' }, m.error);
-  m.error = '';
   const go = el('button', { type: 'button', class: 'primary', id: 'nm-send', title: 'Send (Ctrl+Enter)', onclick: () => sendNewMail((t) => { error.textContent = t; }) }, 'Send');
   const save = el('button', { type: 'button', id: 'nm-save', onclick: async () => {
     try { parseRecipients(m.to); parseRecipients(m.cc); } catch (e) { error.textContent = e.message; return; }
