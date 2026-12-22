@@ -42,8 +42,8 @@ await ctx.route('https://gmail.googleapis.com/**', (route) => {
 });
 await ctx.route('https://api.anthropic.com/**', (route) => {
   const body = JSON.parse(route.request().postData());
-  const out = /question about their inbox/.test(body.system[0].text)
-    ? { answer: 'Three people are waiting on you. Studio Nyika needs the logo files before Wednesday noon, Thandiwe wants to confirm Thursday\'s walk-through, and Copperline asked which start date suits you. The hosting renewal is due Friday.', item_ids: ['1', '2', '3', '4'] }
+  const out = /question about their inbox|one step at a time/.test(body.system[0].text)
+    ? { tool: 'answer', thought: '', action: 'none', answer: 'Three people are waiting on you. Studio Nyika needs the logo files before Wednesday noon, Thandiwe wants to confirm Thursday\'s walk-through, and Copperline asked which start date suits you. The hosting renewal is due Friday.', item_ids: ['1', '2', '3', '4'] }
     : { summary: 'Thandiwe asks you to a one-hour walk-through on Thursday at 10. Friday morning works too.' };
   route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ id: 'msg', type: 'message', role: 'assistant', model: body.model, stop_reason: 'end_turn', content: [{ type: 'text', text: JSON.stringify(out) }], usage: { input_tokens: 1, output_tokens: 1 } }) });
 });
@@ -54,7 +54,7 @@ const now = Date.now();
 await sw.evaluate(({ now }) => {
   const h = (x) => new Date().setHours(x, 0, 0, 0);
   return Promise.all([chrome.storage.session.set({ auth: { token: 'shot', expiresAt: Date.now() + 3600e3 } }), chrome.storage.local.set({
-    settings: { version: 4, onboarded: true, account: 'you@example.com', provider: 'claude', anthropicKey: 'shot', model: 'claude-haiku-5-5', ollamaModel: 'qwen3:4b' },
+    settings: { version: 4, onboarded: true, account: 'you@example.com', provider: 'claude', anthropicKey: 'shot', model: 'claude-haiku-5-5', ollamaModel: 'qwen3:4b', setupHidden: true, tourDone: true },
     state: {
       opened: ['3', '4', '6'],
       lastRun: h(11), runs: [{ at: h(7), sorted: 9, drafts: 2 }, { at: h(9), sorted: 4, drafts: 1 }, { at: h(11), sorted: 5, drafts: 1 }],

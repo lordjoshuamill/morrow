@@ -732,6 +732,45 @@ async function bindAiApps() {
   render();
 }
 
+// iPhone (Phone link), in Morrow for Windows only.
+async function bindPhone() {
+  if (!$('#phonelink') || !onDesktop()) return;
+  const box = $('#phoneOn');
+  let code = '';
+  const render = async () => {
+    box.checked = !!settings.phone?.on;
+    $('#phoneSetup').hidden = !settings.phone?.on || !settings.phone?.key;
+    if ($('#phoneSetup').hidden) return;
+    const info = await send({ type: 'phoneInfo' });
+    code = info?.text || '';
+    const qr = $('#phoneQr');
+    qr.replaceChildren();
+    if (info?.qr) {
+      const img = document.createElement('img');
+      img.alt = 'Pairing code for Morrow for iPhone';
+      img.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(info.qr)}`;
+      qr.append(img);
+    }
+    $('#phoneStatus').textContent = !info?.hosts?.length ? 'This computer has no private network address yet. Connect to Wi-Fi or Tailscale.'
+      : !info?.running ? 'Starting…'
+        : info.tailscale ? 'Ready. Your iPhone can reach this computer through Tailscale.' : 'Ready on your Wi-Fi. Add Tailscale to use it away from home.';
+  };
+  const newKey = async () => {
+    const res = await send({ type: 'phoneKey' });
+    if (res?.ok) settings.phone = { ...settings.phone, key: res.key };
+  };
+  box.onchange = async () => {
+    if (box.checked && !settings.phone?.key) await newKey();
+    await freshen();
+    settings.phone = { ...settings.phone, on: box.checked };
+    await save(true);
+    setTimeout(render, 600);
+  };
+  $('#phoneNewKey').onclick = async () => { await newKey(); await freshen(); await save(true); setTimeout(render, 600); toast('New code made'); };
+  $('#copyPhoneCode').onclick = async () => { if (code) { await navigator.clipboard.writeText(code); toast('Copied'); } };
+  render();
+}
+
 function syncSmart() {
   for (const k of ['promotion', 'fyi']) $(`#aa_${k}`).disabled = !settings.autoArchive.on;
   $('#nl_time1').disabled = !settings.newsletters.batch;
@@ -855,6 +894,7 @@ async function init() {
 
   bindSmart();
   bindAiApps();
+  bindPhone();
   renderApps();
   for (const k of APP_KEYS) if (settings.googleApps?.[k] && appsGranted(settings.googleScopes)[k]) checkApp(k);
   renderStatusLabels();

@@ -2,6 +2,10 @@
 // so Morrow keeps sorting with Chrome closed. Closing the window hides it; Quit is in the tray menu.
 import { app, BrowserWindow, Tray, Menu, ipcMain, protocol, net, shell, Notification, safeStorage, screen, dialog, nativeTheme, powerMonitor } from 'electron';
 import { makeMcpServer, writeBridge } from './mcp-server.js';
+import { makePhoneServer, localAddresses } from './phone-server.js';
+import QRCode from 'qrcode';
+import os from 'node:os';
+import { pairingText, PHONE_PORT } from '../../src/lib/phone.js';
 import path from 'node:path';
 import fs from 'node:fs';
 import { pathToFileURL, fileURLToPath } from 'node:url';
@@ -302,6 +306,27 @@ function startMcp() {
   });
 }
 
+// Phone link: Morrow for iPhone reaches this computer over Tailscale or Wi-Fi, when on in Settings.
+const phoneServer = makePhoneServer({ log: (t) => console.warn(t) });
+async function syncPhone() {
+  const { settings } = await chrome.storage.local.get('settings');
+  return phoneServer.sync(settings?.phone || {});
+}
+function startPhone() {
+  globalThis.morrowPhoneInfo = async () => {
+    const { settings } = await chrome.storage.local.get('settings');
+    const key = settings?.phone?.key || '';
+    const hosts = localAddresses();
+    const text = key && hosts.length ? pairingText({ hosts, port: PHONE_PORT, key, name: os.hostname() }) : '';
+    const qr = text ? await QRCode.toString(text, { type: 'svg', margin: 1, errorCorrectionLevel: 'M', color: { dark: '#1d1d1fff', light: '#ffffffff' } }) : '';
+    return { available: true, running: phoneServer.running(), hosts, tailscale: hosts.some((h) => h.startsWith('100.')), text, qr };
+  };
+  syncPhone().catch(() => {});
+  chrome.storage.onChanged.addListener((c, area) => {
+    if (area === 'local' && c.settings && JSON.stringify(c.settings.oldValue?.phone) !== JSON.stringify(c.settings.newValue?.phone)) syncPhone().catch(() => {});
+  });
+}
+
 app.on('second-instance', () => showMain());
 app.on('before-quit', () => { quitting = true; chrome.storage.flush(); });
 app.on('window-all-closed', () => { /* Stay in the tray. */ });
@@ -318,6 +343,7 @@ app.whenReady().then(async () => {
   if (first) app.setLoginItemSettings({ openAtLogin: true, args: ['--hidden'] });
   await import('./worker.js');
   startMcp();
+  startPhone();
   tray = new Tray(path.join(ICONS, 'tray.png'));
   refreshTray();
   tray.on('click', toggleFlyout);

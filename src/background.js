@@ -10,6 +10,7 @@ import { redraft, draftReply, saveDraft, learnStyle } from './lib/drafts.js';
 import { readEmail, markOpened, setStatus, archive, unarchive, markDone, summarize, translate, removeDraft } from './lib/inbox.js';
 import { markPromise, openPromises } from './lib/promises.js';
 import { makeMcp, newMcpKey } from './lib/mcp.js';
+import { makePhone } from './lib/phone.js';
 import { makeGranola, keyLooksRight } from './lib/granola.js';
 import { meetingBriefs, dueToNotify } from './lib/meetings.js';
 import { listAttachments, attachmentTexts } from './lib/attachments.js';
@@ -914,6 +915,35 @@ if (chrome.morrowDesktop) {
   };
 }
 
+// Phone link: Morrow for iPhone asks this computer's AI to read an email, and sees Morrow's list.
+if (chrome.morrowDesktop) {
+  globalThis.morrowPhone = {
+    handle: makePhone({
+      async hello() {
+        const settings = await getSettings();
+        return { ok: true, app: 'morrow', version: chrome.runtime.getManifest?.()?.version || '', account: settings.account || '', ai: aiName(settings), voice: { name: settings.voice?.name || settings.profile?.name || '', signOff: settings.voice?.signOff || '', notes: settings.voice?.notes || '', preset: settings.voice?.preset || 'friendly', sample: settings.voice?.sample || '' } };
+      },
+      async decide(email, opts) {
+        const settings = await getSettings();
+        if (!aiReady(settings)) throw Object.assign(new Error('Set up an AI in Morrow on your computer first'), { status: 409 });
+        const started = Date.now();
+        const d = await makeDecider(settings)(email, opts);
+        log.info(`Phone asked the AI (${opts.mode})`, { ai: aiName(settings), ms: Date.now() - started });
+        return d;
+      },
+      async list({ limit }) {
+        const settings = await getSettings();
+        const state = await getState();
+        return {
+          account: settings.account || '',
+          items: (state.items || []).filter((i) => !i.skipped).slice(0, limit).map((i) => ({ id: i.id, threadId: i.threadId, from: i.from, fromEmail: i.fromEmail, subject: i.subject, summary: i.summary, status: i.status, smartLabel: i.smartLabel || '', priority: i.priority || '', draftId: i.draftId || '', draftText: i.draftText || '', done: !!i.done, archived: !!i.archived, date: i.date, org: !!i.org })),
+          drafted: state.drafted || {},
+        };
+      },
+    }),
+  };
+}
+
 // ---------- One inbox across accounts ----------
 // Every Gmail account added to Morrow keeps getting sorted, not only the open one: each check also
 // sorts one of the others, in turn, with a quiet sign-in for that account. All inboxes shows them
@@ -1190,6 +1220,15 @@ chrome.runtime.onMessage.addListener((msg, _sender, reply) => {
         await local.set({ settings: { ...settings, mcp: { ...settings.mcp, key } } });
         return { ok: true, key };
       }
+      case 'phoneKey': {
+        // A new pairing key for Morrow for iPhone; the old one stops working at once.
+        const settings = await getSettings();
+        const key = newMcpKey();
+        await local.set({ settings: { ...settings, phone: { ...settings.phone, key } } });
+        return { ok: true, key };
+      }
+      case 'phoneInfo':
+        return { ok: true, ...((await globalThis.morrowPhoneInfo?.()) || { available: false }) };
       case 'mcpInfo':
         return { ok: true, ...(globalThis.morrowMcpInfo?.() || { available: false }) };
       case 'meetingBriefs':

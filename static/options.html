@@ -29,6 +29,7 @@
         <a href="#rhythm"><span class="nav-ic" style="--c:#30d158" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg></span>Rhythm</a>
         <a href="#ai"><span class="nav-ic" style="--c:#bf5af2" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 3l1.8 4.7L18.5 9.5l-4.7 1.8L12 16l-1.8-4.7L5.5 9.5l4.7-1.8z"/><path d="M19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8z"/></svg></span>AI</a>
         <a href="#aiapps" data-desktop><span class="nav-ic" style="--c:#5e5ce6" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="3.5" y="6" width="7" height="12" rx="2"/><rect x="13.5" y="6" width="7" height="12" rx="2"/><path d="M10.5 12h3"/></svg></span>AI apps</a>
+        <a href="#phonelink" data-desktop><span class="nav-ic" style="--c:#0a84ff" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="7" y="3" width="10" height="18" rx="2.5"/><path d="M11 18h2"/></svg></span>iPhone</a>
         <a href="#logs"><span class="nav-ic" style="--c:#8e8e93" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M8 6h12M8 12h12M8 18h12"/><circle cx="4" cy="6" r="1"/><circle cx="4" cy="12" r="1"/><circle cx="4" cy="18" r="1"/></svg></span>Logs</a>
         <a href="#cleanup"><span class="nav-ic" style="--c:#ff9500" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 7h16"/><path d="M10 11v6M14 11v6"/><path d="M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12"/><path d="M9 7V4h6v3"/></svg></span>Clean up drafts</a>
         <a href="#updates" data-desktop><span class="nav-ic" style="--c:#0a84ff" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 4v11"/><path d="m7 10 5 5 5-5"/><path d="M5 20h14"/></svg></span>Updates</a>
@@ -313,6 +314,21 @@
           </div>
           <div class="row"><button type="button" class="quiet" id="mcpNewKey">Make a new key</button><span class="muted small" id="mcpStatus" role="status"></span></div>
           <small class="muted">The key works only on this computer. A new key stops the old one at once, so paste the new lines into your apps again.</small>
+        </div>
+      </section>
+
+      <section id="phonelink" data-desktop>
+        <h2>iPhone</h2>
+        <p class="lead muted">Morrow for iPhone can use this computer's AI and see Morrow's sorted list, so your phone needs no paid AI. It works while this computer is on. Away from home, put Tailscale (free) on this computer and your iPhone, signed in to the same account.</p>
+        <label class="check"><input type="checkbox" id="phoneOn" /> Let Morrow for iPhone use this computer</label>
+        <div id="phoneSetup" hidden>
+          <div class="field">Scan this with Morrow for iPhone
+            <small>In the app: Settings, AI, Morrow on my computer, Scan code. If Windows asks whether Morrow may use the network, allow private networks.</small>
+            <div class="phone-qr" id="phoneQr"></div>
+            <div class="row"><button type="button" id="copyPhoneCode">Copy the code instead</button></div>
+          </div>
+          <div class="row"><button type="button" class="quiet" id="phoneNewKey">Make a new code</button><span class="muted small" id="phoneStatus" role="status"></span></div>
+          <small class="muted">The code works only from your own devices on Tailscale or your Wi-Fi. A new code stops the old one at once. Your phone can't send, delete or forward mail through this.</small>
         </div>
       </section>
 

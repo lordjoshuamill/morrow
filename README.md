@@ -6,7 +6,7 @@
 </p>
 
 <p align="center"><b>Your Gmail, sorted by morning.</b><br>
-A free Chrome extension and Windows app that sorts your inbox by what needs you and leaves replies, written in your voice, waiting in your drafts. It never sends anything.</p>
+A free Chrome extension, Windows app and iPhone app that sorts your inbox by what needs you and leaves replies, written in your voice, waiting in your drafts. It never sends anything.</p>
 
 <p align="center">
   <a href="https://github.com/lordjoshuamill/morrow/releases/latest/download/Morrow-Setup.exe"><img src="https://img.shields.io/badge/Download_for_Windows-0071e3?style=for-the-badge&logo=windows11&logoColor=white" alt="Download Morrow for Windows" height="40"></a>
@@ -63,6 +63,7 @@ A free Chrome extension and Windows app that sorts your inbox by what needs you 
 - **Any language**: drafts are written in the sender's language (or always yours), summaries come in your language, and **Translate** shows any email in your language.
 - **Free AI on your own computer** with Ollama (Qwen or Gemma) or Chrome's built-in Gemini Nano. Claude is optional and paid.
 - **Morrow for Windows**: the same app in your tray, so sorting keeps going with Chrome closed. It updates itself.
+- **Morrow for iPhone**: your sorted inbox, summaries, drafts and Ask on your phone. It uses Morrow on your computer for free (over Tailscale or Wi-Fi), or online Qwen when your computer is off. See [Morrow for iPhone](#morrow-for-iphone).
 
 <p align="center">
   <img src="docs/full-view-dark.png" alt="The full view in dark mode" width="880">
@@ -84,6 +85,21 @@ Morrow for Windows puts the same app in the system tray, so your mail keeps gett
 - **One installer.** [Download Morrow-Setup.exe](https://github.com/lordjoshuamill/morrow/releases/latest/download/Morrow-Setup.exe) and open it. That link always gets the latest version. The app isn't signed yet, so Windows may show "Windows protected your PC": click More info, then Run anyway.
 
 Run one Morrow per Gmail account. If you use both, pause sorting in the Chrome extension while the Windows app sorts. Build and test notes are in [`desktop/README.md`](desktop/README.md).
+
+## Morrow for iPhone
+
+<p align="center">
+  <img src="mobile/store/app-store/1-inbox-light.png" width="190" alt="Morrow for iPhone: the inbox, with what needs you first">
+  <img src="mobile/store/app-store/2-email.png" width="190" alt="An email with its summary and a reply draft">
+  <img src="mobile/store/app-store/3-ask.png" width="190" alt="Ask Morrow on iPhone">
+  <img src="mobile/store/app-store/4-inbox-dark.png" width="190" alt="The inbox in dark mode">
+</p>
+
+The same Morrow on your phone: the inbox sorted by what needs you, Morrow's summaries, reply drafts to edit and save to Gmail, and Ask Morrow with all its steps. It never sends.
+
+- **Free with your computer.** Turn on **Settings > iPhone** in Morrow for Windows and scan the code with the phone. The phone uses your computer's AI and shows the list, summaries and drafts it made. At home that's your Wi-Fi; anywhere else, add [Tailscale](https://tailscale.com) (free) to both.
+- **Online Qwen when the computer is off.** DeepInfra or OpenRouter with your own key, about a dollar a month.
+- **Install** through TestFlight for now. The steps, and how it's built, are in [`mobile/README.md`](mobile/README.md).
 
 ## Install from source
 
