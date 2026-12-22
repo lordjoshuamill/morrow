@@ -11,6 +11,7 @@ import { updateText, runUpdateAction } from './lib/updatetext.js';
 import { EXTENSION_URL } from './lib/links.js';
 import { waitForOllama, getOllama } from './lib/localai.js';
 import { GRANOLA_ORIGIN } from './lib/granola.js';
+import { mcpConfig } from './lib/mcp.js';
 
 const log = makeLogger('settings');
 catchUncaught(window, log);
@@ -639,6 +640,37 @@ function bindGranola() {
   show();
 }
 
+// AI apps (MCP), in Morrow for Windows only.
+async function bindAiApps() {
+  if (!$('#aiapps') || !onDesktop()) return;
+  const box = $('#mcpOn');
+  const render = async () => {
+    box.checked = !!settings.mcp?.on;
+    $('#mcpSetup').hidden = !settings.mcp?.on || !settings.mcp?.key;
+    if ($('#mcpSetup').hidden) return;
+    const info = await send({ type: 'mcpInfo' });
+    const cfg = mcpConfig({ exe: info?.exe || 'Morrow.exe', bridge: info?.bridge || '', key: settings.mcp.key });
+    $('#mcpDesktop').textContent = cfg.desktop;
+    $('#mcpCode').textContent = cfg.code;
+    $('#mcpStatus').textContent = info?.running ? 'Morrow is ready for AI apps.' : 'Starting…';
+  };
+  const newKey = async () => {
+    const res = await send({ type: 'mcpKey' });
+    if (res?.ok) settings.mcp = { ...settings.mcp, key: res.key };
+  };
+  box.onchange = async () => {
+    if (box.checked && !settings.mcp?.key) await newKey();
+    await freshen();
+    settings.mcp = { ...settings.mcp, on: box.checked };
+    await save(true);
+    setTimeout(render, 600);
+  };
+  $('#mcpNewKey').onclick = async () => { await newKey(); await freshen(); await save(true); setTimeout(render, 600); toast('New key made'); };
+  $('#copyMcpDesktop').onclick = async () => { await navigator.clipboard.writeText($('#mcpDesktop').textContent); toast('Copied'); };
+  $('#copyMcpCode').onclick = async () => { await navigator.clipboard.writeText($('#mcpCode').textContent); toast('Copied'); };
+  render();
+}
+
 function syncSmart() {
   for (const k of ['promotion', 'fyi']) $(`#aa_${k}`).disabled = !settings.autoArchive.on;
   $('#nl_time1').disabled = !settings.newsletters.batch;
@@ -761,6 +793,7 @@ async function init() {
   });
 
   bindSmart();
+  bindAiApps();
   renderApps();
   for (const k of APP_KEYS) if (settings.googleApps?.[k] && appsGranted(settings.googleScopes)[k]) checkApp(k);
   renderStatusLabels();

@@ -8,7 +8,8 @@ import { relabel, statusLabelName } from './lib/labels.js';
 import { startImport, importStep } from './lib/importer.js';
 import { redraft, draftReply, saveDraft, learnStyle } from './lib/drafts.js';
 import { readEmail, markOpened, setStatus, archive, unarchive, markDone, summarize, translate, removeDraft } from './lib/inbox.js';
-import { markPromise } from './lib/promises.js';
+import { markPromise, openPromises } from './lib/promises.js';
+import { makeMcp, newMcpKey } from './lib/mcp.js';
 import { makeGranola, keyLooksRight } from './lib/granola.js';
 import { meetingBriefs, dueToNotify } from './lib/meetings.js';
 import { listAttachments, attachmentTexts } from './lib/attachments.js';
@@ -844,6 +845,70 @@ async function readTaggedFiles(settings, tags) {
   return docs.slice(0, 4);
 }
 
+// ---------- Other AI apps (MCP), Morrow for Windows only ----------
+// Read mail and save reply drafts. Nothing here can send, delete or forward.
+function mcpKit() {
+  return {
+    async listInbox({ status, limit }) {
+      const state = await getState();
+      return (state.items || []).filter((i) => !i.skipped && (status === 'any' || (status === 'waiting' ? false : (i.done ? 'done' : i.status) === status)))
+        .slice(0, limit)
+        .map((i) => ({ id: i.id, from: i.from, from_email: i.fromEmail, subject: i.subject, summary: i.summary, status: i.done ? 'done' : i.status, label: i.smartLabel || '', priority: i.priority || 'normal', date: new Date(i.date || i.at).toISOString(), draft_ready: !!i.draftId, archived: !!i.archived }));
+    },
+    async searchMail({ query, limit }) {
+      const gmail = makeGmail();
+      const out = [];
+      for (const { id } of await gmail.listMessageIds(query, limit)) {
+        const e = parseMessage(await gmail.getMessage(id, 'metadata'));
+        out.push({ id: e.id, from: e.from, subject: e.subject, date: new Date(e.internalDate).toISOString(), snippet: e.snippet });
+      }
+      return out;
+    },
+    async readEmail(id) {
+      const e = await readEmail(makeGmail(), id);
+      return { id: e.id, from: e.from, to: e.to, cc: e.cc, date: e.date, subject: e.subject, text: String(e.body || '').slice(0, 8000) };
+    },
+    saveDraft: (id, body) => exclusive(async () => {
+      const settings = await getSettings();
+      const gmail = makeGmail();
+      const st = normalizeState(await getState());
+      const email = parseMessage(await gmail.getMessage(id));
+      if (isMine(email, myEmailOf(settings))) return { saved: false, reason: 'That email is from the user, so there is nobody to reply to.' };
+      const placed = await placeReply(gmail, st, email, body);
+      if (placed.answered) return { saved: false, reason: 'The user already replied in that conversation.' };
+      if (!placed.draftId) return { saved: false, reason: 'That conversation already has a draft the user wrote. Morrow left it alone.' };
+      st.drafted[email.threadId] = placed.draftId;
+      const item = st.items.find((i) => i.id === email.id);
+      if (item) Object.assign(item, { draftId: placed.draftId, draftText: placed.draftText, draftedAt: Date.now(), userEdited: false });
+      await setState(st);
+      log.info('An AI app saved a reply draft');
+      return { saved: true, to: email.from, subject: email.subject, note: 'Saved as a draft in Gmail for the user to review. It was not sent.' };
+    }),
+    async listPromises() {
+      return openPromises(await getState()).map((p) => ({ kind: p.kind, what: p.what, due: p.due || '', to: p.to || '', from: p.from || '', subject: p.subject || '' }));
+    },
+    async listMeetings() {
+      const res = await briefsNow();
+      if (!res.ok) throw new Error(res.error || 'Morrow could not read the calendar');
+      if (res.off) return { note: res.off === 'calendar' ? 'Google Calendar is off in Morrow.' : 'Meeting briefs are off in Morrow.' };
+      return res.briefs.map((b) => ({ title: b.title, start: new Date(b.start).toISOString(), people: b.people, emails: b.emails.map((e) => ({ id: e.id, from: e.from, subject: e.subject, summary: e.summary })), last_note: b.lastNote ? { title: b.lastNote.title, summary: b.lastNote.summary } : null }));
+    },
+  };
+}
+
+// Morrow for Windows serves this on 127.0.0.1 when AI apps are on in Settings.
+if (chrome.morrowDesktop) {
+  const handle = makeMcp(mcpKit(), { version: chrome.runtime.getManifest?.()?.version || '' });
+  globalThis.morrowMcp = {
+    async settings() { return (await getSettings()).mcp; },
+    async handle(msg, who = '') {
+      const res = await handle(msg);
+      if (msg?.method === 'tools/call') log.info(`AI app used ${String(msg.params?.name || '').slice(0, 40)}`, { app: who.slice(0, 60), error: !!res?.result?.isError });
+      return res;
+    },
+  };
+}
+
 async function digest() {
   const state = await getState();
   const since = Date.now() - 24 * 3600 * 1000;
@@ -1045,6 +1110,15 @@ chrome.runtime.onMessage.addListener((msg, _sender, reply) => {
           await setState(state);
           return { ok: true };
         });
+      case 'mcpKey': {
+        // A new key for AI apps; the old one stops working at once.
+        const settings = await getSettings();
+        const key = newMcpKey();
+        await local.set({ settings: { ...settings, mcp: { ...settings.mcp, key } } });
+        return { ok: true, key };
+      }
+      case 'mcpInfo':
+        return { ok: true, ...(globalThis.morrowMcpInfo?.() || { available: false }) };
       case 'meetingBriefs':
         return briefsNow();
       case 'upcomingEvents': {

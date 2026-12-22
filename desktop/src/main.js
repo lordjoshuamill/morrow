@@ -1,6 +1,7 @@
 // Morrow for Windows: the extension's worker and pages in a desktop app that lives in the tray,
 // so Morrow keeps sorting with Chrome closed. Closing the window hides it; Quit is in the tray menu.
 import { app, BrowserWindow, Tray, Menu, ipcMain, protocol, net, shell, Notification, safeStorage, screen, dialog, nativeTheme, powerMonitor } from 'electron';
+import { makeMcpServer, writeBridge } from './mcp-server.js';
 import path from 'node:path';
 import fs from 'node:fs';
 import { pathToFileURL, fileURLToPath } from 'node:url';
@@ -283,6 +284,24 @@ function ipc() {
   });
 }
 
+// Other AI apps (MCP): served on 127.0.0.1 while AI apps are on in Settings.
+const mcpServer = makeMcpServer({ log: (t) => console.warn(t) });
+async function syncMcp() {
+  const { settings } = await chrome.storage.local.get('settings');
+  return mcpServer.sync(settings?.mcp || {});
+}
+function startMcp() {
+  globalThis.morrowMcpInfo = () => {
+    let bridge = '';
+    try { bridge = writeBridge(app.getPath('userData')); } catch { /* Settings shows the HTTP way only. */ }
+    return { available: true, running: mcpServer.running(), bridge, exe: process.execPath };
+  };
+  syncMcp().catch(() => {});
+  chrome.storage.onChanged.addListener((c, area) => {
+    if (area === 'local' && c.settings && JSON.stringify(c.settings.oldValue?.mcp) !== JSON.stringify(c.settings.newValue?.mcp)) syncMcp().catch(() => {});
+  });
+}
+
 app.on('second-instance', () => showMain());
 app.on('before-quit', () => { quitting = true; chrome.storage.flush(); });
 app.on('window-all-closed', () => { /* Stay in the tray. */ });
@@ -298,6 +317,7 @@ app.whenReady().then(async () => {
   const first = !fs.existsSync(userFile('storage.json'));
   if (first) app.setLoginItemSettings({ openAtLogin: true, args: ['--hidden'] });
   await import('./worker.js');
+  startMcp();
   tray = new Tray(path.join(ICONS, 'tray.png'));
   refreshTray();
   tray.on('click', toggleFlyout);

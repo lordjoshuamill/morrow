@@ -2660,6 +2660,7 @@ const SETTINGS_SECTIONS = [
   ['voice', 'Your voice', '#ff375f', '<path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/>'],
   ['rhythm', 'Rhythm', '#30d158', '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>'],
   ['ai', 'AI', '#bf5af2', '<path d="M12 3l1.8 4.7L18.5 9.5l-4.7 1.8L12 16l-1.8-4.7L5.5 9.5l4.7-1.8z"/>'],
+  ['aiapps', 'AI apps', '#5e5ce6', '<rect x="3.5" y="6" width="7" height="12" rx="2"/><rect x="13.5" y="6" width="7" height="12" rx="2"/><path d="M10.5 12h3"/>', 'desktop'],
   ['logs', 'Logs', '#8e8e93', '<path d="M8 6h12M8 12h12M8 18h12"/><circle cx="4" cy="6" r="1"/><circle cx="4" cy="12" r="1"/><circle cx="4" cy="18" r="1"/>'],
   ['cleanup', 'Clean up drafts', '#ff9500', '<path d="M4 7h16"/><path d="M10 11v6M14 11v6"/><path d="M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12"/><path d="M9 7V4h6v3"/>'],
   ['updates', 'Updates', '#0a84ff', '<path d="M12 4v11"/><path d="m7 10 5 5 5-5"/><path d="M5 20h14"/>', 'desktop'],
@@ -2670,7 +2671,7 @@ const SETTINGS_SECTIONS = [
 const SETTINGS_GROUPS = [
   ['Account', ['connect', 'apps']],
   ['Mail', ['labels', 'smart', 'rules', 'voice', 'rhythm', 'cleanup']],
-  ['Morrow', ['ai', 'updates', 'chrome', 'logs']],
+  ['Morrow', ['ai', 'aiapps', 'updates', 'chrome', 'logs']],
   ['Danger zone', ['startover']],
 ];
 const sectionIcon = (color, paths) => {
