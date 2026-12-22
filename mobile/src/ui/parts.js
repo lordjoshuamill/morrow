@@ -1,5 +1,6 @@
 // Small building blocks shared by every screen.
-import { Pressable, Text, View, StyleSheet, ActivityIndicator } from 'react-native';
+import { Pressable, Text, View, StyleSheet, ActivityIndicator, TextInput } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { SymbolView } from 'expo-symbols';
 import * as Haptics from 'expo-haptics';
 import { useTheme, type, STATUS_COLORS, STATUS_LABELS } from './theme';
@@ -96,3 +97,37 @@ const s = StyleSheet.create({
   listRow: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 16, minHeight: 50, paddingVertical: 10 },
   listIcon: { width: 29, height: 29, borderRadius: 7, alignItems: 'center', justifyContent: 'center' },
 });
+
+// A tab's title: large and bold like iOS, drawn by Morrow so it looks the same on every iPhone.
+export function ScreenHeader({ title, right, children }) {
+  const t = useTheme();
+  const { top } = useSafeAreaInsets();
+  return (
+    <View style={{ paddingTop: top + 14, paddingHorizontal: 20, paddingBottom: 6, gap: 12 }}>
+      <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+        <Text style={[type.largeTitle, { color: t.text }]} accessibilityRole="header">{title}</Text>
+        {right}
+      </View>
+      {children}
+    </View>
+  );
+}
+
+export function SearchField({ value, onChangeText, placeholder = 'Search' }) {
+  const t = useTheme();
+  return (
+    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: t.fill, borderRadius: 12, paddingHorizontal: 10, height: 38 }}>
+      <Icon name="magnifyingglass" size={15} color={t.text2} />
+      <TextInput value={value} onChangeText={onChangeText} placeholder={placeholder} placeholderTextColor={t.text2} style={[type.body, { flex: 1, color: t.text, paddingVertical: 0 }]} clearButtonMode="while-editing" returnKeyType="search" autoCorrect={false} />
+    </View>
+  );
+}
+
+export function RoundButton({ icon, onPress, label }) {
+  const t = useTheme();
+  return (
+    <Pressable onPress={onPress} hitSlop={8} accessibilityLabel={label} style={({ pressed }) => ({ width: 38, height: 38, borderRadius: 19, alignItems: 'center', justifyContent: 'center', backgroundColor: pressed ? t.fill2 : t.fill })}>
+      <Icon name={icon} size={17} color={t.accent} weight="semibold" />
+    </Pressable>
+  );
+}

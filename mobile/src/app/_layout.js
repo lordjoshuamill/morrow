@@ -1,5 +1,5 @@
 import { useEffect, useMemo } from 'react';
-import { Stack } from 'expo-router';
+import { Stack, router } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import Constants from 'expo-constants';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
@@ -12,6 +12,13 @@ export default function Root() {
   const engine = useMemo(() => new Engine({ demo: Constants.expoConfig?.extra?.demo ? makeDemo() : null }), []);
   const t = useTheme();
   useEffect(() => { engine.load(); }, [engine]);
+  // Screenshot builds only: walk through the screens on a timer, since the Simulator can't tap.
+  useEffect(() => {
+    if (!Constants.expoConfig?.extra?.tour) return undefined;
+    const steps = [[12000, () => router.push('/email/d1')], [22000, () => router.back()], [23000, () => router.navigate('/ask')], [33000, () => router.navigate('/settings')], [43000, () => router.navigate('/drafts')]];
+    const timers = steps.map(([ms, go]) => setTimeout(() => { try { go(); } catch { /* a screen not ready yet */ } }, ms));
+    return () => timers.forEach(clearTimeout);
+  }, []);
   return (
     <GestureHandlerRootView style={{ flex: 1, backgroundColor: t.bg }}>
       <EngineContext.Provider value={engine}>

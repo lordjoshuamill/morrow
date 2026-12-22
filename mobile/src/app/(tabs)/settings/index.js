@@ -4,7 +4,7 @@ import { router } from 'expo-router';
 import Constants from 'expo-constants';
 import { useEngine, useMorrow } from '../../../engine/context';
 import { useTheme, type, ago } from '../../../ui/theme';
-import { Card, Hair, ListRow, SectionTitle, Avatar, Icon } from '../../../ui/parts';
+import { Card, Hair, ListRow, SectionTitle, Avatar, Icon, ScreenHeader } from '../../../ui/parts';
 
 export default function Settings() {
   const engine = useEngine();
@@ -13,7 +13,8 @@ export default function Settings() {
   const { settings: s, phone } = m;
 
   return (
-    <ScrollView contentInsetAdjustmentBehavior="automatic" contentContainerStyle={{ paddingBottom: 120 }}>
+    <ScrollView contentContainerStyle={{ paddingBottom: 120 }}>
+      <ScreenHeader title="Settings" />
       <View style={{ paddingHorizontal: 16, paddingTop: 8 }}>
         <Card style={{ flexDirection: 'row', alignItems: 'center', gap: 14 }}>
           {s.profile?.photo ? <Image source={{ uri: s.profile.photo }} style={{ width: 52, height: 52, borderRadius: 26 }} /> : <Avatar name={s.profile?.name || phone.account} email={phone.account} size={52} />}

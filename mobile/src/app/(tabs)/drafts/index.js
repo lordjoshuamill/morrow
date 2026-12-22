@@ -4,7 +4,7 @@ import { FlatList, View, Text, Pressable, RefreshControl, StyleSheet, Alert } fr
 import { router, useFocusEffect } from 'expo-router';
 import { useEngine, useMorrow } from '../../../engine/context';
 import { useTheme, type, when } from '../../../ui/theme';
-import { Icon, Pill } from '../../../ui/parts';
+import { Icon, Pill, ScreenHeader } from '../../../ui/parts';
 
 export default function Drafts() {
   const engine = useEngine();
@@ -30,12 +30,12 @@ export default function Drafts() {
 
   return (
     <FlatList
-      contentInsetAdjustmentBehavior="automatic"
       data={list || []}
       keyExtractor={(d) => d.id}
       refreshControl={<RefreshControl refreshing={busy} onRefresh={load} />}
-      contentContainerStyle={{ padding: 16, paddingBottom: 120, gap: 10 }}
-      ListHeaderComponent={<Text style={[type.foot, { color: t.text2, paddingBottom: 4 }]}>Drafts wait in Gmail until you send them there. Morrow never sends.</Text>}
+      contentContainerStyle={{ paddingBottom: 120 }}
+      ListHeaderComponent={<ScreenHeader title="Drafts"><Text style={[type.foot, { color: t.text2 }]}>Drafts wait in Gmail until you send them there. Morrow never sends.</Text></ScreenHeader>}
+      ItemSeparatorComponent={() => <View style={{ height: 10 }} />}
       ListEmptyComponent={list ? (
         <View style={{ alignItems: 'center', padding: 40, gap: 8 }}>
           <Icon name="square.and.pencil" size={30} color={t.text3} />
@@ -59,5 +59,5 @@ export default function Drafts() {
 }
 
 const s = StyleSheet.create({
-  card: { borderRadius: 16, padding: 14, gap: 4 },
+  card: { borderRadius: 16, padding: 14, gap: 4, marginHorizontal: 16 },
 });

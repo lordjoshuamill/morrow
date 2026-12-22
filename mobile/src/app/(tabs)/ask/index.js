@@ -6,7 +6,7 @@ import { router } from 'expo-router';
 import * as Haptics from 'expo-haptics';
 import { useEngine, useMorrow } from '../../../engine/context';
 import { useTheme, type } from '../../../ui/theme';
-import { Icon, Avatar, Card, Pill } from '../../../ui/parts';
+import { Icon, Avatar, Card, Pill, ScreenHeader } from '../../../ui/parts';
 
 const SUGGESTIONS = ['What needs me today?', 'Anything I promised this week?', 'Draft replies to people waiting on me', 'What’s on my calendar tomorrow?'];
 
@@ -44,7 +44,9 @@ export default function Ask() {
 
   return (
     <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined} keyboardVerticalOffset={0}>
-      <ScrollView ref={scroll} contentInsetAdjustmentBehavior="automatic" contentContainerStyle={{ padding: 16, gap: 16, paddingBottom: 24 }} keyboardDismissMode="interactive">
+      <ScrollView ref={scroll} contentContainerStyle={{ paddingBottom: 24 }} keyboardDismissMode="interactive">
+        <ScreenHeader title="Ask" />
+        <View style={{ padding: 16, paddingTop: 6, gap: 16 }}>
         {!turns.length ? (
           <View style={{ gap: 14, paddingTop: 8 }}>
             <Text style={[type.callout, { color: t.text2 }]}>Ask about your mail, or hand Morrow a job: “find the invoice from Lena and draft a reply saying I pay Friday”. Drafts wait in Gmail for you. Nothing is sent.</Text>
@@ -76,6 +78,7 @@ export default function Ask() {
             )}
           </View>
         ))}
+        </View>
       </ScrollView>
       <View style={[st.bar, { backgroundColor: t.bg, borderTopColor: t.hair }]}>
         <View style={[st.field, { backgroundColor: t.card }]}>

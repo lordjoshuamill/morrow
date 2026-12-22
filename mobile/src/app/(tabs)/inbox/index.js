@@ -1,11 +1,11 @@
 // The inbox, sorted by what needs you: Needs Reply first, then To Do, FYI and Promotion.
 import { useMemo, useState, useCallback } from 'react';
 import { SectionList, View, Text, Pressable, RefreshControl, StyleSheet } from 'react-native';
-import { Stack, Redirect, router } from 'expo-router';
+import { Redirect, router } from 'expo-router';
 import { useEngine, useMorrow } from '../../../engine/context';
 import { matchesQuery } from '../../../../../src/lib/view.js';
 import { useTheme, type, when, ago } from '../../../ui/theme';
-import { Avatar, Icon, Pill, Card, Button } from '../../../ui/parts';
+import { Avatar, Icon, Pill, Card, Button, ScreenHeader, SearchField, RoundButton } from '../../../ui/parts';
 
 export default function Inbox() {
   const engine = useEngine();
@@ -29,23 +29,19 @@ export default function Inbox() {
   const drafts = m.items.filter((i) => i.draftId).length;
 
   return (
-    <>
-      <Stack.Screen options={{
-        headerSearchBarOptions: { placeholder: 'Search sorted mail', onChangeText: (e) => setQuery(e.nativeEvent.text), hideWhenScrolling: true },
-        headerRight: () => (
-          <Pressable onPress={() => router.navigate('/ask')} hitSlop={10} accessibilityLabel="Ask Morrow">
-            <Icon name="sparkles" size={20} color={t.accent} />
-          </Pressable>
-        ),
-      }} />
-      <SectionList
-        contentInsetAdjustmentBehavior="automatic"
+    <SectionList
         sections={sections}
         keyExtractor={(i) => i.id}
         stickySectionHeadersEnabled={false}
         refreshControl={<RefreshControl refreshing={m.busy === 'refresh'} onRefresh={onRefresh} />}
-        ListHeaderComponent={query ? null : (
-          <Brief needYou={needYou} todo={todo} drafts={drafts} ai={m.aiName} aiReady={m.aiReady} lastSync={m.lastSync} progress={m.progress} error={m.error} />
+        keyboardShouldPersistTaps="handled"
+        ListHeaderComponent={(
+          <>
+            <ScreenHeader title="Inbox" right={<RoundButton icon="sparkles" label="Ask Morrow" onPress={() => router.navigate('/ask')} />}>
+              <SearchField value={query} onChangeText={setQuery} placeholder="Search sorted mail" />
+            </ScreenHeader>
+            {query ? null : <Brief needYou={needYou} todo={todo} drafts={drafts} ai={m.aiName} aiReady={m.aiReady} lastSync={m.lastSync} progress={m.progress} error={m.error} />}
+          </>
         )}
         renderSectionHeader={({ section }) => (
           <Pressable onPress={() => setOpen((o) => ({ ...o, [section.key]: o[section.key] === false }))} style={s.section}>
@@ -61,7 +57,6 @@ export default function Inbox() {
         ListEmptyComponent={<Empty busy={m.busy === 'refresh'} query={query} aiReady={m.aiReady} />}
         contentContainerStyle={{ paddingBottom: 120 }}
       />
-    </>
   );
 }
 
@@ -69,7 +64,7 @@ function Brief({ needYou, todo, drafts, ai, aiReady, lastSync, progress, error }
   const t = useTheme();
   const line = needYou ? `${needYou} ${needYou === 1 ? 'person is' : 'people are'} waiting on you` : todo ? `Nobody is waiting. ${todo} to do.` : 'Nothing needs you right now';
   return (
-    <View style={{ paddingHorizontal: 16, paddingTop: 6 }}>
+    <View style={{ paddingHorizontal: 16, paddingTop: 10 }}>
       <Card style={{ gap: 10 }}>
         <Text style={[type.title, { color: t.text }]}>{line}</Text>
         <View style={{ flexDirection: 'row', gap: 6, flexWrap: 'wrap' }}>

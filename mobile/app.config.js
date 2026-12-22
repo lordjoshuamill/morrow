@@ -9,6 +9,6 @@ module.exports = ({ config }) => {
     ...config,
     scheme: scheme ? ['morrow', scheme] : ['morrow'],
     ios: { ...config.ios, ...(process.env.MORROW_BUNDLE_ID ? { bundleIdentifier: process.env.MORROW_BUNDLE_ID } : {}) },
-    extra: { ...config.extra, googleIosClientId: id, demo: process.env.EXPO_PUBLIC_MORROW_DEMO === '1' },
+    extra: { ...config.extra, googleIosClientId: id, demo: process.env.EXPO_PUBLIC_MORROW_DEMO === '1', tour: process.env.EXPO_PUBLIC_MORROW_TOUR === '1' },
   };
 };
