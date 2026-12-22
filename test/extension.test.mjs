@@ -14,7 +14,8 @@ test('manifest is MV3 and every referenced file exists', () => {
 });
 
 test('permissions stay narrow', () => {
-  assert.deepEqual(manifest.host_permissions.sort(), ['http://127.0.0.1:11434/*', 'http://localhost:11434/*', 'https://api.anthropic.com/*', 'https://gmail.googleapis.com/*', 'https://people.googleapis.com/*', 'https://www.googleapis.com/*']);
+  // 127.0.0.1:47825 is Morrow for Windows' link on this computer (see src/lib/link.js), nothing else.
+  assert.deepEqual(manifest.host_permissions.sort(), ['http://127.0.0.1:11434/*', 'http://127.0.0.1:47825/*', 'http://localhost:11434/*', 'https://api.anthropic.com/*', 'https://gmail.googleapis.com/*', 'https://people.googleapis.com/*', 'https://www.googleapis.com/*']);
   assert.ok(!manifest.permissions.includes('tabs'));
   assert.ok(!manifest.content_scripts);
 });

@@ -798,7 +798,7 @@ async function bindChromeLink() {
     const info = await send({ type: 'chromeLinkInfo' });
     code = info?.code || '';
     $('#chromeLinkCode').textContent = code;
-    $('#chromeLinkStatus').textContent = info?.running ? 'Ready for the Chrome extension.' : 'Starting…';
+    $('#chromeLinkStatus').textContent = info?.running ? 'On. The Chrome extension links by itself when it has the same Gmail open.' : 'Starting…';
   };
   const newKey = async () => {
     const res = await send({ type: 'chromeLinkKey' });
@@ -816,12 +816,12 @@ async function bindChromeLink() {
   render();
 }
 
-// Link with Morrow for Windows, in the Chrome extension.
-const LINK_ORIGIN = 'http://127.0.0.1:47825/*';
-function linkWords(st) {
+// Link with Morrow for Windows, in the Chrome extension. It links by itself; the code is a fallback.
+function linkWords(st, linked) {
+  if (!linked) return st?.error && Date.now() - (st.at || 0) < 10 * 60000 ? `Not linked yet. ${st.error}.` : 'Not linked yet. It links by itself when Morrow for Windows is running on this computer with the same Gmail open.';
   if (!st) return 'Linked. Catching up…';
   const when = st.at ? new Date(st.at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : '';
-  if (!st.ok) return st.code === 'bad_key' ? st.error : `Not reached at ${when}. ${st.error || ''}`.trim();
+  if (!st.ok) return `Linked, but Morrow for Windows didn’t answer at ${when}. ${st.error || ''}`.trim();
   if (st.error) return `Linked, last caught up at ${when}. ${st.error}`;
   const other = st.info?.account && settings.account && st.info.account.toLowerCase() !== settings.account.toLowerCase();
   if (other) return `Linked, but Morrow for Windows has ${st.info.account} open. Your settings are shared; the list is shared for an account open in both.`;
@@ -829,26 +829,32 @@ function linkWords(st) {
 }
 async function bindWindowsLink() {
   if (!$('#windowslink') || onDesktop()) return;
+  const fresh = async () => { settings = withDefaults((await chrome.storage.local.get('settings')).settings); };
   const render = async () => {
-    const on = !!settings.windowsLink?.on && !!settings.windowsLink?.key;
-    $('#windowsLinkForm').hidden = on;
-    $('#windowsLinkActions').hidden = !on;
-    $('#windowsLinkStatus').textContent = on ? linkWords((await chrome.storage.local.get('linkStatus')).linkStatus) : '';
+    const linked = !!settings.windowsLink?.on && !!settings.windowsLink?.key;
+    $('#windowsLinkAuto').hidden = linked;
+    $('#windowsLinkNow').hidden = !linked;
+    $('#windowsUnlink').hidden = !linked;
+    $('#windowsLinkForm').hidden = linked;
+    $('#windowsLinkStatus').textContent = settings.windowsLink?.off && !linked ? 'Unlinked. Press Link now to link again.' : linkWords((await chrome.storage.local.get('linkStatus')).linkStatus, linked);
   };
-  $('#windowsLinkBtn').onclick = async (e) => {
-    const btn = e.currentTarget;
-    const key = parseLinkCode($('#windowsLinkCode').value);
-    if (!key) return toast('That isn’t a link code. Copy it from Morrow for Windows.');
-    const granted = await chrome.permissions.request({ origins: [LINK_ORIGIN] }).catch(() => false);
-    if (!granted) return toast('Chrome needs your OK to reach Morrow for Windows');
+  const run = async (btn, msg, done) => {
     btn.disabled = true;
     $('#windowsLinkStatus').textContent = 'Linking…';
-    const res = await send({ type: 'windowsLink', key });
+    const res = await send(msg);
     btn.disabled = false;
-    settings = withDefaults((await chrome.storage.local.get('settings')).settings);
-    if (res?.hello) { $('#windowsLinkCode').value = ''; toast(res.ok ? 'Linked with Morrow for Windows' : 'Linked, still catching up'); }
-    else $('#windowsLinkStatus').textContent = res?.error || 'Morrow for Windows didn’t answer';
-    if (res?.hello) render();
+    await fresh();
+    await render();
+    if (res?.ok) toast(done);
+    else if (res?.error) $('#windowsLinkStatus').textContent = res.error;
+    return res;
+  };
+  $('#windowsLinkAuto').onclick = (e) => run(e.currentTarget, { type: 'windowsLink' }, 'Linked with Morrow for Windows');
+  $('#windowsLinkBtn').onclick = async (e) => {
+    const key = parseLinkCode($('#windowsLinkCode').value);
+    if (!key) return toast('That isn’t a link code. Copy it from Morrow for Windows.');
+    const res = await run(e.currentTarget, { type: 'windowsLink', key }, 'Linked with Morrow for Windows');
+    if (res?.hello) $('#windowsLinkCode').value = '';
   };
   $('#windowsLinkNow').onclick = async (e) => {
     const btn = e.currentTarget;
@@ -858,12 +864,17 @@ async function bindWindowsLink() {
     render();
   };
   $('#windowsUnlink').onclick = async () => {
-    await send({ type: 'windowsLink', key: '' });
-    settings = withDefaults((await chrome.storage.local.get('settings')).settings);
+    await send({ type: 'windowsLink', unlink: true });
+    await fresh();
     toast('Unlinked');
     render();
   };
-  chrome.storage.onChanged.addListener((c, area) => { if (area === 'local' && c.linkStatus) render(); });
+  chrome.storage.onChanged.addListener(async (c, area) => {
+    if (area !== 'local' || !(c.linkStatus || c.settings)) return;
+    if (c.settings && JSON.stringify(c.settings.oldValue?.windowsLink) === JSON.stringify(c.settings.newValue?.windowsLink)) return;
+    if (c.settings) settings.windowsLink = withDefaults(c.settings.newValue).windowsLink;
+    render();
+  });
   render();
 }
 

@@ -42,13 +42,13 @@
     "https://www.googleapis.com/*",
     "https://api.anthropic.com/*",
     "http://localhost:11434/*",
-    "http://127.0.0.1:11434/*"
+    "http://127.0.0.1:11434/*",
+    "http://127.0.0.1:47825/*"
   ],
   "optional_host_permissions": [
     "https://public-api.granola.ai/*",
     "https://api.deepinfra.com/*",
-    "https://openrouter.ai/*",
-    "http://127.0.0.1:47825/*"
+    "https://openrouter.ai/*"
   ],
   "content_security_policy": {
     "extension_pages": "script-src 'self'; object-src 'self'"

@@ -1,10 +1,10 @@
-// Link: the Chrome extension on this computer shares what you did with Morrow for Windows. Off
-// until you turn it on in Settings, Chrome extension. It listens on 127.0.0.1 only, so nothing else
+// Link: the Chrome extension on this computer shares what you did with Morrow for Windows. On
+// unless you turn it off in Settings, Chrome extension. It listens on 127.0.0.1 only, so nothing else
 // on the network can reach it; every request needs the key from the link code, and a web page
 // (any Origin but a Chrome extension's) is refused. The worker's globalThis.morrowLink does the
 // work; this file only carries the messages. Nothing here can send, delete or forward mail.
 import http from 'node:http';
-import { LINK_PORT, MAX_LINK_BODY, linkAllowed } from '../../src/lib/link.js';
+import { LINK_PORT, MAX_LINK_BODY, linkAllowed, pairAllowed } from '../../src/lib/link.js';
 
 export function makeLinkServer({ link = () => globalThis.morrowLink, port = LINK_PORT, host = '127.0.0.1', log = () => {} } = {}) {
   let server = null;
@@ -15,8 +15,12 @@ export function makeLinkServer({ link = () => globalThis.morrowLink, port = LINK
       res.writeHead(code, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
       res.end(body == null ? '' : JSON.stringify(body));
     };
-    if (!linkAllowed({ remote: req.socket.remoteAddress, origin: req.headers.origin, auth: req.headers.authorization }, key)) return send(401, { error: 'Not allowed' });
     const path = String(req.url || '').split('?')[0];
+    const who = { remote: req.socket.remoteAddress, origin: req.headers.origin, auth: req.headers.authorization };
+    // Morrow's own extension asks for the key once, so there is no code to copy.
+    const pairing = path === '/link/pair' && req.method === 'POST' && pairAllowed(who);
+    if (!pairing && !linkAllowed(who, key)) return send(401, { error: 'Not allowed' });
+    if (path === '/link/pair' && !pairing) return send(401, { error: 'Not allowed' });
     let size = 0;
     const parts = [];
     req.on('data', (c) => {

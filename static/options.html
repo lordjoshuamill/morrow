@@ -371,30 +371,34 @@
         <h2>Chrome extension</h2>
         <p class="lead muted">Use Morrow in Chrome’s side panel too, right beside Gmail. It’s free. Sign in there once with the same Google account.</p>
         <div class="row"><button class="primary" type="button" id="getExtension">Get it from the Chrome Web Store</button></div>
-        <label class="check"><input type="checkbox" id="chromeLinkOn" /> Link the Chrome extension to this app</label>
-        <small class="muted">Linked, what you do in one shows up in the other: statuses, Done, archived and snoozed mail, Screener choices, what Morrow learned from your fixes, promises, and your rules, people, labels and voice. This app does the sorting, so the extension doesn't sort the same mail again.</small>
+        <label class="check"><input type="checkbox" id="chromeLinkOn" /> Link the Chrome extension on this computer</label>
+        <small class="muted">Linked, what you do in one shows up in the other: statuses, Done, archived and snoozed mail, Screener choices, what Morrow learned from your fixes, promises, and your rules, people, labels and voice. It links by itself when the extension has the same Gmail open. This app does the sorting, so the extension doesn't sort the same mail again.</small>
         <div id="chromeLinkSetup" hidden>
-          <div class="field">Paste this code in the Chrome extension
-            <small>In Chrome: Morrow's Settings, Morrow for Windows, then paste and press Link.</small>
+          <div class="row"><span class="muted small" id="chromeLinkStatus" role="status"></span></div>
+          <details class="field">
+            <summary>Link with a code instead</summary>
+            <small>For a copy of the extension that doesn't link by itself: paste this in its Settings, Morrow for Windows.</small>
             <pre class="logview" id="chromeLinkCode"></pre>
-            <div class="row"><button type="button" id="copyChromeLink">Copy</button></div>
-          </div>
-          <div class="row"><button type="button" class="quiet" id="chromeLinkNewKey">Make a new code</button><span class="muted small" id="chromeLinkStatus" role="status"></span></div>
-          <small class="muted">The code works only on this computer. A new code stops the old one at once. The extension can't send, delete or forward mail through this.</small>
+            <div class="row"><button type="button" id="copyChromeLink">Copy</button><button type="button" class="quiet" id="chromeLinkNewKey">Make a new code</button></div>
+          </details>
+          <small class="muted">The link works only on this computer. A new code unlinks the extension until it links again. The extension can't send, delete or forward mail through this.</small>
         </div>
       </section>
       <section id="windowslink" data-chromeonly>
         <h2>Morrow for Windows</h2>
-        <p class="lead muted">Using Morrow for Windows on this computer too? Link them, and what you do in one shows up in the other: statuses, Done, archived and snoozed mail, Screener choices, what Morrow learned from your fixes, promises, and your rules, people, labels and voice. While the Windows app is sorting, this extension shows its work instead of sorting the same mail again. Your AI and keys stay separate.</p>
-        <div id="windowsLinkForm">
-          <label class="field">Link code from Morrow for Windows
-            <small>In Morrow for Windows: Settings, Chrome extension, turn on the link and copy the code.</small>
-            <input id="windowsLinkCode" type="password" autocomplete="off" spellcheck="false" placeholder="morrow-link:…" aria-label="Link code from Morrow for Windows" />
-          </label>
-          <div class="row"><button type="button" class="primary" id="windowsLinkBtn">Link</button></div>
-        </div>
+        <p class="lead muted">Using Morrow for Windows on this computer too? The two link by themselves when both have the same Gmail open, and what you do in one shows up in the other: statuses, Done, archived and snoozed mail, Screener choices, what Morrow learned from your fixes, promises, and your rules, people, labels and voice. While the Windows app is sorting, this extension shows its work instead of sorting the same mail again. Your AI and keys stay separate.</p>
         <div class="row"><span class="muted small" id="windowsLinkStatus" role="status"></span></div>
-        <div class="row" id="windowsLinkActions" hidden><button type="button" id="windowsLinkNow">Catch up now</button><button type="button" class="quiet danger" id="windowsUnlink">Unlink</button></div>
+        <div class="row">
+          <button type="button" class="primary" id="windowsLinkAuto" hidden>Link now</button>
+          <button type="button" id="windowsLinkNow" hidden>Catch up now</button>
+          <button type="button" class="quiet danger" id="windowsUnlink" hidden>Unlink</button>
+        </div>
+        <details class="field" id="windowsLinkForm">
+          <summary>Link with a code instead</summary>
+          <small>In Morrow for Windows: Settings, Chrome extension, Link with a code instead.</small>
+          <input id="windowsLinkCode" type="password" autocomplete="off" spellcheck="false" placeholder="morrow-link:…" aria-label="Link code from Morrow for Windows" />
+          <div class="row"><button type="button" id="windowsLinkBtn">Link with this code</button></div>
+        </details>
       </section>
       <section id="startover">
         <h2>Start over</h2>
