@@ -747,6 +747,7 @@ function renderDetail() {
   if (FULL && !item.unsorted) {
     refs.compose = el('div', { class: `compose${ui.composeOpen ? '' : ' min'}${ui.composeBig ? ' big' : ''}`, id: 'compose' }, refs.draft);
     $('.reader').append(refs.compose);
+    arrangeAsk();
   }
   renderDetailMeta();
   renderSummary();
@@ -1850,6 +1851,8 @@ function setCompose(open, big = ui.composeBig) {
   if (!ui.view || !refs.compose) return;
   renderDraft();
   refs.compose.className = `compose${ui.composeOpen ? '' : ' min'}${ui.composeBig ? ' big' : ''}`;
+  if (ui.composeOpen) ui.composeAt = Date.now();
+  arrangeAsk();
   if (ui.composeOpen) ($('#draft-text') || $('#ask-morrow'))?.focus({ preventScroll: true });
   else $('#compose-toggle')?.focus({ preventScroll: true });
 }
@@ -2101,15 +2104,32 @@ async function saveDraft() {
 
 // ---------- Ask about your inbox ----------
 
-// In the full view Ask sits at the foot of the list, done Linear's way: a card with what you type
-// on top and a quiet toolbar under it. Answers show above it in the list column, so nothing floats
-// over the reader or the reply window. The side panel keeps its bar.
-// Dawn, Morrow's AI mark: a small sun rising over a line, like the logo.
+// In the full view Ask lives in a floating window, like Ask Linear: a small Ask Morrow button in the
+// bottom-right corner opens it over the reader, so the list keeps its full height. The reply window
+// keeps clear of it: it sits to the left of the button, and to the left of the open Ask window when
+// there's room for both. When there isn't, the one you open last is the one you see. The side panel
+// keeps its bar.
 const DAWN_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 17.5h17"/><path d="M7 17.5a5 5 0 0 1 10 0"/><path d="M12 5.5V8M6.2 8.6l1.6 1.6M17.8 8.6l-1.6 1.6"/></svg>';
 const SEND_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6"/></svg>';
 const svgIn = (node, markup) => { node.innerHTML = markup; return node; }; // Morrow's own fixed icons.
-function buildAskComposer() {
-  $('#overview').append($('#chat'));
+const WIN_ICONS = {
+  big: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4h6v6M10 20H4v-6M20 4l-7 7M4 20l7-7"/></svg>',
+  small: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 10h-6V4M4 14h6v6M14 10l7-7M10 14l-7 7"/></svg>',
+  close: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>',
+};
+function buildAskWindow() {
+  const winBtn = (key, label, onclick) => svgIn(el('button', { type: 'button', class: 'win-btn', id: `ask-${key}`, title: label, 'aria-label': label, onclick }), WIN_ICONS[key]);
+  const win = el('section', { class: 'ask-win', id: 'ask-win', role: 'dialog', 'aria-label': 'Ask Morrow', hidden: true },
+    el('header', { class: 'ask-head' },
+      svgIn(el('span', { class: 'ask-head-ic', 'aria-hidden': 'true' }), DAWN_ICON),
+      el('span', { class: 'ask-title', id: 'ask-title' }, 'Ask Morrow'),
+      winBtn('big', 'Make bigger', () => setAsk(ui.ask === 'big' ? 'open' : 'big')),
+      winBtn('close', 'Close (Esc)', () => setAsk('closed'))),
+    $('#chat'));
+  const launch = el('button', { type: 'button', class: 'ask-launch', id: 'ask-launch', hidden: true, title: 'Ask Morrow (a)', 'aria-expanded': 'false', onclick: () => setAsk(askShown() ? 'closed' : 'open') },
+    svgIn(el('span', { class: 'ask-launch-ic', 'aria-hidden': 'true' }), DAWN_ICON), el('span', {}, 'Ask Morrow'), el('kbd', { 'aria-hidden': 'true' }, 'A'));
+  document.body.append(win, launch);
+  $('#chat-suggest').before(el('div', { class: 'ask-empty' }, el('b', {}, 'Ask about your inbox'), el('p', {}, 'Ask a question or tell Morrow what to do. Type @ to bring in a person, an email, a label, a file or your free times.')));
   // The composer: what you type on top, a quiet toolbar under it, and a round send button.
   const go = $('#ask-go');
   go.setAttribute('aria-label', 'Ask');
@@ -2117,23 +2137,64 @@ function buildAskComposer() {
   svgIn(go, SEND_ICON);
   const at = el('button', { type: 'button', class: 'ask-at', id: 'ask-at', title: 'Tag a person, email, label, file or free times', 'aria-label': 'Tag something with @',
     onclick: () => { const i = $('#ask-input'); i.focus(); i.setRangeText(i.value && !/\s$/.test(i.value.slice(0, i.selectionStart)) ? ' @' : '@', i.selectionStart, i.selectionEnd, 'end'); i.dispatchEvent(new Event('input', { bubbles: true })); } }, '@');
-  $('#ask-form').append(el('div', { class: 'ask-tools' }, el('span', { class: 'ask-label' }, svgIn(el('span', { class: 'ask-label-ic', 'aria-hidden': 'true' }), DAWN_ICON), 'Ask Morrow'), at, el('span', { class: 'ask-hint muted small' }, 'Enter to ask'), go));
+  $('#ask-form').append(el('div', { class: 'ask-tools' }, at, el('span', { class: 'ask-hint muted small' }, 'Enter to ask'), go));
   $('#ask-input').placeholder = 'Ask or tell Morrow…';
-  const typed = () => {
-    const has = !!$('#ask-input').value.trim() || ui.askTokens?.length > 0;
-    go.classList.toggle('ready', has);
-    // Suggestions show only while the box is empty and in use, so the list stays calm.
-    $('#chat').classList.toggle('typed', has);
-  };
+  const typed = () => go.classList.toggle('ready', !!$('#ask-input').value.trim() || ui.askTokens?.length > 0);
   $('#ask-input').addEventListener('input', typed);
   $('#ask-form').addEventListener('submit', () => setTimeout(typed));
+  addEventListener('resize', arrangeAsk);
 }
-// The a key, and the r key on the list, go to the Ask box. On a narrow window the open email
-// covers the list, so it steps back to the list first.
-function focusAsk() {
-  if (FULL && ui.view && !$('#ask-input').offsetParent) { stashEdit(); back(); }
-  $('#ask-input').focus();
+const askShown = () => ui.ask === 'open' || ui.ask === 'big';
+function setAsk(state) {
+  if (!FULL) { $('#ask-input').focus(); return; }
+  ui.ask = state;
+  const win = $('#ask-win');
+  win.hidden = state === 'closed';
+  win.classList.toggle('big', state === 'big');
+  $('#ask-launch').classList.toggle('on', askShown());
+  $('#ask-launch').setAttribute('aria-expanded', String(askShown()));
+  const big = $('#ask-big');
+  svgIn(big, state === 'big' ? WIN_ICONS.small : WIN_ICONS.big);
+  big.title = state === 'big' ? 'Make smaller' : 'Make bigger';
+  big.setAttribute('aria-label', big.title);
+  if (askShown()) ui.askLast = Date.now();
+  arrangeAsk();
+  if (askShown()) { renderChat(); $('#ask-input').focus(); }
+  else if (win.contains(document.activeElement)) $('#ask-launch').focus();
 }
+// The Ask window and the reply window never sit on top of each other. With room for both, the reply
+// window moves left of the Ask window. Without it, the one opened last shows and the other waits:
+// a reply keeps what you typed, and Ask keeps its conversation.
+function arrangeAsk() {
+  if (!FULL || !$('#ask-win')) return;
+  const open = askShown();
+  document.body.classList.toggle('ask-open', open);
+  const reader = $('.reader');
+  let cramped = false;
+  if (open && reader && ui.view && $('#compose')) {
+    const winLeft = $('#ask-win').getBoundingClientRect().left;
+    const r = reader.getBoundingClientRect();
+    const pad = parseFloat(getComputedStyle(reader).paddingLeft) || 0;
+    // Room for the reply window between the reader's left edge and the Ask window.
+    cramped = winLeft - 16 - (r.left + pad) < (ui.composeOpen ? 380 : 360);
+  }
+  document.body.classList.toggle('ask-cramped', cramped);
+  // How far the reply window keeps from the right edge: clear of the Ask button, or of the open window.
+  if (reader) {
+    const r = reader.getBoundingClientRect();
+    const right = r.right - (parseFloat(getComputedStyle(reader).paddingRight) || 0);
+    const launch = $('#ask-launch').getBoundingClientRect();
+    const edge = open && !cramped ? $('#ask-win').getBoundingClientRect().left : launch.width ? launch.left : right;
+    document.body.style.setProperty('--ask-room', `${Math.max(0, Math.round(right - edge + 16))}px`);
+  }
+  if (cramped && ui.composeOpen && (ui.composeAt || 0) > (ui.askLast || 0)) {
+    // The reply was opened last, so it stays and Ask steps back to its button.
+    ui.ask = 'closed';
+    return setAsk('closed');
+  }
+}
+// The a key, and the r key on the list, open Ask.
+function focusAsk() { setAsk('open'); }
 
 function renderChat() {
   const log = $('#chat-log');
@@ -2159,6 +2220,11 @@ function renderChat() {
   log.hidden = !ui.chat.length;
   $('#chat-suggest').replaceChildren(...(ui.chat.length ? [] : SUGGEST.map((q) => el('button', { type: 'button', class: 'chip', onclick: () => askInbox(q) }, q))));
   log.scrollTop = atEnd || grew ? log.scrollHeight : keepTop;
+  if (FULL && $('#ask-title')) {
+    $('#ask-title').textContent = ui.chat[0]?.q ? ui.chat[0].q : 'Ask Morrow';
+    // A dot on the button says a conversation is waiting behind it.
+    $('#ask-launch').classList.toggle('has-chat', ui.chat.length > 0);
+  }
 }
 
 // While Ask works: what it is doing now, and how many steps it has taken.
@@ -2267,6 +2333,7 @@ async function runAskAction(turn, undo) {
 }
 
 async function askInbox(question) {
+  if (FULL && !askShown()) setAsk('open');
   const tokens = ui.askTokens;
   const q = String(question || '').trim() || (tokens.length ? 'Tell me about these.' : '');
   if (!q || ui.chat.some((t) => t.pending)) return;
@@ -2349,6 +2416,7 @@ function renderPage() {
     $('#line').textContent = 'Not set up yet.';
     $('#tools').hidden = true;
     $('#chat').hidden = true;
+    if (FULL) { $('#ask-launch').hidden = true; setAsk('closed'); }
     $('#main').replaceChildren($('#setup').content.cloneNode(true));
     $('#main').querySelector('[data-open-settings]').onclick = () => { closeSettings(); openWelcome('welcome'); };
     drawStrip({}, 0);
@@ -2356,6 +2424,7 @@ function renderPage() {
   }
   $('#tools').hidden = false;
   $('#chat').hidden = false;
+  if (FULL) { $('#ask-launch').hidden = false; if (!ui.ask) setAsk('closed'); }
 
   if (state.needsAuth) showNotice('Gmail needs you to sign in again.', el('button', { onclick: () => openSettings('connect') }, 'Reconnect Gmail'));
   else if (/slow down/i.test(state.lastError || '')) showNotice(state.lastError, null, 'info');
@@ -2401,10 +2470,10 @@ document.addEventListener('keydown', (e) => {
       closePop();
       return $('#snooze-btn')?.focus();
     }
-    // Esc in the Ask box leaves it; the conversation stays above it, and the email stays open.
-    if (FULL && t.closest?.('#chat')) {
+    // Esc in Ask Morrow closes the window; what you asked stays for when you open it again.
+    if (FULL && t.closest?.('#ask-win')) {
       e.preventDefault();
-      return t.blur();
+      return setAsk('closed');
     }
     // Esc in the reply window makes it small first, and keeps what you typed.
     if (ui.view && ui.composeOpen && t.closest?.('#compose')) {
@@ -2910,7 +2979,7 @@ function layoutFull() {
   bindUpdateCard();
   $('#tools').before(el('header', { id: 'list-head', class: 'list-head' }));
   $('#tools .search').after(el('div', { class: 'cats', id: 'cats', role: 'tablist', 'aria-label': 'Categories', hidden: true }));
-  buildAskComposer();
+  buildAskWindow();
   const reader = el('section', { class: 'reader', 'aria-label': 'Reading pane' },
     el('div', { class: 'reader-empty', id: 'reader-empty' },
       el('img', { class: 'app-mark', src: 'icons/icon128.png', width: '56', height: '56', alt: '' }),

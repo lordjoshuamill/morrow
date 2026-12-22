@@ -142,6 +142,11 @@ for (const scheme of ['light', 'dark']) {
   await page.waitForTimeout(200);
   await page.screenshot({ path: `docs/full-view-${scheme}.png` });
 }
+// Ask Morrow open beside the reply window: the two never sit on top of each other.
+await page.locator('#ask-launch').click();
+await page.waitForTimeout(500);
+await page.screenshot({ path: 'docs/full-view-ask.png' });
+await page.keyboard.press('Escape');
 // The morning brief, as the pop-up that greets you once a day.
 await page.emulateMedia({ colorScheme: 'light' });
 await page.evaluate(() => localStorage.removeItem('morrow.briefDay'));
