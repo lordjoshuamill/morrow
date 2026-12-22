@@ -18,6 +18,9 @@ jobs:
       - run: npm ci
       - run: npm ci
         working-directory: desktop
+      # The main process must load: this catches packages that need require inside the bundle.
+      - run: node --test test/bundle.test.mjs
+        working-directory: desktop
       # Morrow for Windows' Google sign-in comes from two repository secrets, so Connect Gmail opens
       # the browser straight away. Without them the app asks for the sign-in file instead.
       - run: node build.mjs
