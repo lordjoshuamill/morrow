@@ -1,5 +1,6 @@
 // The morning brief: what needs the person today, in one card.
 import { groupItems } from './view.js';
+import { duePromises } from './promises.js';
 
 const DAY = 864e5;
 
@@ -25,6 +26,7 @@ export function briefData(state = {}, { now = Date.now() } = {}) {
     wakingToday: waking.length,
     autoArchived: (state.items || []).filter((i) => i.autoArchived && i.archived && !i.done && i.autoArchived >= now - DAY).length,
     screening: (state.items || []).filter((i) => i.screening && !i.done).length,
+    promisesDue: duePromises(state, now).length,
     top: top.map((i) => i.id),
   };
 }

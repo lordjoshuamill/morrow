@@ -157,6 +157,23 @@ function renderRules() {
   );
 }
 
+// Standing rules: a condition in plain words and one action Morrow takes.
+const STANDING_ACTIONS = [['todo', 'Move to To Do'], ['needs_reply', 'Move to Needs Reply'], ['fyi', 'Move to FYI'], ['promotion', 'Move to Promotions'], ['archive', 'Archive it'], ['no_draft', "Don't write a draft"], ['notify', 'Notify me'], ['urgent', 'Mark it urgent']];
+function renderStanding() {
+  const list = $('#standingList');
+  if (!list) return;
+  const opt = (cur, v, t) => el('option', { value: v, ...(cur === v ? { selected: '' } : {}) }, t);
+  list.replaceChildren(...settings.standing.map((r, i) =>
+    el('div', { class: 'rule-row standing-row' },
+      el('input', { type: 'checkbox', checked: r.on !== false, 'aria-label': 'Rule is on', title: 'On', onchange: (e) => { r.on = e.target.checked; save(); } }),
+      el('input', { value: r.when || '', placeholder: 'When an email is an invoice from a client', 'aria-label': 'When', maxlength: '300', oninput: (e) => { r.when = e.target.value; save(); } }),
+      el('select', { 'aria-label': 'Then', onchange: (e) => { r.then = e.target.value; save(); } },
+        STANDING_ACTIONS.map(([v, t]) => opt(r.then, v, t)),
+        settings.smartLabels.filter((l) => l.name).map((l) => opt(r.then, `label:${l.name}`, `Label ${l.name}`))),
+      el('button', { type: 'button', class: 'remove', title: 'Remove rule', 'aria-label': 'Remove rule', onclick: () => { settings.standing.splice(i, 1); renderStanding(); save(); } }, '×'))));
+  $('#addStanding').disabled = settings.standing.length >= 12;
+}
+
 // People rules: how Morrow treats one sender, a domain or a name.
 function renderPeople() {
   const opt = (cur, v, t) => el('option', { value: v, ...(cur === v ? { selected: '' } : {}) }, t);
@@ -564,6 +581,8 @@ function bindSmart() {
     });
   }
   check('screener', () => settings.screener, (v) => (settings.screener = v));
+  check('readAttachments', () => settings.readAttachments, (v) => (settings.readAttachments = v));
+  check('promisesOn', () => settings.promises, (v) => (settings.promises = v));
   check('nl_batch', () => settings.newsletters.batch, (v) => (settings.newsletters = { ...settings.newsletters, batch: v }));
   const [t1, t2] = [$('#nl_time1'), $('#nl_time2')];
   t1.value = settings.newsletters.times[0] || '12:00';
@@ -637,6 +656,14 @@ async function init() {
     renderPeople();
     $('#peopleList').lastElementChild.querySelector('input').focus();
   };
+  if ($('#addStanding')) $('#addStanding').onclick = () => {
+    const used = new Set(settings.standing.map((r) => r.id));
+    let n = 1;
+    while (used.has(`r${n}`)) n += 1;
+    settings.standing.push({ id: `r${n}`, when: '', then: 'todo', on: true });
+    renderStanding();
+    $('#standingList').lastElementChild.querySelectorAll('input')[1].focus();
+  };
   $('#addRule').onclick = () => {
     settings.rules.push({ field: 'from', contains: '', target: 'status:fyi' });
     renderRules();
@@ -700,6 +727,7 @@ async function init() {
   renderStatusLabels();
   renderSmartLabels();
   renderRules();
+  renderStanding();
   renderPeople();
   // The worker keeps the granted Google scopes current: take its copy so a later save keeps them.
   chrome.storage.onChanged.addListener((c, area) => {

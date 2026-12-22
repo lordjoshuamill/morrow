@@ -8,6 +8,7 @@ import { relabel, statusLabelName } from './lib/labels.js';
 import { startImport, importStep } from './lib/importer.js';
 import { redraft, draftReply, saveDraft, learnStyle } from './lib/drafts.js';
 import { readEmail, markOpened, setStatus, archive, unarchive, markDone, summarize, translate, removeDraft } from './lib/inbox.js';
+import { markPromise } from './lib/promises.js';
 import { learnedFor, learningOn, screenSender, seedSenders, setSender, autoArchivedSince } from './lib/smart.js';
 import { removeDrafts, clearLabels, findStaleDrafts, deleteStaleDrafts } from './lib/cleanup.js';
 import { stateKey, remember, open as openAccount, forget, nextAccount, findAccount } from './lib/accounts.js';
@@ -86,7 +87,7 @@ async function chromeAIDecide(email, settings, opts) {
 function makeDecider(settings, state = null) {
   const base = logged(settings, baseDecider(settings));
   const taught = state && learningOn(settings)
-    ? (email, opts = {}) => base(email, opts.learned || ['ask', 'agent', 'summarize', 'translate'].includes(opts.mode) ? opts : { ...opts, learned: learnedFor(state, email) })
+    ? (email, opts = {}) => base(email, opts.learned || ['ask', 'agent', 'summarize', 'translate', 'rules', 'promises'].includes(opts.mode) ? opts : { ...opts, learned: learnedFor(state, email) })
     : base;
   const checked = withDraftCheck(taught, {
     userName: () => settings.voice?.name || settings.profile?.name || '',
@@ -411,6 +412,10 @@ function sortNow() {
       const startOfDay = new Date().setHours(0, 0, 0, 0);
       state.runs = [...(state.runs || []).filter((r) => r.at >= startOfDay), { at: Date.now(), sorted: out.results.length, drafts: out.drafts }];
       await finish(state, out.drafts, out.error);
+      // A standing rule that asks for a notification.
+      for (const r of out.results.filter((x) => x.ruleNotify).slice(0, 3)) {
+        chrome.notifications.create(`rule-${r.id}`, { type: 'basic', iconUrl: 'icons/icon128.png', title: `${r.from}: ${r.subject || '(no subject)'}`.slice(0, 120), message: `Your rule: ${r.ruleNotify}` });
+      }
       const urgent = out.results.filter((r) => r.priority === 'urgent');
       if (urgent.length) {
         chrome.notifications.create(`urgent-${Date.now()}`, {
@@ -929,6 +934,13 @@ chrome.runtime.onMessage.addListener((msg, _sender, reply) => {
         return exclusive(async () => {
           const state = await getState();
           setSender(state, String(msg.email || ''), 'allowed');
+          await setState(state);
+          return { ok: true };
+        });
+      case 'promiseDone':
+        return exclusive(async () => {
+          const state = await getState();
+          markPromise(state, String(msg.id || ''), msg.done !== false);
           await setState(state);
           return { ok: true };
         });

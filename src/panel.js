@@ -11,6 +11,7 @@ import { snoozeChoices } from './lib/snooze.js';
 import { reviewQueue, reviewPosition, nextIndex, stillOpen, REVIEW_KEYS } from './lib/review.js';
 import { newsletterSenders, unsubscribeCompose } from './lib/newsletters.js';
 import { briefData, briefDue, greeting } from './lib/brief.js';
+import { openPromises, dueWords } from './lib/promises.js';
 import { appOn } from './lib/auth.js';
 import { attachMention } from './lib/mention.js';
 import { suggest, peopleFromItems, emailsFromItems, labelsFrom, serializeTokens, draftInsert, replaceAt } from './lib/tags.js';
@@ -350,8 +351,11 @@ function row(item, { newest = false } = {}) {
         : el('span', { class: 'when num' }, relTime(item.wokeAt || item.date || item.at)),
       el('span', { class: 'subject' }, item.priority === 'urgent' ? el('span', { class: 'urgent' }, 'Urgent') : null, item.subject || '(no subject)'),
       item.summary ? el('span', { class: 'summary' }, item.summary) : null,
-      newest || item.draftId || item.smartLabel || (item.wokeAt && !item.snoozedUntil) || item.screening || item.autoArchived || item.batched || item.learned
+      newest || item.draftId || item.smartLabel || (item.wokeAt && !item.snoozedUntil) || item.screening || item.autoArchived || item.batched || item.learned || item.due || item.filesRead?.length || item.rules?.length
         ? el('span', { class: 'item-tags' },
+          item.due && !item.done ? el('span', { class: /^Overdue|today/.test(dueWords(item.due)) ? 'mark-new' : 'muted' }, dueWords(item.due)) : null,
+          item.filesRead?.length ? el('span', { class: 'muted', title: `Morrow read ${item.filesRead.join(', ')}` }, `Read ${item.filesRead[0]}${item.filesRead.length > 1 ? ` +${item.filesRead.length - 1}` : ''}`) : null,
+          item.rules?.length ? el('span', { class: 'muted', title: 'One of your standing rules' }, 'By your rule') : null,
           item.screening ? el('span', { class: 'mark-new' }, 'New sender') : null,
           item.autoArchived && item.archived ? el('span', { class: 'muted' }, 'Archived for you') : null,
           item.batched && item.snoozedUntil ? el('span', { class: 'muted' }, 'Newsletter, comes in with the rest') : null,
@@ -424,13 +428,14 @@ const EMPTY = {
   newsletters: ['No newsletters yet', 'Senders of bulk mail in the last 30 days show up here, with a way to unsubscribe.'],
   done: ['Nothing done yet', 'Mail you mark done in Morrow lands here for 30 days.'],
   archived: ['Nothing archived', 'Mail you archive from Morrow lands here for 30 days.'],
+  promises: ['No promises to keep', 'When you write “I’ll send it Friday”, Morrow lists it here with the date. Mail that asks you for something by a date shows up here too.'],
   screener: ['Nobody new is waiting', 'When the Screener is on, mail from people who have never written to you waits here until you allow them.'],
   autoarchived: ['Nothing archived for you', 'When auto-archive is on in Settings, the noise Morrow takes out of your inbox is listed here, ready to put back.'],
   label: ['Nothing here yet', 'Mail Morrow gives this label in the last 30 days shows up here.'],
 };
 
 // The name of any mailbox key: a status tab, a Morrow box or a smart label.
-const VIEWS = { today: 'Today', newsletters: 'Newsletters' };
+const VIEWS = { today: 'Today', newsletters: 'Newsletters', promises: 'Promises' };
 const boxName = (key) => (key === 'all' && FULL ? 'Inbox' : key.startsWith('label:') ? key.slice(6) : VIEWS[key] || EXTRA_BOXES[key]?.name || TABS.find(([k]) => k === key)?.[1] || key);
 // A smart label's leading emoji, if it has one, and its name without it.
 const EMOJI_START = /^(\p{Extended_Pictographic}(?:\uFE0F|\u200D\p{Extended_Pictographic})*)\s*/u;
@@ -501,6 +506,9 @@ function renderOverview() {
     // The brief is the whole view.
   } else if (t === 'newsletters') {
     const block = newslettersBlock(now);
+    if (block) out.push(block);
+  } else if (t === 'promises') {
+    const block = promisesBlock(now);
     if (block) out.push(block);
   } else if (t === 'all' && cats && ui.cat === 'everything') {
     // All mail: the newest mail in the inbox in time order, sorted or not.
@@ -969,6 +977,7 @@ function briefCard(groups, now, dismissable, popup = false) {
   if (b.wakingToday) extras.push(`${plural(b.wakingToday, 'snoozed email')} ${b.wakingToday === 1 ? 'comes' : 'come'} back today.`);
   const go = (key, text) => el('button', { type: 'button', class: 'link', onclick: () => (FULL ? pick(key) : (ui.tab = key, renderOverview())) }, text);
   const recap = [
+    b.promisesDue ? go('promises', `${plural(b.promisesDue, 'promise')} due today`) : null,
     b.autoArchived ? go('autoarchived', `Morrow archived ${plural(b.autoArchived, 'email')} for you`) : null,
     b.screening ? go('screener', `${plural(b.screening, 'new sender')} in the Screener`) : null,
   ].filter(Boolean);
@@ -989,6 +998,7 @@ function briefCard(groups, now, dismissable, popup = false) {
     !FULL ? el('div', { class: 'brief-links' },
       el('button', { type: 'button', class: 'link', onclick: () => { ui.tab = 'snoozed'; renderOverview(); } }, 'Snoozed'),
       el('button', { type: 'button', class: 'link', onclick: () => { ui.tab = 'newsletters'; renderOverview(); } }, 'Newsletters'),
+      ui.settings.promises !== false ? el('button', { type: 'button', class: 'link', onclick: () => { ui.tab = 'promises'; renderOverview(); } }, 'Promises') : null,
       ui.settings.screener ? el('button', { type: 'button', class: 'link', onclick: () => { ui.tab = 'screener'; renderOverview(); } }, 'Screener') : null,
       ui.settings.autoArchive?.on ? el('button', { type: 'button', class: 'link', onclick: () => { ui.tab = 'autoarchived'; renderOverview(); } }, 'Archived for you') : null) : null);
 }
@@ -1483,6 +1493,42 @@ function newslettersBlock(now) {
     el('h2', {}, 'Newsletters', el('span', { class: 'num' }, String(senders.length))),
     el('p', { class: 'muted small nl-note' }, 'Unsubscribe opens the sender’s own page, or an email in Gmail for you to send. Morrow never sends anything for you.'),
     el('ul', { class: 'mail nl-list' }, senders.map(card)));
+}
+
+// What you promised in mail you sent, and what people asked of you by a date, soonest first.
+function promisesBlock(now) {
+  const list = openPromises({ ...ui.state, items: items() }, now);
+  if (!list.length) return null;
+  const line = (p) => {
+    const due = p.due ? dueWords(p.due, now) : 'No date';
+    const late = /^Overdue|today/.test(due);
+    const to = (p.to || '').replace(/<[^>]+>/g, '').replace(/"/g, '').split(',')[0].trim();
+    return el('li', { class: 'promise' },
+      p.kind === 'asked'
+        ? el('button', { type: 'button', class: 'open', 'data-row': '', onclick: () => openEmail(p.itemId) },
+          el('span', { class: 'who' }, `${p.from || 'Someone'} asked`),
+          el('span', { class: `when num${late ? ' late' : ''}` }, due),
+          el('span', { class: 'subject' }, p.what || p.subject || ''))
+        : el('a', { class: 'open', 'data-row': '', href: threadLink(p.threadId, ui.settings.account), target: '_blank', rel: 'noopener', title: 'Open in Gmail' },
+          el('span', { class: 'who' }, to ? `You told ${to}` : 'You promised'),
+          el('span', { class: `when num${late ? ' late' : ''}` }, due),
+          el('span', { class: 'subject' }, p.what),
+          p.subject ? el('span', { class: 'summary' }, p.subject) : null),
+      el('button', { type: 'button', class: 'small quiet promise-done', onclick: () => promiseDone(p) }, 'Done'));
+  };
+  return el('section', { class: 'group first promises' },
+    el('h2', {}, 'Promises', el('span', { class: 'num' }, String(list.length))),
+    el('p', { class: 'muted small box-note' }, 'What you said you would do in mail you sent, and what people asked of you by a date.'),
+    el('ul', { class: 'mail' }, list.map(line)));
+}
+
+async function promiseDone(p) {
+  if (p.kind === 'asked') return markDone(p.itemId);
+  ui.state.promises = (ui.state.promises || []).map((x) => (x.id === p.id ? { ...x, done: true } : x));
+  toast('Ticked off', async () => { await send({ type: 'promiseDone', id: p.id, done: false }); await load(); });
+  rerender();
+  await send({ type: 'promiseDone', id: p.id });
+  await load();
 }
 
 function renderSummary() {
@@ -2336,6 +2382,7 @@ const ICONS = {
   urgent: '<path d="M12 4v10M12 19v.5"/>',
   done: '<circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/>',
   archived: '<rect x="3" y="4" width="18" height="5" rx="1"/><path d="M5 9v10h14V9M10 13h4"/>',
+  promises: '<path d="M8 12.5 11 15.5 16.5 9"/><path d="M12 3a9 9 0 1 0 9 9"/><path d="M17 3h4v4"/>',
   screener: '<circle cx="9" cy="8" r="3.5"/><path d="M3 19.5a6 6 0 0 1 12 0"/><path d="M17 8v6M14 11h6"/>',
   autoarchived: '<rect x="3" y="4" width="18" height="5" rx="1"/><path d="M5 9v10h14V9"/><path d="M12 3.5l.9 1.9 2 .3-1.5 1.4.4 2-1.8-1-1.8 1 .4-2-1.5-1.4 2-.3z" transform="translate(0 8.5)"/>',
   label: '<path d="M3 12V5a2 2 0 0 1 2-2h7l9 9-9 9-9-9z"/>',
@@ -2381,7 +2428,7 @@ function pick(key) {
 
 function renderSidebar(groups, now) {
   const all = { ...ui.state, items: items() };
-  const count = (key) => (key === 'today' ? briefData(all, { now }).needsYou : key === 'newsletters' ? newsletterSenders(all.items, { now }).length : groups[key] ? groups[key].length : boxItems(all, key, { now }).length);
+  const count = (key) => (key === 'today' ? briefData(all, { now }).needsYou : key === 'newsletters' ? newsletterSenders(all.items, { now }).length : key === 'promises' ? openPromises(all, now).length : groups[key] ? groups[key].length : boxItems(all, key, { now }).length);
   const statusColor = (k) => ui.settings.statusLabels?.[k]?.color;
   const row = (key, color) => {
     const n = key === 'all' ? ['needs_reply', 'todo', 'waiting', 'fyi', 'promotion'].reduce((a, k) => a + groups[k].length, 0) : count(key);
@@ -2406,6 +2453,7 @@ function renderSidebar(groups, now) {
   $('#sidebar').replaceChildren(...[
     block('mailboxes', 'Mailboxes', [row('all'), row('needs_reply', statusColor('needs_reply')), row('todo', statusColor('todo')), row('waiting', statusColor('waiting')), row('fyi', statusColor('fyi')), row('promotion', statusColor('promotion'))]),
     block('morrow', 'Morrow', [row('today', 'var(--orange)'), row('drafts'), row('urgent', 'var(--red)'), row('snoozed', 'var(--indigo)'), row('newsletters'),
+      ui.settings.promises !== false ? row('promises') : null,
       ui.settings.screener || count('screener') ? row('screener', 'var(--orange)') : null,
       ui.settings.autoArchive?.on || count('autoarchived') ? row('autoarchived') : null,
       row('done', 'var(--green)'), row('archived')].filter(Boolean)),
@@ -2417,6 +2465,7 @@ function renderSidebar(groups, now) {
   const shown = t === 'all' ? ['needs_reply', 'todo', 'waiting', 'fyi', 'promotion'].reduce((a, k) => a + groups[k].length, 0)
     : t === 'today' ? briefData(all, { now }).needsYou
       : t === 'newsletters' ? newsletterSenders(all.items, { now }).length
+        : t === 'promises' ? openPromises(all, now).length
         : groups[t] ? groups[t].length : boxItems(all, t, { now, query: ui.query }).length;
   const what = t === 'today' ? `${shown} need${shown === 1 ? 's' : ''} you` : t === 'newsletters' ? plural(shown, 'sender') : plural(shown, 'email');
   $('#list-head').replaceChildren(el('h2', {}, boxName(ui.tab)), el('p', { class: 'muted small num' }, ui.query && t !== 'today' ? `${shown} matching “${ui.query}”` : what));

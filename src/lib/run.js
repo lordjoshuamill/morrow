@@ -1,6 +1,9 @@
 // The sorting pass: new mail first, then threads marked Needs Reply by hand, then follow-ups.
 // Everything external (Gmail, the AI) is passed in, so all of it can be tested.
 import { parseMessage } from './mime.js';
+import { listAttachments, attachmentTexts } from './attachments.js';
+import { applyRules } from './standing.js';
+import { activeRules } from './prompt.js';
 import { matchRule, ruleDecision } from './rules.js';
 import { buildReplyRaw } from './reply.js';
 import { GmailAuthError } from './gmail.js';
@@ -43,14 +46,16 @@ export function freshState() {
     opened: [], // ids of emails the user opened in the side panel, newest first
     senders: {}, // address -> known | allowed | blocked, for the Screener
     learned: {}, // { status: [...], drafts: [...] } from the user's own changes
+    promises: [], // what the user promised in mail they sent
+    promiseChecked: {}, // id of a sent email -> when Morrow read it for promises
     import: null,
   };
 }
 
 export function normalizeState(state = {}) {
   const s = { ...freshState(), ...state };
-  for (const k of ['attempts', 'drafted', 'waiting', 'followedUp', 'sentChecked', 'labelIds', 'senders', 'learned']) s[k] = { ...(s[k] || {}) };
-  for (const k of ['processed', 'items', 'replyHandled', 'opened']) s[k] = [...(s[k] || [])];
+  for (const k of ['attempts', 'drafted', 'waiting', 'followedUp', 'sentChecked', 'labelIds', 'senders', 'learned', 'promiseChecked']) s[k] = { ...(s[k] || {}) };
+  for (const k of ['processed', 'items', 'replyHandled', 'opened', 'promises']) s[k] = [...(s[k] || [])];
   if (s.import) s.import = { ...s.import, counted: [...(s.import.counted || [])] };
   return s;
 }
@@ -180,6 +185,10 @@ export async function processEmail({ gmail, decide, settings, state, now, live =
   else if (rule) d = ruleDecision(rule, settings);
   else if (auto) d = auto;
   else {
+    // The text of attached PDFs, Word and Excel files goes with the email, so the summary and the draft know what is in them.
+    if (settings.readAttachments !== false && email.files?.length && !email.attachments) {
+      email.attachments = await attachmentTexts(gmail, email.id, email.files, { maxChars: settings.provider === 'chrome' ? 1500 : 3000 });
+    }
     d = await decide(email, person?.note ? { personNote: person.note } : undefined);
     countUse(state, d);
     if (person) d = applyPerson(d, person, settings);
@@ -188,10 +197,29 @@ export async function processEmail({ gmail, decide, settings, state, now, live =
   // guess for machine mail. A rule the user wrote still comes first.
   const learned = (auto || !(person || rule || blocked)) && !d.skipped && learningOn(settings) ? learnedStatus(state, email) : '';
   if (learned && learned !== d.status) d = { ...d, status: learned, needsReply: false, draft: '', learned: true };
+  // Standing rules: the AI said which fit while sorting. Mail sorted without the AI gets a short
+  // check of its own, only when there are rules.
+  let ruleOut = { archive: false, notify: [], used: [] };
+  if (!blocked && !d.skipped && activeRules(settings).length) {
+    let ids = d.ruleIds;
+    if (!ids && (auto || rule || person)) {
+      const r = await decide(email, { mode: 'rules' }).catch(() => null);
+      if (r) countUse(state, r);
+      ids = r?.ruleIds || [];
+    }
+    ruleOut = applyRules(d, ids || [], settings);
+    d = ruleOut.d;
+  }
   if (screen) d = { ...d, needsReply: false, draft: '' };
   if (!d.skipped) await relabel(gmail, state, 'message', email.id, [statusLabelName(settings, d.status), d.smartLabel]);
 
-  const item = makeItem(email, d, now, d.learned ? { learned: true } : {});
+  const item = makeItem(email, d, now, {
+    ...(d.learned ? { learned: true } : {}),
+    ...(email.attachments?.length ? { filesRead: email.attachments.map((a) => a.name).slice(0, 3) } : {}),
+    ...(ruleOut.used.length ? { rules: ruleOut.used } : {}),
+    ...(ruleOut.notify.length && live ? { ruleNotify: ruleOut.notify[0].slice(0, 120) } : {}),
+    ...(d.due && ['needs_reply', 'todo'].includes(d.status) ? { due: d.due } : {}),
+  });
   // A filter's Needs Reply is left for the hand-marked pass, which writes the draft.
   if (d.status === 'needs_reply' && (!d.byRule || d.noDraft || screen)) markReplyHandled(state, email.threadId);
   const recent = !email.internalDate || now - email.internalDate <= DRAFT_MAX_AGE;
@@ -201,14 +229,14 @@ export async function processEmail({ gmail, decide, settings, state, now, live =
     item.draftText = placed.draftId ? placed.draftText : '';
     if (placed.draftId) state.drafted[email.threadId] = placed.draftId;
   }
-  if (!d.skipped) await afterSort({ gmail, settings, state, now, live }, email, d, item, { screen, blocked });
+  if (!d.skipped) await afterSort({ gmail, settings, state, now, live }, email, d, item, { screen, blocked, ruleArchive: ruleOut.archive });
   return upsertItem(state, item);
 }
 
 // What happens to new mail once it is sorted: the Screener holds first-time senders, blocked
 // senders' mail is archived, newsletters wait for their time, and noise the user picked is archived.
 // Each one only takes the mail out of the inbox; it stays in Gmail with its labels.
-async function afterSort({ gmail, settings, state, now, live }, email, d, item, { screen, blocked }) {
+async function afterSort({ gmail, settings, state, now, live }, email, d, item, { screen, blocked, ruleArchive }) {
   if (blocked) {
     await gmail.modifyThread(email.threadId, [], ['INBOX']);
     Object.assign(item, { archived: true, blocked: true });
@@ -228,7 +256,7 @@ async function afterSort({ gmail, settings, state, now, live }, email, d, item, 
       return;
     }
   }
-  if (autoArchives(settings, d, item)) {
+  if ((ruleArchive && d.priority !== 'urgent' && !item.draftId) || autoArchives(settings, d, item)) {
     await gmail.modifyThread(email.threadId, [], ['INBOX']);
     Object.assign(item, { archived: true, autoArchived: now });
   }
@@ -238,7 +266,9 @@ async function afterSort({ gmail, settings, state, now, live }, email, d, item, 
 export async function sortOne(ctx, id, { onError } = {}) {
   const { gmail, state, myEmail } = ctx;
   try {
-    const email = parseMessage(await gmail.getMessage(id));
+    const msg = await gmail.getMessage(id);
+    const email = parseMessage(msg);
+    email.files = listAttachments(msg.payload);
     let item = null;
     if (!isMine(email, myEmail)) item = await processEmail(ctx, email);
     state.processed.push(id);
@@ -280,6 +310,7 @@ export function tidy(state) {
   state.drafted = trimMap(state.drafted, KEEP_THREADS, () => 0);
   state.followedUp = trimMap(state.followedUp, KEEP_THREADS);
   state.sentChecked = trimMap(state.sentChecked, 500);
+  state.promiseChecked = trimMap(state.promiseChecked || {}, 500);
   state.waiting = trimMap(state.waiting, 300);
   if (state.opened) state.opened = state.opened.slice(0, 500);
   return state;
