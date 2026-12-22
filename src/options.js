@@ -11,6 +11,7 @@ import { updateText, runUpdateAction } from './lib/updatetext.js';
 import { EXTENSION_URL } from './lib/links.js';
 import { waitForOllama, getOllama } from './lib/localai.js';
 import { GRANOLA_ORIGIN } from './lib/granola.js';
+import { ONLINE_SERVICES, serviceOf, onlineModelOf } from './lib/providers/online.js';
 import { mcpConfig } from './lib/mcp.js';
 
 const log = makeLogger('settings');
@@ -233,7 +234,7 @@ function renderProviders() {
       el('label', { class: 'model' },
         el('input', { type: 'radio', name: 'provider', value: id, checked: settings.provider === id, onchange: () => setProvider(id) }),
         el('span', {}, el('b', {}, p.name), el('br'), el('span', { class: 'muted' }, p.note)),
-        el('span', { class: 'price' }, id === 'claude' ? el('span', {}, 'Paid') : el('span', { class: 'free' }, 'Free'))))
+        el('span', { class: 'price' }, id === 'claude' ? el('span', {}, 'Paid') : id === 'online' ? el('span', {}, 'About $1 a month') : el('span', { class: 'free' }, 'Free'))))
   );
   document.querySelectorAll('.provider-panel').forEach((n) => n.classList.toggle('on', n.dataset.for === settings.provider));
   checkAI();
@@ -249,6 +250,11 @@ async function aiReport() {
   if (settings.provider === 'chrome') {
     const status = await chromeAIStatus();
     return { ok: status === 'available', text: CHROME_TEXT[status] || CHROME_TEXT.unavailable };
+  }
+  if (settings.provider === 'online') {
+    if (!settings.onlineKey) return { ok: false, text: `Paste your ${serviceOf(settings).name} key under AI, then press Connect.` };
+    const r = await send({ type: 'onlineCheck' });
+    return r && typeof r.ok === 'boolean' ? r : { ok: false, text: 'Morrow could not check the online AI.' };
   }
   try {
     const models = await listOllamaModelInfo(settings.ollamaUrl);
@@ -289,6 +295,7 @@ async function checkAI() {
     const r = await aiReport();
     aiOk = r.ok;
     if (settings.provider === 'ollama') drawReport($('#ollamaCheck'), r);
+    if (settings.provider === 'online') $('#onlineStatus').textContent = r.text;
     $('#getOllama').hidden = !(settings.provider === 'ollama' && r.code === 'not_running');
     if (settings.provider === 'chrome') {
       $('#chromeStatus').textContent = r.text;
@@ -586,6 +593,7 @@ function bindSmart() {
   check('sortAllAccounts', () => settings.sortAllAccounts, (v) => (settings.sortAllAccounts = v));
   check('meetingBriefs', () => settings.meetingBriefs, (v) => (settings.meetingBriefs = v));
   bindGranola();
+  bindOnline();
   check('readAttachments', () => settings.readAttachments, (v) => (settings.readAttachments = v));
   check('promisesOn', () => settings.promises, (v) => (settings.promises = v));
   check('nl_batch', () => settings.newsletters.batch, (v) => (settings.newsletters = { ...settings.newsletters, batch: v }));
@@ -603,6 +611,58 @@ function bindSmart() {
   $('#forgetLearned').onclick = async () => { await send({ type: 'forgetLearned' }); toast('Morrow forgot what it learned'); };
   syncSmart();
   renderSmartState();
+}
+
+// Online Qwen: the key is checked with the service before it is saved. In Chrome, Morrow asks for
+// access to the service's address only when you connect it.
+function bindOnline() {
+  const svcSel = $('#onlineService');
+  const modelSel = $('#onlineModel');
+  const input = $('#onlineKey');
+  const say = (t) => { $('#onlineStatus').textContent = t; };
+  const fill = () => {
+    const svc = serviceOf(settings);
+    svcSel.replaceChildren(...Object.entries(ONLINE_SERVICES).map(([id, x]) => el('option', { value: id, selected: id === (settings.onlineService || 'deepinfra') }, x.name)));
+    modelSel.replaceChildren(...Object.entries(svc.models).map(([id, m]) =>
+      el('option', { value: id, selected: id === onlineModelOf(settings) }, m.inPerM ? `${m.name}: ${m.note}, $${m.inPerM} in, $${m.outPerM} out per million tokens` : `${m.name}: ${m.note}`)));
+    $('#onlineKeyHelp').textContent = `Make one at ${new URL(svc.keyPage).host}, then paste it here.`;
+    input.value = '';
+    input.placeholder = settings.onlineKey ? 'Connected. Paste a new key to change it' : `${svc.name} API key`;
+    $('#onlineConnect').textContent = settings.onlineKey ? 'Change key' : 'Connect';
+  };
+  svcSel.onchange = async () => {
+    if (svcSel.value === settings.onlineService) return;
+    settings.onlineService = svcSel.value;
+    settings.onlineModel = '';
+    // A key from one service doesn't work at the other.
+    settings.onlineKey = '';
+    await save(true);
+    fill();
+    say(`Paste your ${serviceOf(settings).name} key, then press Connect.`);
+  };
+  modelSel.onchange = async () => {
+    settings.onlineModel = modelSel.value;
+    await save(true);
+    checkAI();
+  };
+  $('#onlineConnect').onclick = async () => {
+    const key = input.value.trim() || settings.onlineKey;
+    const svc = serviceOf(settings);
+    if (!key) return say(`Paste your ${svc.name} key first.`);
+    if (chrome.permissions?.request) {
+      const granted = await chrome.permissions.request({ origins: [svc.origin] }).catch(() => false);
+      if (!granted) return say(`Morrow needs your OK to reach ${svc.name}. Press Connect again and choose Allow.`);
+    }
+    say(`Checking the key with ${svc.name}…`);
+    const r = await send({ type: 'onlineCheck', key, service: settings.onlineService, model: onlineModelOf(settings) });
+    if (!r?.ok) return say(r?.text || `${svc.name} did not accept the key.`);
+    settings.onlineKey = key;
+    await save(true);
+    fill();
+    say(r.text);
+    checkAI();
+  };
+  fill();
 }
 
 // Granola: the key is checked with Granola before it is saved. In Chrome, Morrow asks for access

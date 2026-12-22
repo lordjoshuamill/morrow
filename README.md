@@ -59,6 +59,7 @@ A free Chrome extension and Windows app that sorts your inbox by what needs you 
 - **Tag anything with @** in Ask: people, emails, labels, Drive files, files attached to emails, a file from your computer (PDF, Word, Excel, text), calendar events and Granola notes.
 - **Let other AI apps use Morrow** (Morrow for Windows, opt-in): Claude Desktop, Claude Code, Cursor and other MCP apps can read your mail, Morrow's list, promises and meeting briefs, and save reply drafts. They can never send, delete or forward. Settings > AI apps has the lines to paste.
 - **One inbox across accounts**: add your other Gmail accounts and Morrow sorts them all in the background. "All inboxes" shows every account in one list, with a colored dot for each. Open a message and Morrow switches to that account for you.
+- **Online Qwen**: pick DeepInfra or OpenRouter under AI, paste your key, and Qwen reads your mail online for about a dollar a month. It keeps working when your computer is off. Meta models are never offered.
 - **Any language**: drafts are written in the sender's language (or always yours), summaries come in your language, and **Translate** shows any email in your language.
 - **Free AI on your own computer** with Ollama (Qwen or Gemma) or Chrome's built-in Gemini Nano. Claude is optional and paid.
 - **Morrow for Windows**: the same app in your tray, so sorting keeps going with Chrome closed. It updates itself.
@@ -126,12 +127,12 @@ Morrow signs in with its own Google OAuth client, so there is no Google Cloud se
 
 ## Cost
 
-With Chrome's built-in AI or Ollama, Morrow costs nothing: the Gmail API and the Google Cloud project are free, and the model runs on your computer. Only the Claude option is paid. At about 40 new emails a day, Claude Haiku 5.5 costs under $1 a month, Sonnet 5.5 about $13 and Opus 5.5 about $25.
+With Chrome's built-in AI or Ollama, Morrow costs nothing: the Gmail API and the Google Cloud project are free, and the model runs on your computer. Online Qwen (DeepInfra or OpenRouter) is paid per use, about $1 a month at 100 emails a day with Qwen3 32B, and works when your computer is off. Claude is the other paid option. At about 40 new emails a day, Claude Haiku 5.5 costs under $1 a month, Sonnet 5.5 about $13 and Opus 5.5 about $25.
 
 ## Privacy
 
 - Your settings and keys stay in `chrome.storage.local` in this browser (or, on Windows, in your user folder, with the Google sign-in encrypted by Windows). Morrow has no server.
-- With the free AIs, email text never leaves your computer. With Claude, it goes only to Anthropic's API.
+- With the free AIs, email text never leaves your computer. With Claude, it goes only to Anthropic's API. With online Qwen, it goes only to the service you picked (DeepInfra or OpenRouter), using your own key.
 - Morrow asks Google for `gmail.modify` (read, label, archive when you ask, and save its own drafts) and your basic profile (name and photo for the avatar). Calendar, Contacts and Drive are off until you turn them on, and each is read-only. There is no send code.
 - HTML emails show in a sandboxed frame with no scripts, and nothing loads from outside until you ask for pictures.
 - The Google OAuth client ID in `src/config.js` is public by design. It is not a secret.

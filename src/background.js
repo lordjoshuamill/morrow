@@ -25,6 +25,7 @@ import { makeTimeFinder, withTimes, asksCalendar, eventLine, userZone } from './
 import { sanitizeTags } from './lib/tags.js';
 import { makeClient, classify } from './lib/classify.js';
 import { classifyChromeAI } from './lib/providers/chromeai.js';
+import { classifyOnline, checkOnline, onlineName } from './lib/providers/online.js';
 import { makeLogger, catchUncaught, formatLogs, LOG_KEY } from './lib/log.js';
 
 const log = makeLogger('worker');
@@ -107,6 +108,7 @@ function makeDecider(settings, state = null) {
 function baseDecider(settings) {
   if (settings.provider === 'ollama') return (email, opts = {}) => viaOffscreen('ollama-classify', email, settings, opts, 'Ollama');
   if (settings.provider === 'chrome') return (email, opts = {}) => chromeAIDecide(email, settings, opts);
+  if (settings.provider === 'online') return (email, opts = {}) => classifyOnline(email, settings, fetch, opts);
   const client = makeClient(settings.anthropicKey);
   return async (email, opts = {}) => {
     const d = await classify(client, email, settings, opts);
@@ -114,7 +116,7 @@ function baseDecider(settings) {
   };
 }
 
-const aiName = (s) => (s.provider === 'ollama' ? `Ollama ${s.ollamaModel || '(auto)'}` : s.provider === 'chrome' ? "Chrome's built-in AI" : `Claude ${s.model}`);
+const aiName = (s) => (s.provider === 'ollama' ? `Ollama ${s.ollamaModel || '(auto)'}` : s.provider === 'chrome' ? "Chrome's built-in AI" : s.provider === 'online' ? onlineName(s) : `Claude ${s.model}`);
 
 // Every AI call that fails, or answers with nothing usable, goes in the log with how long it took.
 function logged(settings, decide) {
@@ -612,8 +614,8 @@ async function runAction(action, undo) {
 // calendar, contacts and Drive, and write reply drafts, one step at a time. It runs outside the
 // sorting queue so a question never waits for a check to finish; only a draft waits its turn.
 // Each step is written to storage as it starts, so the panel can say what Morrow is doing.
-const AGENT_STEPS = { ollama: 6, chrome: 4, claude: 8 };
-const AGENT_BODY = { ollama: 2500, chrome: 1500, claude: 6000 };
+const AGENT_STEPS = { ollama: 6, chrome: 4, online: 8, claude: 8 };
+const AGENT_BODY = { ollama: 2500, chrome: 1500, online: 4000, claude: 6000 };
 async function askInSteps(msg) {
   const settings = await getSettings();
   if (!aiReady(settings)) return { ok: false, error: 'Finish setup in Settings first' };
@@ -1201,6 +1203,10 @@ chrome.runtime.onMessage.addListener((msg, _sender, reply) => {
         } catch (e) {
           return workspaceFailure(e);
         }
+      }
+      case 'onlineCheck': {
+        const base = await getSettings();
+        return checkOnline({ ...base, onlineService: msg.service || base.onlineService, onlineKey: String(msg.key ?? base.onlineKey).trim(), onlineModel: msg.model ?? base.onlineModel }, fetch);
       }
       case 'granolaCheck': {
         const key = String(msg.key || '').trim();

@@ -5,6 +5,7 @@ import { EXTENSION_URL } from './lib/links.js';
 import { listOllamaModelInfo, pickModel, pullOllamaModel } from './lib/providers/ollama.js';
 import { starterModel, waitForOllama, getOllama } from './lib/localai.js';
 import { chromeAIStatus } from './lib/providers/chromeai.js';
+import { serviceOf } from './lib/providers/online.js';
 import { avatarEl, displayName } from './lib/avatar.js';
 import { GOOGLE_APPS, APP_KEYS } from './lib/auth.js';
 import { APP_ICONS } from './lib/appicons.js';
@@ -207,20 +208,25 @@ function aiStep() {
     return el('label', { class: 'row-choice' },
       el('input', { type: 'radio', name: 'provider', value: id, checked: settings.provider === id, onchange: () => setProvider(id) }),
       el('span', { class: 'radio', 'aria-hidden': 'true' }),
-      el('span', { class: 'rc-text' }, el('b', {}, p.name), el('span', { class: 'note' }, `${id === 'claude' ? 'Paid' : 'Free'} · ${p.note}`)),
+      el('span', { class: 'rc-text' }, el('b', {}, p.name), el('span', { class: 'note' }, `${id === 'claude' ? 'Paid' : id === 'online' ? 'About $1 a month' : 'Free'} · ${p.note}`)),
       ready ? el('span', { class: 'ok-dot', 'aria-label': 'Ready' }) : null);
   };
   return [
     scene(el('div', { class: 'mini-draft' },
       el('div', { class: 'mini-head' }, el('span', { class: 'pill' }, 'Draft ready'), el('span', { class: 'muted' }, 'Reply to Thandiwe')),
       el('p', {}, 'Thursday at 10 works for me. I’ll bring the floor plans.'),
-      el('div', { class: 'mini-foot', html: IC.spark }, `Written by ${PROVIDERS[settings.provider]?.name || 'your AI'}${settings.provider === 'claude' ? '' : ', on this computer'}`))),
+      el('div', { class: 'mini-foot', html: IC.spark }, `Written by ${PROVIDERS[settings.provider]?.name || 'your AI'}${['claude', 'online'].includes(settings.provider) ? '' : ', on this computer'}`))),
     title('Choose who reads your mail'),
     lead('Morrow needs an AI to read your mail and write your drafts. The free ones run right here on your computer, so your mail never leaves it. Morrow already checked what this computer has.'),
     el('div', { class: 'body' },
-      el('div', { class: 'group-list' }, ['ollama', 'chrome', 'claude'].filter((id) => id !== 'chrome' || !onDesktop()).map(option)),
+      el('div', { class: 'group-list' }, ['ollama', 'chrome', 'online', 'claude'].filter((id) => id !== 'chrome' || !onDesktop()).map(option)),
       settings.provider === 'claude'
         ? el('input', { class: 'key', type: 'password', id: 'anthropicKey', placeholder: 'Paste your Claude API key', autocomplete: 'off', value: settings.anthropicKey || '', onchange: async (e) => { await patch({ anthropicKey: e.target.value.trim() }); checkAI(); } })
+        : null,
+      settings.provider === 'online'
+        ? el('div', { class: 'row' },
+          el('input', { class: 'key', type: 'password', id: 'onlineKey', placeholder: settings.onlineKey ? 'Connected. Paste a new key to change it' : `Paste your ${serviceOf(settings).name} API key`, autocomplete: 'off' }),
+          el('button', { type: 'button', id: 'onlineConnect', onclick: connectOnline }, 'Connect'))
         : null,
       el('p', { class: `status ${ai.busy ? '' : ai.ok ? 'ok' : 'bad'}`, id: 'aiStatus' }, ai.busy ? 'Checking…' : ai.text),
       localSetupCard()),
@@ -294,6 +300,21 @@ async function setUpLocalAI() {
   }
 }
 
+// Online Qwen: Chrome asks once for access to the service's address, then the key is checked.
+async function connectOnline() {
+  const key = document.getElementById('onlineKey')?.value.trim() || settings.onlineKey;
+  const svc = serviceOf(settings);
+  if (!key) return toast(`Paste your ${svc.name} key first`);
+  if (chrome.permissions?.request) {
+    const granted = await chrome.permissions.request({ origins: [svc.origin] }).catch(() => false);
+    if (!granted) return toast(`Morrow needs your OK to reach ${svc.name}`);
+  }
+  const r = await send({ type: 'onlineCheck', key });
+  if (!r?.ok) return toast(r?.text || `${svc.name} did not accept the key`);
+  await patch({ onlineKey: key });
+  checkAI();
+}
+
 async function setProvider(id) {
   await patch({ provider: id });
   send({ type: 'reschedule' });
@@ -317,6 +338,10 @@ async function checkAI() {
   } else if (settings.provider === 'chrome') {
     const status = await chromeAIStatus();
     r = { ok: status === 'available', text: CHROME_TEXT[status] || CHROME_TEXT.unavailable };
+  } else if (settings.provider === 'online') {
+    r = settings.onlineKey
+      ? (await send({ type: 'onlineCheck' })) || { ok: false, text: 'Morrow could not check the online AI.' }
+      : { ok: false, text: `Make a key at ${new URL(serviceOf(settings).keyPage).host}, paste it here and press Connect. You can pick OpenRouter instead in Settings.` };
   } else {
     try {
       const models = await listOllamaModelInfo(settings.ollamaUrl);
