@@ -1,13 +1,13 @@
 import { withDraftCheck } from './lib/draftcheck.js';
 import { openApp } from './lib/app.js';
-import { withDefaults, MODELS, aiReady, clientIdOf, checkMinutes, STATUSES } from './lib/settings.js';
+import { withDefaults, MODELS, aiReady, clientIdOf, checkMinutes, STATUSES, undoMs } from './lib/settings.js';
 import { runCycle, freshState, restoreFromLabels, upsertItem, makeItem, placeReply, isMine, normalizeState } from './lib/run.js';
 import { askAgent, makeTools } from './lib/agent.js';
 import { parseMessage } from './lib/mime.js';
 import { relabel, statusLabelName } from './lib/labels.js';
 import { startImport, importStep } from './lib/importer.js';
 import { redraft, draftReply, saveDraft, learnStyle } from './lib/drafts.js';
-import { readyReply, readyMail, noteKept, noteSent, sendFailed, UNDO_MS } from './lib/send.js';
+import { readyReply, readyMail, noteKept, noteSent, sendFailed } from './lib/send.js';
 import { readEmail, markOpened, setStatus, archive, unarchive, markDone, summarize, translate, removeDraft } from './lib/inbox.js';
 import { markPromise, openPromises } from './lib/promises.js';
 import { makeMcp, newMcpKey } from './lib/mcp.js';
@@ -723,11 +723,14 @@ const stoppedEarly = new Set(); // Undo pressed before the wait began
 const sendingNow = new Set(); // one send at a time for each email
 const keptDrafts = new Map(); // email id -> what noteKept still has to write down
 
-function waitForUndo(token) {
+function waitForUndo(token, ms) {
   if (stoppedEarly.delete(token)) return Promise.resolve(false);
   return new Promise((done) => {
-    const timer = setTimeout(() => { outbox.delete(token); done(true); }, UNDO_MS);
-    outbox.set(token, () => { clearTimeout(timer); outbox.delete(token); done(false); });
+    // Chrome stops a worker that looks idle for 30 seconds; a small call now and then keeps it up.
+    const awake = setInterval(() => local.get('settings').catch(() => {}), 8000);
+    const finish = (go) => { clearTimeout(timer); clearInterval(awake); outbox.delete(token); done(go); };
+    const timer = setTimeout(() => finish(true), ms);
+    outbox.set(token, () => finish(false));
   });
 }
 function cancelSend(token) {
@@ -740,7 +743,7 @@ function cancelSend(token) {
 
 async function sendMail(msg, isReply) {
   const token = String(msg.token || '').slice(0, 60);
-  const key = isReply ? String(msg.id || '') : 'new';
+  const key = isReply ? String(msg.id || '') : `new:${token}`;
   if (!token || !key) return { ok: false, error: 'Press Send again' };
   if (sendingNow.has(key)) return { ok: false, error: 'Morrow is already sending this' };
   sendingNow.add(key).add(token);
@@ -759,7 +762,7 @@ async function sendMail(msg, isReply) {
       keptDrafts.set(key, ready);
       exclusive(async () => { await setState(noteKept({ state: await getState(), settings, ready }).state); }).catch(() => {}).finally(() => { if (keptDrafts.get(key) === ready) keptDrafts.delete(key); });
     };
-    if (!(await waitForUndo(token))) {
+    if (!(await waitForUndo(token, undoMs(settings)))) {
       keep();
       log.info('Send undone');
       return { ok: true, undone: true, draftId: ready.draftId };

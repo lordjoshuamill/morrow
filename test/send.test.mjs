@@ -8,7 +8,7 @@ import { parseRecipients, formatRecipients } from '../src/lib/reply.js';
 import { saveDraft } from '../src/lib/drafts.js';
 import { makeGmail } from '../src/lib/gmail.js';
 import { freshState } from '../src/lib/run.js';
-import { withDefaults } from '../src/lib/settings.js';
+import { withDefaults, undoMs } from '../src/lib/settings.js';
 import { groupItems } from '../src/lib/view.js';
 import { fakeGmail, mail, labelName, NOW } from './fake-gmail.mjs';
 
@@ -31,7 +31,7 @@ test('only the background worker’s Send messages can send', () => {
   assert.equal(bg.match(/canSend: true/g).length, 1);
   assert.equal(bg.match(/\.sendDraft\(/g).length, 1);
   assert.equal(bg.match(/sendMail\(msg/g).length, 3); // its definition and the two messages
-  assert.ok(bg.indexOf('waitForUndo(token)))') < bg.indexOf('.sendDraft('), 'Undo comes before sending');
+  assert.ok(bg.indexOf('waitForUndo(token, undoMs(settings))))') < bg.indexOf('.sendDraft('), 'Undo comes before sending');
 });
 
 test('a Gmail client can’t send unless it was made to', async () => {
@@ -156,4 +156,10 @@ test('after a failed send, it says plainly whether the email went', () => {
   // No answer, or a Gmail fault: it may have gone, so look first.
   assert.match(sendFailed(new TypeError('Failed to fetch')), /Check Sent/);
   assert.match(sendFailed(Object.assign(new Error('Gmail 500'), { status: 500 })), /Check Sent/);
+});
+
+test('Undo lasts 10 seconds, or what Settings says', () => {
+  assert.equal(undoMs(withDefaults()), 10000);
+  assert.equal(undoMs(withDefaults({ undoSeconds: 30 })), 30000);
+  for (const bad of [0, -1, 3600, 'x', null]) assert.equal(undoMs({ undoSeconds: bad }), 10000);
 });

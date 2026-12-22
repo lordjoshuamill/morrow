@@ -248,6 +248,9 @@ await page.screenshot({ path: 'store/promo-small-440x280.png' });
 for (const [w, h, view] of [[1440, 900, '?view=full'], [400, 820, '']]) {
   const reset = await sw.evaluate(() => chrome.storage.local.get('state'));
   const before = sends.length;
+  // Undo is 10 seconds unless Settings says otherwise.
+  const undo = view ? 10 : 5;
+  if (!view) await sw.evaluate(() => chrome.storage.local.get('settings').then(({ settings }) => chrome.storage.local.set({ settings: { ...settings, undoSeconds: 5 } })));
   await page.setViewportSize({ width: w, height: h });
   await page.goto(`chrome-extension://${id}/panel.html${view}`);
   await page.waitForTimeout(900);
@@ -258,11 +261,14 @@ for (const [w, h, view] of [[1440, 900, '?view=full'], [400, 820, '']]) {
   await page.click('#send-draft');
   await page.click('.toast-undo');
   await page.waitForFunction(() => { const t = document.querySelector('#draft-text'); return t && !t.disabled && t.value === 'Thanks, I will pay it today.'; }, null, { timeout: 15000 });
-  await page.waitForTimeout(6000);
+  await page.waitForTimeout(undo * 1000 + 1000);
   if (sends.length !== before) throw new Error('Undo did not stop the send');
+  const pressed = Date.now();
   await page.click('#send-draft');
   await page.waitForFunction(() => /^Sent to/.test(document.querySelector('#toast')?.textContent || ''), null, { timeout: 20000 });
   if (sends.length !== before + 1) throw new Error(`Send sent ${sends.length - before} times`);
+  const took = (Date.now() - pressed) / 1000;
+  if (took < undo - 0.2 || took > undo + 4) throw new Error(`Undo lasted ${took}s, not ${undo}s`);
   if (await page.inputValue('#draft-text')) throw new Error('The sent reply is still in the box');
   if (!view) await page.click('.detail-nav .back');
   await page.click('#new-email');

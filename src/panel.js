@@ -1385,7 +1385,7 @@ const rvWrite = (words) => rvCall(words ? { type: 'redraft', id: rv.queue[rv.i],
 async function rvSend() {
   const item = rvItem();
   const text = $('#rv-draft')?.value ?? '';
-  if (!item || rv.busy || ui.sending) return;
+  if (!item || rv.busy) return;
   if (!text.trim()) return toast('Write your reply first');
   if (!(await okToSend(text)) || !rv.open || rvItem()?.id !== item.id) return;
   const i = rv.i;
@@ -1397,7 +1397,7 @@ async function rvSend() {
   const res = await deliver({ type: 'sendReply', id: item.id, text, cc }, whoOf(item, cc));
   if (res?.sent) {
     showReplied(item.id, res.at);
-    toast(`Sent to ${whoOf(item, cc)}`);
+    sentToast(`Sent to ${whoOf(item, cc)}`);
   } else {
     rv.handled.delete(item.id);
     toast(res?.undone ? 'Not sent. Your reply is still here.' : res?.error || 'Morrow could not send that', undefined, { close: true, stay: !res?.undone });
@@ -1936,6 +1936,11 @@ async function deliver(msg, who) {
   return res;
 }
 
+// How a send ended. Good news waits its turn: it never covers Undo for a newer email on its way.
+function sentToast(text) {
+  if (!ui.sending) toast(text);
+}
+
 // What the list shows straight away after a reply went out. load() drops it once Morrow's own
 // record says the same.
 function showReplied(id, at) {
@@ -1950,7 +1955,6 @@ async function sendReply() {
   const item = v && itemById(v.id);
   const text = $('#draft-text')?.value ?? '';
   if (!item || v.busy) return;
-  if (ui.sending) return; // its toast says so, with Undo
   if (!text.trim()) { toast('Write your reply first'); return $('#draft-text')?.focus(); }
   const cc = ccOf(v, item);
   if (!(await okToSend(text)) || ui.view !== v || v.busy) return;
@@ -1963,7 +1967,7 @@ async function sendReply() {
     showReplied(v.id, res.at);
     v.saveState = '';
     v.cc = undefined;
-    toast(`Sent to ${whoOf(item, cc)}`);
+    sentToast(`Sent to ${whoOf(item, cc)}`);
     if (ui.view === v && FULL) setCompose(false);
   } else if (res?.undone) toast('Not sent. Your reply is still here.');
   else toast(res?.error || 'Morrow could not send that', undefined, { close: true, stay: true });
@@ -2016,7 +2020,6 @@ function newMail() {
 async function sendNewMail(say) {
   const m = ui.newMail;
   if (!m) return;
-  if (ui.sending) return say('One moment: another email is going out');
   let to;
   try {
     to = parseRecipients(m.to);
@@ -2028,7 +2031,7 @@ async function sendNewMail(say) {
   if (!(await okToSend(m.text))) return newMail();
   ui.newMail = null;
   const res = await deliver({ type: 'sendNew', draftId: m.draftId, to: m.to, cc: m.cc, subject: m.subject, text: m.text }, `${to[0].name || to[0].email}${to.length > 1 ? ` and ${plural(to.length - 1, 'other')}` : ''}`);
-  if (res?.sent) return toast('Sent');
+  if (res?.sent) return sentToast('Sent');
   // Undone or refused: the window comes back as it was, unless another email was started since.
   m.draftId = res?.draftId || m.draftId;
   m.error = res?.undone ? '' : res?.error || 'Morrow could not send that';

@@ -20,7 +20,7 @@ const KEY = /^[0-9a-f]{64}$/;
 // The settings you make by hand. Each app's AI, keys, account and schedule stay its own.
 export const SHARED_SETTINGS = [
   'instructions', 'rules', 'people', 'standing', 'voice', 'statusLabels', 'smartLabels',
-  'autoArchive', 'screener', 'newsletters', 'draftLanguage', 'myLanguage', 'followUps', 'followUpDays',
+  'autoArchive', 'screener', 'newsletters', 'draftLanguage', 'myLanguage', 'followUps', 'followUpDays', 'undoSeconds',
   'digestTime', 'briefAI', 'readAttachments', 'promises', 'meetingBriefs', 'imageSenders', 'loadImages',
   'showLogos', 'learnFromFixes', 'importDays', 'tourDone', 'styleSkipped',
 ];

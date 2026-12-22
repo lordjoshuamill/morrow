@@ -84,6 +84,8 @@ export const DEFAULTS = {
   importDays: 30,
   followUps: true,
   followUpDays: 3,
+  // How long Send waits, with Undo, before an email goes out: 5, 10, 20 or 30 seconds.
+  undoSeconds: 10,
   digestTime: '07:30',
   // One AI sentence on top of the morning brief.
   briefAI: true,
@@ -131,6 +133,10 @@ export const DEFAULTS = {
   // With several Gmail accounts, keep sorting all of them, not only the open one.
   sortAllAccounts: true,
 };
+
+export const UNDO_CHOICES = [5, 10, 20, 30];
+// How long Send waits for Undo. Anything but the choices in Settings means the usual 10 seconds.
+export const undoMs = (settings) => (UNDO_CHOICES.includes(Number(settings?.undoSeconds)) ? Number(settings.undoSeconds) : 10) * 1000;
 
 export const LANGUAGES = ['English', 'French', 'Portuguese', 'Spanish', 'German', 'Italian', 'Dutch', 'Swahili', 'Arabic', 'Chinese', 'Japanese', 'Korean', 'Hindi', 'Russian', 'Turkish'];
 

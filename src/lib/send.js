@@ -9,7 +9,6 @@ import { normalizeState, markReplyHandled, myAddresses } from './run.js';
 import { relabel, statusLabelName } from './labels.js';
 import { noteSaved } from './drafts.js';
 
-export const UNDO_MS = 5000;
 export const MAX_MAIL = 20000;
 
 const same = (a, b) => String(a || '').replace(/\s+/g, ' ').trim() === String(b || '').replace(/\s+/g, ' ').trim();

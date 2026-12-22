@@ -223,6 +223,10 @@
           <label class="check"><input type="checkbox" id="followUps" /> Draft a polite follow-up when nobody has answered after <input id="followUpDays" type="number" min="1" max="30" class="tiny" aria-label="Days" /> days</label>
           <small>One follow-up per thread, to the people you wrote to. It waits in Gmail for you.</small>
         </div>
+        <label class="field">Undo send
+          <select id="undoSeconds"><option value="5">5 seconds</option><option value="10">10 seconds</option><option value="20">20 seconds</option><option value="30">30 seconds</option></select>
+          <small>How long Undo stays after you press Send. The email goes out when the time is up.</small>
+        </label>
         <div class="field">Older mail
           <div class="row">
             <select id="importDays" aria-label="How far back"><option value="7">Last 7 days</option><option value="30">Last 30 days</option><option value="90">Last 90 days</option></select>
