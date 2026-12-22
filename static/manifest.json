@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "Morrow",
   "short_name": "Morrow",
-  "version": "0.38.2",
+  "version": "0.38.3",
   "description": "Sorts your Gmail by what needs you, drafts replies and follow-ups for you to review. Runs free on your computer. Never sends.",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAuLZPSkBCjNxE3Mb1SLeB4LGYozK/Y4VTSTOk8m52Nh5/hJMlQF8Ag9Lyim2LDHybgWaCwYIZOw5adhX5dSgN2qKCsjTD1ZDhTYYVtKSFrwyWKvHJTqp/4EFltd1cm9rmn8KRwl/2FT/7MSxyBti/aXtlSIefiWrADFpQtokvleNDkw05Skwf/Yc6ijGY7YbNbJmS0ptI73vP4bhoCeC6EnuZ+ATwdXGFxU1vDU4Mfc89sunJQGp70HeUb5IkXZe3oMQlTu7uxqjveVAeMpfx7F4tl1YXlhzxWAypSAsO2uvopbkuxEOb2EMLqr958RClwtmiDudMipHBxj1qI3tVEQIDAQAB",
   "minimum_chrome_version": "116",
@@ -42,13 +42,13 @@
     "https://www.googleapis.com/*",
     "https://api.anthropic.com/*",
     "http://localhost:11434/*",
-    "http://127.0.0.1:11434/*"
+    "http://127.0.0.1:11434/*",
+    "http://127.0.0.1:47825/*"
   ],
   "optional_host_permissions": [
     "https://public-api.granola.ai/*",
     "https://api.deepinfra.com/*",
-    "https://openrouter.ai/*",
-    "http://127.0.0.1:47825/*"
+    "https://openrouter.ai/*"
   ],
   "content_security_policy": {
     "extension_pages": "script-src 'self'; object-src 'self'"

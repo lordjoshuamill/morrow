@@ -87,7 +87,7 @@ Morrow for Windows puts the same app in the system tray, so your mail keeps gett
 
 **Link all three.** Using the Chrome extension, the Windows app and the iPhone app together? Link them, and what you do in one shows up in the others, so nothing is done twice: statuses, Done, archived and snoozed mail, Screener choices, what Morrow learned from your fixes, promises, which mail is already sorted, and your rules, people, labels and voice. Each app keeps its own AI, keys and schedule.
 
-- **Chrome extension:** in Morrow for Windows, open **Settings > Chrome extension**, turn on the link and copy the code. In the extension, open **Settings > Morrow for Windows**, paste it and press **Link**. While the Windows app sorts, the extension shows its work instead of sorting the same mail again, and its Sort now asks the Windows app to sort.
+- **Chrome extension:** nothing to set up. With Morrow for Windows running and the same Gmail open in both, they link by themselves within a few minutes (or press **Link now** in the extension's **Settings > Morrow for Windows**). While the Windows app sorts, the extension shows its work instead of sorting the same mail again, and its Sort now asks the Windows app to sort. Turn it off in either app's Settings.
 - **iPhone:** pair it as below. The phone shares what you do there through the same Phone link.
 
 The Windows app holds the shared record, so it has to be running for the others to catch up (they carry on by themselves meanwhile). The Chrome extension reaches it on the same computer only. Nothing in the link can send, delete or forward mail. Build and test notes are in [`desktop/README.md`](desktop/README.md).

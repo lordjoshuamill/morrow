@@ -2,8 +2,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   linkAllowed, parseLinkCode, linkCode, mergeEntries, hashOf, hashesOf, stable, syncWithHub, hubPull, hubPush,
-  cleanChanges, stateEntries, settingsEntries, makeLinkRoutes, LINK_PORT,
+  cleanChanges, stateEntries, settingsEntries, makeLinkRoutes, LINK_PORT, pairAllowed, pairFor, MORROW_EXTENSION_IDS,
 } from '../src/lib/link.js';
+import { readFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
 import { withDefaults } from '../src/lib/settings.js';
 import { normalizeState, freshState } from '../src/lib/run.js';
 import { makePhone } from '../src/lib/phone.js';
@@ -245,4 +247,29 @@ test('the routes answer only what they know', async () => {
   const phone = makePhone({ hello: async () => ({}), decide: async () => ({}), list: async () => ({}), linkPull: async (b, who) => ({ who }), linkPush: async () => ({ ok: true }) });
   assert.deepEqual((await phone('POST', '/phone/link/pull', {})).body, { who: 'iPhone' });
   assert.equal((await makePhone({})('POST', '/phone/link/pull', {})).status, 404);
+});
+
+test("Morrow's own extension links with no code; nothing else can ask", () => {
+  // The unpacked zip's ID comes from the key in manifest.json.
+  const key = JSON.parse(readFileSync(new URL('../static/manifest.json', import.meta.url))).key;
+  const id = [...createHash('sha256').update(Buffer.from(key, 'base64')).digest('hex').slice(0, 32)].map((x) => String.fromCharCode(97 + parseInt(x, 16))).join('');
+  assert.ok(MORROW_EXTENSION_IDS.includes(id));
+  for (const m of MORROW_EXTENSION_IDS) assert.ok(pairAllowed({ remote: '127.0.0.1', origin: `chrome-extension://${m}` }));
+  assert.ok(!pairAllowed({ remote: '127.0.0.1', origin: `chrome-extension://${'a'.repeat(32)}` }), 'another extension');
+  assert.ok(!pairAllowed({ remote: '127.0.0.1', origin: 'https://evil.example' }), 'a web page');
+  assert.ok(!pairAllowed({ remote: '127.0.0.1' }), 'no origin');
+  assert.ok(!pairAllowed({ remote: '192.168.1.3', origin: `chrome-extension://${id}` }), 'another computer');
+});
+
+test('Windows hands over the key only for a Gmail account it has, and only while the link is on', () => {
+  const s = withDefaults({ account: 'Me@Example.com', accounts: [{ email: 'work@example.com' }], chromeLink: { key: KEY } });
+  assert.equal(s.chromeLink.on, true, 'on by itself');
+  assert.deepEqual(pairFor(s, 'me@example.com'), { ok: true, key: KEY });
+  assert.equal(pairFor(s, 'work@example.com').ok, true);
+  assert.equal(pairFor(s, 'other@example.com').code, 'account');
+  assert.equal(pairFor(s, '').ok, false);
+  assert.equal(pairFor(withDefaults({ ...s, chromeLink: { on: false, key: KEY } }), 'me@example.com').code, 'off');
+  assert.equal(pairFor(withDefaults({ ...s, chromeLink: { on: true, key: '' } }), 'me@example.com').code, 'off');
+  assert.equal(withDefaults({}).windowsLink.on, false);
+  assert.equal(withDefaults({ windowsLink: { off: true } }).windowsLink.off, true);
 });

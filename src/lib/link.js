@@ -59,6 +59,32 @@ export function linkAllowed({ remote, origin, auth } = {}, key = '') {
   return !!m && same(m[1], key);
 }
 
+// ---------- Linking by itself ----------
+// Morrow's own Chrome extension: the copy from the Chrome Web Store, and the zip loaded unpacked
+// (its ID is fixed by the key in manifest.json). Chrome sets the Origin of an extension's requests
+// itself, so no web page and no other extension can claim to be one of these.
+export const MORROW_EXTENSION_IDS = ['emidhhjdgginefeklmlklcpamdihkaio', 'fnjgbdkicgcibojcohcoolcnlgjmfkmb'];
+
+// Asking for the key with no key: only Morrow's own extension, on this computer. A program on this
+// computer could pretend, but such a program can already read Morrow's files.
+export function pairAllowed({ remote, origin } = {}) {
+  let r = String(remote || '').toLowerCase();
+  if (r.startsWith('::ffff:')) r = r.slice(7);
+  if (r !== '127.0.0.1' && r !== '::1') return false;
+  const m = String(origin || '').match(/^chrome-extension:\/\/([a-p]{32})$/);
+  return !!m && MORROW_EXTENSION_IDS.includes(m[1]);
+}
+
+// Windows hands the key over when the extension has a Gmail account open that this app has too.
+export function pairFor(settings = {}, account = '') {
+  const acct = String(account || '').toLowerCase().trim();
+  const key = settings.chromeLink?.key || '';
+  if (!settings.chromeLink?.on || !KEY.test(key)) return { ok: false, code: 'off', error: 'The link is off in Morrow for Windows' };
+  const mine = [settings.account, ...(settings.accounts || []).map((a) => a?.email)].filter(Boolean).map((e) => String(e).toLowerCase());
+  if (!acct || !mine.includes(acct)) return { ok: false, code: 'account', error: 'Morrow for Windows has another Gmail account open' };
+  return { ok: true, key };
+}
+
 // ---------- Entries: everything shared, one key each ----------
 
 // The same value always gives the same text, whatever order its keys were written in.
@@ -424,6 +450,7 @@ export function makeLinkRoutes(kit) {
       if (path === '/link/pull' && method === 'POST') return { status: 200, body: await kit.pull(body || {}, 'Chrome') };
       if (path === '/link/push' && method === 'POST') return { status: 200, body: await kit.push(body || {}, 'Chrome') };
       if (path === '/link/sort' && method === 'POST') return { status: 200, body: await kit.sort() };
+      if (path === '/link/pair' && method === 'POST' && kit.pair) return { status: 200, body: await kit.pair(body || {}) };
       return { status: 404, body: { error: 'Not found' } };
     } catch (e) {
       return { status: 500, body: { error: String(e?.message || e).slice(0, 300) } };

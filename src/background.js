@@ -11,7 +11,7 @@ import { readEmail, markOpened, setStatus, archive, unarchive, markDone, summari
 import { markPromise, openPromises } from './lib/promises.js';
 import { makeMcp, newMcpKey } from './lib/mcp.js';
 import { makePhone } from './lib/phone.js';
-import { LINK_PORT, settingsEntries, addLists, guard, changed, applySettings, applyState, hashOf, hashesOf, syncWithHub, makeLinkRoutes, hubPull, hubPush } from './lib/link.js';
+import { LINK_PORT, pairFor, settingsEntries, addLists, guard, changed, applySettings, applyState, hashOf, hashesOf, syncWithHub, makeLinkRoutes, hubPull, hubPush } from './lib/link.js';
 import { makeGranola, keyLooksRight } from './lib/granola.js';
 import { meetingBriefs, dueToNotify } from './lib/meetings.js';
 import { listAttachments, attachmentTexts } from './lib/attachments.js';
@@ -343,8 +343,9 @@ async function schedule() {
   // Snoozed mail comes back on time even while sorting is paused.
   chrome.alarms.create('wake', { delayInMinutes: 1, periodInMinutes: 5 });
   chrome.alarms.create('meetings', { delayInMinutes: 2, periodInMinutes: 15 });
-  // Linked with Morrow for Windows: catch up with what you did there every minute, paused or not.
-  if (!chrome.morrowDesktop && s.windowsLink?.on && s.windowsLink?.key) chrome.alarms.create('link', { delayInMinutes: 0.1, periodInMinutes: 1 });
+  // Linked with Morrow for Windows: catch up with what you did there, paused or not.
+  // Linked: every minute. Not yet: look for Morrow for Windows on this computer every 5 minutes.
+  if (!chrome.morrowDesktop && !s.windowsLink?.off) chrome.alarms.create('link', { delayInMinutes: 0.1, periodInMinutes: s.windowsLink?.on && s.windowsLink?.key ? 1 : 5 });
   if (s.paused) return;
   chrome.alarms.create('sort', { delayInMinutes: 1, periodInMinutes: checkMinutes(s) });
   if (state.import?.active) chrome.alarms.create('import', { delayInMinutes: 1, periodInMinutes: 1 });
@@ -1006,8 +1007,19 @@ if (chrome.morrowDesktop) {
       push: (body, who) => linkPush(body, who),
       // Sort now, pressed in the Chrome extension while this app sorts.
       sort: () => sortNow(),
+      // Morrow's own extension asks for the key, so nobody has to copy a code.
+      pair: async ({ account } = {}) => {
+        const out = pairFor(await getSettings(), account);
+        if (out.ok) log.info('Linked with the Chrome extension');
+        return out;
+      },
     }),
   };
+  // The link is on by itself, so it needs a key from the start.
+  (async () => {
+    const s = await getSettings();
+    if (s.chromeLink.on && !s.chromeLink.key) await local.set({ settings: { ...s, chromeLink: { ...s.chromeLink, key: newMcpKey() } } });
+  })().catch(() => {});
 }
 
 // The Chrome extension's side: it asks Morrow for Windows on this computer.
@@ -1035,9 +1047,32 @@ async function windowsCall(key, method, path, body, timeout = 15000) {
 
 const linkOn = (s) => !chrome.morrowDesktop && !!s.windowsLink?.on && !!s.windowsLink?.key;
 
+// Not linked yet: ask Morrow for Windows on this computer for the key. It answers Morrow's own
+// extension only, with a Gmail account it has too. Quiet when it isn't there.
+async function linkPair(settings) {
+  if (chrome.morrowDesktop || settings.windowsLink.off || !settings.account) return '';
+  let res;
+  try {
+    res = await windowsCall('', 'POST', '/link/pair', { account: settings.account }, 5000);
+  } catch {
+    return '';
+  }
+  if (!res?.ok || !/^[0-9a-f]{64}$/.test(res.key || '')) {
+    if (res?.error) await local.set({ linkStatus: { ok: false, at: Date.now(), error: res.error, code: res.code || '' } });
+    return '';
+  }
+  await local.set({ settings: { ...(await getSettings()), windowsLink: { on: true, key: res.key, off: false } } });
+  log.info('Linked with Morrow for Windows');
+  return res.key;
+}
+
 async function linkOnce() {
-  const settings = await getSettings();
-  if (!linkOn(settings)) return null;
+  let settings = await getSettings();
+  if (chrome.morrowDesktop) return null;
+  if (!linkOn(settings)) {
+    if (!(await linkPair(settings))) return null;
+    settings = await getSettings();
+  }
   const key = settings.windowsLink.key;
   const keyMark = hashOf(key);
   const saved = (await local.get('linkBase')).linkBase || {};
@@ -1068,6 +1103,8 @@ async function linkOnce() {
   } catch (e) {
     const status = { ok: false, at: Date.now(), error: String(e.message || e), code: e.code || '' };
     await local.set({ linkStatus: status });
+    // Morrow for Windows has a new key (a new code, or a new install): ask for it again next time.
+    if (e.code === 'bad_key') await local.set({ settings: { ...(await getSettings()), windowsLink: { on: false, key: '', off: false } } });
     return status;
   }
 }
@@ -1411,16 +1448,23 @@ chrome.runtime.onMessage.addListener((msg, _sender, reply) => {
       case 'chromeLinkInfo':
         return { ok: true, ...((await globalThis.morrowLinkInfo?.()) || { available: false }) };
       case 'windowsLink': {
-        // The Chrome extension: link to Morrow for Windows with its code, or unlink.
+        // The Chrome extension: unlink (and stay unlinked), link again by itself, or link with a code.
         const settings = await getSettings();
-        if (!msg.key) {
-          await local.set({ settings: { ...settings, windowsLink: { on: false, key: '' } } });
+        if (msg.unlink) {
+          await local.set({ settings: { ...settings, windowsLink: { on: false, key: '', off: true } } });
           await local.remove(['linkBase', 'linkStatus']);
           return { ok: true };
         }
+        if (!msg.key) {
+          await local.set({ settings: { ...settings, windowsLink: { ...settings.windowsLink, off: false } } });
+          const status = await linkSync();
+          if (status) return { ok: !!status.ok, error: status.error || '', status };
+          const why = (await local.get('linkStatus')).linkStatus;
+          return { ok: false, error: why?.error && Date.now() - why.at < 30000 ? why.error : 'Morrow for Windows isn’t answering on this computer. Check that it’s running (it lives in the tray).' };
+        }
         try {
           const hello = await windowsCall(msg.key, 'GET', '/link/hello', null, 6000);
-          await local.set({ settings: { ...(await getSettings()), windowsLink: { on: true, key: msg.key } } });
+          await local.set({ settings: { ...(await getSettings()), windowsLink: { on: true, key: msg.key, off: false } } });
           const first = await linkSync();
           return { ok: !!first?.ok, error: first?.error || '', hello, status: first };
         } catch (e) {
