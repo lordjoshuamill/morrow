@@ -2080,6 +2080,8 @@ async function saveDraft() {
 // In the full view Ask sits at the foot of the list, done Linear's way: a card with what you type
 // on top and a quiet toolbar under it. Answers show above it in the list column, so nothing floats
 // over the reader or the reply window. The side panel keeps its bar.
+// Dawn, Morrow's AI mark: a small sun rising over a line, like the logo.
+const DAWN_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 17.5h17"/><path d="M7 17.5a5 5 0 0 1 10 0"/><path d="M12 5.5V8M6.2 8.6l1.6 1.6M17.8 8.6l-1.6 1.6"/></svg>';
 const SEND_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6"/></svg>';
 const svgIn = (node, markup) => { node.innerHTML = markup; return node; }; // Morrow's own fixed icons.
 function buildAskComposer() {
@@ -2091,7 +2093,7 @@ function buildAskComposer() {
   svgIn(go, SEND_ICON);
   const at = el('button', { type: 'button', class: 'ask-at', id: 'ask-at', title: 'Tag a person, email, label, file or free times', 'aria-label': 'Tag something with @',
     onclick: () => { const i = $('#ask-input'); i.focus(); i.setRangeText(i.value && !/\s$/.test(i.value.slice(0, i.selectionStart)) ? ' @' : '@', i.selectionStart, i.selectionEnd, 'end'); i.dispatchEvent(new Event('input', { bubbles: true })); } }, '@');
-  $('#ask-form').append(el('div', { class: 'ask-tools' }, at, el('span', { class: 'ask-hint muted small' }, 'Enter to ask'), go));
+  $('#ask-form').append(el('div', { class: 'ask-tools' }, el('span', { class: 'ask-label' }, svgIn(el('span', { class: 'ask-label-ic', 'aria-hidden': 'true' }), DAWN_ICON), 'Ask Morrow'), at, el('span', { class: 'ask-hint muted small' }, 'Enter to ask'), go));
   $('#ask-input').placeholder = 'Ask or tell Morrow…';
   const typed = () => {
     const has = !!$('#ask-input').value.trim() || ui.askTokens?.length > 0;

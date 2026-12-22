@@ -37,7 +37,7 @@ export default function Inbox() {
         keyboardShouldPersistTaps="handled"
         ListHeaderComponent={(
           <>
-            <ScreenHeader title="Inbox" right={<RoundButton icon="sparkles" label="Ask Morrow" onPress={() => router.navigate('/ask')} />}>
+            <ScreenHeader title="Inbox" right={<RoundButton icon="sun.horizon" label="Ask Morrow" onPress={() => router.navigate('/ask')} />}>
               <SearchField value={query} onChangeText={setQuery} placeholder="Search sorted mail" />
             </ScreenHeader>
             {query ? null : <Brief needYou={needYou} todo={todo} drafts={drafts} ai={m.aiName} aiReady={m.aiReady} lastSync={m.lastSync} progress={m.progress} error={m.error} />}
@@ -82,7 +82,7 @@ function Brief({ needYou, todo, drafts, ai, aiReady, lastSync, progress, error }
           </Text>
         )}
         {error ? <Text style={[type.foot, { color: t.red }]}>{error}</Text> : null}
-        {!aiReady ? <Button small kind="tinted" title="Choose an AI to sort on this phone" icon="sparkles" onPress={() => router.navigate('/settings')} style={{ alignSelf: 'flex-start' }} /> : null}
+        {!aiReady ? <Button small kind="tinted" title="Choose an AI to sort on this phone" icon="sun.horizon" onPress={() => router.navigate('/settings')} style={{ alignSelf: 'flex-start' }} /> : null}
       </Card>
     </View>
   );

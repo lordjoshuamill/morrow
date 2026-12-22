@@ -53,7 +53,7 @@ export default function Ask() {
             <View style={{ gap: 8 }}>
               {SUGGESTIONS.map((s) => (
                 <Pressable key={s} onPress={() => send(s)} style={({ pressed }) => [st.suggestion, { backgroundColor: pressed ? t.fill : t.card }]}>
-                  <Icon name="sparkles" size={14} color={t.accent} />
+                  <Icon name="sun.horizon" size={14} color={t.accent} />
                   <Text style={[type.callout, { color: t.text }]}>{s}</Text>
                 </Pressable>
               ))}
