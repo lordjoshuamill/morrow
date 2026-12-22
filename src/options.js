@@ -1,5 +1,5 @@
 import { withDefaults, MODELS, SWATCHES, PROVIDERS, STATUS_KEYS, VOICE_PRESETS, CHECK_OPTIONS, checkMinutes, onDesktop, LANGUAGES } from './lib/settings.js';
-import { listOllamaModelInfo, pickModel, pickAskModel, isSmallModel, SUGGESTED_MODELS, pullOllamaModel } from './lib/providers/ollama.js';
+import { listOllamaModelInfo, pickModel, ollamaModelFor, isSmallModel, SUGGESTED_MODELS, pullOllamaModel } from './lib/providers/ollama.js';
 import { chromeAIStatus, chromeAIOptions } from './lib/providers/chromeai.js';
 import { monthlyEstimate, formatUSD } from './lib/cost.js';
 import { avatarEl, displayName } from './lib/avatar.js';
@@ -12,6 +12,7 @@ import { EXTENSION_URL } from './lib/links.js';
 import { waitForOllama, getOllama } from './lib/localai.js';
 import { GRANOLA_ORIGIN } from './lib/granola.js';
 import { ONLINE_SERVICES, serviceOf, onlineModelOf } from './lib/providers/online.js';
+import { jobModelsText } from './lib/jobmodels.js';
 import { mcpConfig } from './lib/mcp.js';
 
 const log = makeLogger('settings');
@@ -213,7 +214,7 @@ function renderModels() {
   $('#modelList').replaceChildren(
     ...Object.entries(MODELS).map(([id, m]) =>
       el('label', { class: 'model' },
-        el('input', { type: 'radio', name: 'model', value: id, checked: settings.model === id, onchange: () => { settings.model = id; save(); } }),
+        el('input', { type: 'radio', name: 'model', value: id, checked: settings.model === id, onchange: () => { settings.model = id; save(); renderJobModels(); } }),
         el('span', {}, el('b', {}, m.name), el('br'), el('span', { class: 'muted' }, m.note)),
         el('span', { class: 'price' }, `about ${formatUSD(monthlyEstimate(id, perDay))}`, el('small', {}, 'a month'))))
   );
@@ -237,6 +238,7 @@ function renderProviders() {
         el('span', { class: 'price' }, id === 'claude' ? el('span', {}, 'Paid') : id === 'online' ? el('span', {}, 'About $1 a month') : el('span', { class: 'free' }, 'Free'))))
   );
   document.querySelectorAll('.provider-panel').forEach((n) => n.classList.toggle('on', n.dataset.for === settings.provider));
+  renderJobModels();
   checkAI();
 }
 
@@ -301,6 +303,7 @@ async function checkAI() {
       $('#chromeStatus').textContent = r.text;
       $('#chromeDownload').hidden = (await chromeAIStatus()) !== 'downloadable';
     }
+    renderJobModels();
     renderSetup();
   })();
   try {
@@ -336,7 +339,17 @@ $('#chromeDownload').onclick = async () => {
   checkAI();
 };
 
+// Which model does which job, under the checkbox. Ollama's list comes from the last check.
+let ollamaInstalled = [];
+function renderJobModels() {
+  const box = $('#autoModels');
+  if (!box) return;
+  box.checked = settings.autoModels !== false;
+  $('#jobModels').textContent = jobModelsText(settings, ollamaInstalled);
+}
+
 function fillOllamaModels(models) {
+  ollamaInstalled = models;
   const select = $('#ollamaModel');
   if (!settings.ollamaModel && models.length) {
     settings.ollamaModel = pickModel(models);
@@ -352,14 +365,14 @@ function fillOllamaModels(models) {
   fillAskModels(models);
 }
 
-// Ask can use its own model. Automatic takes the biggest Qwen3 up to 8B, else the sorting model.
+// Ask can use its own model. Morrow picks the biggest Qwen3 up to 8B, else Qwen2.5, else the sorting model.
 function fillAskModels(models) {
   const select = $('#ollamaAskModel');
   if (!select) return;
-  const auto = pickAskModel(models, settings.ollamaModel || pickModel(models));
+  const auto = ollamaModelFor('agent', models, { ...settings, ollamaAskModel: '' });
   const size = (m) => (m.params ? ` (${m.params < 1 ? m.params.toFixed(1) : Math.round(m.params)}B)` : '');
   select.replaceChildren(
-    el('option', { value: '' }, auto ? `Automatic: ${auto}` : 'Automatic'),
+    el('option', { value: '' }, auto ? `Morrow picks: ${auto}` : 'Morrow picks'),
     ...models.map((m) => el('option', { value: m.name, ...(m.name === settings.ollamaAskModel ? { selected: '' } : {}) }, `${m.name}${size(m)}`))
   );
   const qwen3 = models.some((m) => /^qwen3/i.test(m.name));
@@ -643,6 +656,7 @@ function bindOnline() {
   modelSel.onchange = async () => {
     settings.onlineModel = modelSel.value;
     await save(true);
+    renderJobModels();
     checkAI();
   };
   $('#onlineConnect').onclick = async () => {
@@ -872,7 +886,8 @@ async function init() {
   ou.value = settings.ollamaUrl;
   ou.oninput = () => { settings.ollamaUrl = ou.value.trim().replace(/\/+$/, ''); save(); };
   $('#ollamaModel').onchange = (e) => { settings.ollamaModel = e.target.value; save(); checkAI(); };
-  $('#ollamaAskModel').onchange = (e) => { settings.ollamaAskModel = e.target.value; save(); };
+  $('#ollamaAskModel').onchange = (e) => { settings.ollamaAskModel = e.target.value; save(); renderJobModels(); };
+  $('#autoModels').onchange = (e) => { settings.autoModels = e.target.checked; save(); fillAskModels(ollamaInstalled); renderJobModels(); };
   $('#ollamaRefresh').onclick = async () => { await checkAI(); toast('Checked Ollama'); };
   // Gets Ollama (Windows installs it, Chrome opens its download page) and waits for it to run.
   $('#getOllama').onclick = async () => {

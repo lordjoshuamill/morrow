@@ -156,11 +156,22 @@ export async function askAgent({ decide, kit, state, question, history = [], tag
   const done = new Set();
   let repeats = 0;
   let final = null;
+  // Morrow moves up to a stronger model when this one gets stuck, if the AI says there is one.
+  let strong = false;
+  let stronger = false;
+  let models = [];
+  const stepUp = () => {
+    if (strong || !stronger) return false;
+    strong = true;
+    return true;
+  };
 
   const call = async (tools) => {
     const known = [...(kit?.refs?.keys() || [])];
-    const d = await decide({}, { mode: 'agent', items, question: q, history: turns, now, ...(tags ? { tags } : {}), steps, stepsLeft: tools.length > 1 ? maxSteps - steps.length : 0, tools, known });
+    const d = await decide({}, { mode: 'agent', items, question: q, history: turns, now, ...(tags ? { tags } : {}), steps, stepsLeft: tools.length > 1 ? maxSteps - steps.length : 0, tools, known, ...(strong ? { strong: true } : {}) });
     countUse(state, d);
+    if (!strong) stronger = !!d?.stronger;
+    if (d?.model && !models.includes(d.model)) models.push(d.model);
     return d;
   };
 
@@ -169,6 +180,7 @@ export async function askAgent({ decide, kit, state, question, history = [], tag
     const offered = left > 0 && repeats < 2 ? [...names, 'answer'] : ['answer'];
     const d = await call(offered);
     if (d?.skipped && d.skipped !== 'empty') {
+      if (stepUp()) continue;
       if (!steps.length) throw new Error('The AI did not answer. Try asking another way.');
       if (offered.length === 1) break;
       repeats = 2;
@@ -182,7 +194,7 @@ export async function askAgent({ decide, kit, state, question, history = [], tag
     }
     const key = `${d.tool} ${JSON.stringify(d.args)}`;
     if (done.has(key)) {
-      repeats += 1;
+      if (!stepUp()) repeats += 1;
       steps.push({ tool: d.tool, args: d.args, text: 'You already took this step. Its result is above. Use it, or answer.' });
       continue;
     }
@@ -225,5 +237,7 @@ export async function askAgent({ decide, kit, state, question, history = [], tag
     action: final.action || null,
     drafts: drafts.map((x) => ({ id: x.id || '', to: oneLine(x.to, 160), subject: oneLine(x.subject, 160), text: String(x.text || '').slice(0, 1500) })),
     steps: steps.map((s) => stepLabel(s.tool, s.args)),
+    models,
+    steppedUp: strong,
   };
 }

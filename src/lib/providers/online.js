@@ -2,6 +2,7 @@
 // for most inboxes). Works when your computer is off. Your mail goes to that service to be read.
 import { buildPrompt, parseDecision } from '../prompt.js';
 import { isMetaModel } from './ollama.js';
+import { jobOf, autoModelsOn } from '../jobs.js';
 
 // Prices are dollars per million tokens, from each service's own pages on Dec 22, 2026.
 export const ONLINE_SERVICES = {
@@ -16,6 +17,9 @@ export const ONLINE_SERVICES = {
       'Qwen/Qwen3-235B-A22B-Instruct-2507': { name: 'Qwen3 235B', note: 'Best writing, still cheap', inPerM: 0.09, outPerM: 0.55 },
     },
     defaultModel: 'Qwen/Qwen3-32B',
+    // Ask plans in steps and uses tools, which the big Qwen does best. It costs about the same to
+    // read and a little more to write, and Ask writes little.
+    jobs: { steps: 'Qwen/Qwen3-235B-A22B-Instruct-2507' },
   },
   openrouter: {
     name: 'OpenRouter',
@@ -42,6 +46,16 @@ export class OnlineError extends Error {
 
 export const serviceOf = (settings = {}) => ONLINE_SERVICES[settings.onlineService] || ONLINE_SERVICES.deepinfra;
 export const onlineModelOf = (settings = {}) => settings.onlineModel || serviceOf(settings).defaultModel;
+// The model that does a job (see jobs.js): the service's pick for that job when it has one, else
+// the model in Settings. A free model stays free: Morrow never moves a free key onto a paid model.
+export function onlineModelFor(mode, settings = {}) {
+  const chosen = onlineModelOf(settings);
+  if (!autoModelsOn(settings) || /:free$/.test(chosen)) return chosen;
+  const svc = serviceOf(settings);
+  const pick = svc.jobs?.[jobOf(mode)];
+  return pick && svc.models[pick] ? pick : chosen;
+}
+
 export const onlineName = (settings = {}) => {
   const svc = serviceOf(settings);
   const m = onlineModelOf(settings);
@@ -89,6 +103,10 @@ export function costOfOnline(settings, usage = {}) {
 
 export async function classifyOnline(email, settings, fetchImpl = fetch, opts = {}) {
   const svc = serviceOf(settings);
+  if (!opts.modelChosen) {
+    settings = { ...settings, onlineModel: onlineModelFor(opts.mode, settings) };
+    opts = { ...opts, modelChosen: true };
+  }
   if (!settings.onlineKey) throw new OnlineError(`Add your ${svc.name} key in Settings, under AI`, 'no_key', 401);
   const model = onlineModelOf(settings);
   if (isMetaModel(model)) throw new OnlineError('Morrow does not use Meta models. Pick another model in Settings', 'meta');
