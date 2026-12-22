@@ -268,6 +268,20 @@
           <div class="row"><button type="button" id="chromeDownload" hidden>Download the model</button></div>
         </div>
 
+        <div class="provider-panel" data-for="online">
+          <p class="muted small">Qwen runs on the service's computers, so it works when this computer is off. Your mail is sent to that service to be read. You pay them per use, about a dollar a month for most inboxes.</p>
+          <div class="grid2">
+            <label class="field">Service<select id="onlineService"></select></label>
+            <label class="field">Model<select id="onlineModel"></select></label>
+          </div>
+          <label class="field">API key
+            <small id="onlineKeyHelp">Make one on the service's site, then paste it here.</small>
+            <input id="onlineKey" type="password" autocomplete="off" spellcheck="false" />
+          </label>
+          <div class="row"><button type="button" id="onlineConnect">Connect</button></div>
+          <p id="onlineStatus" class="muted small" role="status"></p>
+        </div>
+
         <div class="provider-panel" data-for="claude">
           <label class="field">Claude API key
             <small>Create one in the Claude Console under API keys.</small>

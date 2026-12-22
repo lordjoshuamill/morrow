@@ -20,6 +20,7 @@ These details stay on your device, except that a tagged item, your free times or
 ## Where your data goes
 - Your settings, labels and a list of messages already sorted are stored in Chrome on your device.
 - If you use Ollama or Chrome's built-in AI, email text is processed on your own computer and does not leave it.
+- If you choose online Qwen, the same email text is sent to the service you picked (DeepInfra or OpenRouter), using your own API key. That service's terms and privacy policy apply to that processing.
 - If you choose Claude, the text of each email Morrow sorts is sent to Anthropic's API, using your own API key, to get a label and a draft. Anthropic's own terms and privacy policy apply to that processing. The same goes for an email you ask Morrow to summarize or rewrite a draft for, and, when you ask a question about your inbox, for the sender, subject, one-line summary, status, label and date of up to 80 recent emails (not their full text).
 - Morrow sends labels and drafts back to your Gmail through Google's Gmail API, and archives an email only when you ask it to in the side panel.
 - Morrow has no server. Its makers never receive your email, your sign-in, your API key or any usage data.

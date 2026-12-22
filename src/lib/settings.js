@@ -9,6 +9,7 @@ export const onDesktop = () => !!globalThis.chrome?.morrowDesktop;
 export const PROVIDERS = {
   ollama: { name: 'Ollama', note: 'Free and open source. Runs a model you choose on this computer.' },
   chrome: { name: "Chrome's built-in AI", note: "Free. Google's Gemini Nano, built into Chrome. Needs about 16 GB of memory and 22 GB of free disk." },
+  online: { name: 'Online Qwen', note: 'Open-source Qwen run online by DeepInfra or OpenRouter. About a dollar a month, and works when this computer is off.' },
   claude: { name: 'Claude', note: 'The best drafts. Paid per email to Anthropic.' },
 };
 
@@ -65,6 +66,10 @@ export const DEFAULTS = {
   ollamaModel: '',
   // The model Ask uses. Empty: the biggest Qwen3 up to 8B that is installed, else the sorting model.
   ollamaAskModel: '',
+  // Online Qwen: which service, your key there, and the model (empty: the service's default).
+  onlineService: 'deepinfra',
+  onlineKey: '',
+  onlineModel: '',
   statusLabels: DEFAULT_STATUS_LABELS,
   smartLabels: DEFAULT_SMART_LABELS,
   instructions: [],
@@ -223,6 +228,7 @@ export const usesCap = (s) => s.provider === 'claude';
 
 export function aiReady(s) {
   if (s.provider === 'claude') return !!s.anthropicKey;
+  if (s.provider === 'online') return !!s.onlineKey;
   // Ollama picks an installed model by itself when none is chosen.
   return true;
 }
