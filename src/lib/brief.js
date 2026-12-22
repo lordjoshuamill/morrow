@@ -23,6 +23,8 @@ export function briefData(state = {}, { now = Date.now() } = {}) {
     urgent: urgent.length,
     waiting: g.waiting.length,
     wakingToday: waking.length,
+    autoArchived: (state.items || []).filter((i) => i.autoArchived && i.archived && !i.done && i.autoArchived >= now - DAY).length,
+    screening: (state.items || []).filter((i) => i.screening && !i.done).length,
     top: top.map((i) => i.id),
   };
 }

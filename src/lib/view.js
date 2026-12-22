@@ -114,6 +114,8 @@ export const EXTRA_BOXES = {
   snoozed: { name: 'Snoozed', test: (i) => !!i.snoozedUntil, all: true, order: (a, b) => a.snoozedUntil - b.snoozedUntil },
   done: { name: 'Done', test: (i) => !!i.done },
   archived: { name: 'Archived', test: (i) => !!i.archived && !i.done && !i.snoozedUntil },
+  screener: { name: 'Screener', test: (i) => !!i.screening && !i.done, all: true },
+  autoarchived: { name: 'Archived for you', test: (i) => !!i.autoArchived && !!i.archived && !i.done && !i.snoozedUntil },
 };
 
 export function boxItems(state = {}, key = '', { now = Date.now(), query = '', days = 30 } = {}) {

@@ -993,3 +993,12 @@ body:has(.compose:not(.min)) .ask-launch { display: none; }
   .cat.on, .cat.on:hover:not(:disabled) { background: #2a2a30; color: var(--text); box-shadow: inset 0 0 0 0.5px rgba(255,255,255,.1), 0 1px 2px rgba(0,0,0,.4); }
 }
 @media (prefers-reduced-motion: reduce) { .mb:hover .mb-ic svg, .mb:hover .mb-ic.live svg { transform: none; } }
+
+/* Smart inbox: the Screener, auto-archive and Translate. */
+.mark-new { color: var(--orange, #c2410c); font-weight: 600; display: inline-flex; align-items: center; gap: 5px; }
+.mark-new::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+.translation { white-space: pre-wrap; line-height: 1.5; }
+.box-note { margin: 4px 0 10px; padding: 0 2px; }
+.box-note.row { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.brief-recap { margin-top: 2px; }
+.brief-recap .link { padding: 0; }

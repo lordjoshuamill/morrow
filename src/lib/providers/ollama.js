@@ -103,6 +103,8 @@ export function buildOllamaRequest(email, settings, opts = {}) {
       ? { temperature: opts.retry ? 0 : 0.2, num_predict: 700, num_ctx: 8192 }
       : ask
       ? { temperature: 0.2, num_predict: 900, num_ctx: 8192 }
+      : opts.mode === 'translate'
+        ? { temperature: 0, num_predict: 2400, num_ctx: 8192 }
       : opts.retry
         ? { temperature: 0, num_predict: 700 }
         : { temperature: 0.2, num_predict: 700, repeat_penalty: 1.15 },
