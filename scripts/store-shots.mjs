@@ -54,7 +54,7 @@ const now = Date.now();
 await sw.evaluate(({ now }) => {
   const h = (x) => new Date().setHours(x, 0, 0, 0);
   return Promise.all([chrome.storage.session.set({ auth: { token: 'shot', expiresAt: Date.now() + 3600e3 } }), chrome.storage.local.set({
-    settings: { version: 4, onboarded: true, account: 'you@example.com', provider: 'claude', anthropicKey: 'shot', model: 'claude-haiku-5-5', ollamaModel: 'qwen3:4b' },
+    settings: { version: 4, onboarded: true, account: 'you@example.com', provider: 'claude', anthropicKey: 'shot', model: 'claude-haiku-5-5', ollamaModel: 'qwen3:4b', setupHidden: true, tourDone: true },
     state: {
       opened: ['3', '4', '6'],
       lastRun: h(11), runs: [{ at: h(7), sorted: 9, drafts: 2 }, { at: h(9), sorted: 4, drafts: 1 }, { at: h(11), sorted: 5, drafts: 1 }],
