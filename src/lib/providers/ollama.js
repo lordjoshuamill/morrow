@@ -89,7 +89,7 @@ export function buildOllamaRequest(email, settings, opts = {}) {
   const p = buildPrompt(email, settings, localOpts(opts));
   return {
     model: settings.ollamaModel,
-    ...(thinksByDefault(settings.ollamaModel) ? { think: false } : {}),
+    ...(thinksByDefault(settings.ollamaModel) ? { think: false } : agent && reasonsAlways(settings.ollamaModel) ? { think: 'low' } : {}),
     // Streaming makes Ollama answer at once and keep sending, so slow computers don't hit Chrome's
     // 30-second wait limit for a first reply.
     stream: true,
@@ -127,12 +127,15 @@ export function pickAskModel(models = [], fallback = '') {
   return list[0]?.name || fallback;
 }
 
-// Models that are good with tools, from Qwen3 down to Qwen2.5. Vision and coding variants are left out.
+// Models that are good with tools: Qwen3 and OpenAI's open gpt-oss first, then Qwen2.5. Vision
+// and coding variants are left out.
 const toolRank = (name = '') => {
   const n = String(name).split('/').pop();
   if (/(vl|coder|embed|math)/i.test(n)) return 0;
-  return /^qwen3/i.test(n) ? 3 : /^qwen2\.5/i.test(n) ? 2 : 0;
+  return /^(qwen3|gpt-oss)/i.test(n) ? 3 : /^qwen2\.5/i.test(n) ? 2 : 0;
 };
+// gpt-oss always reasons before it answers. Low effort keeps each Ask step quick.
+export const reasonsAlways = (name = '') => /^gpt-oss/i.test(String(name).split('/').pop());
 const listed = (models = []) =>
   models.map((m) => (typeof m === 'string' ? { name: m, params: paramsB(m) } : { ...m, params: m.params ?? paramsB(m) })).filter((m) => usable(m.name));
 
@@ -172,6 +175,9 @@ export function ollamaModelFor(mode, models = [], settings = {}, { strong = fals
   const auto = autoModelsOn(settings);
   if (job === 'steps') {
     if (settings.ollamaAskModel) return settings.ollamaAskModel;
+    // A main model that is already good with tools (Qwen3, gpt-oss) does Ask too. It is loaded
+    // already and is usually the strongest the computer runs, so a smaller one would only do worse.
+    if (toolRank(main) >= 3) return (auto && strong && pickStrongerModel(models, main)) || main;
     const base = pickAskModel(models, auto ? pickToolModel(models, main) : main);
     return (auto && strong && pickStrongerModel(models, base)) || base;
   }

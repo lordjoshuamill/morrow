@@ -6,7 +6,7 @@ import { cleanText } from './lib/mime.js';
 import { hasRemoteImages, emailDocument } from './lib/emailhtml.js';
 import { avatarEl, displayName, senderDomain, isCompanySender } from './lib/avatar.js';
 import { makeLogger, catchUncaught } from './lib/log.js';
-import { makeEl, relTime, statusOf, groupItems, boxItems, EXTRA_BOXES, emailView, answerView, STATUS_NAMES, DAY, CATEGORIES, inCategory } from './lib/view.js';
+import { makeEl, relTime, statusOf, groupItems, boxItems, EXTRA_BOXES, emailView, answerView, STATUS_NAMES, DAY, CATEGORIES, inCategory, noticeWords } from './lib/view.js';
 import { snoozeChoices } from './lib/snooze.js';
 import { reviewQueue, reviewPosition, nextIndex, stillOpen, REVIEW_KEYS } from './lib/review.js';
 import { newsletterSenders, unsubscribeCompose } from './lib/newsletters.js';
@@ -123,22 +123,34 @@ async function copyLogs() {
 
 function showNotice(text, button, kind = 'error') {
   const notice = $('#notice');
+  const key = `${kind}\n${text}`;
+  // Dismissed: stays away until something new goes wrong.
+  if (ui.dismissedNotice === key) { notice.hidden = true; return; }
   notice.hidden = false;
-  notice.className = `notice ${kind}`;
+  notice.className = `notice ${kind || 'plain'}`;
+  const words = kind === 'error' ? noticeWords(text) : { title: text, detail: '' };
   const copy = kind === 'error' ? el('button', { type: 'button', class: 'link copy-logs', onclick: copyLogs }, 'Copy logs') : null;
   const actions = [button, copy].filter(Boolean);
-  notice.replaceChildren(...[el('p', {}, text), actions.length ? el('div', { class: 'notice-actions' }, ...actions) : null].filter(Boolean));
-  if (ui.view) toast(text);
+  const close = el('button', { type: 'button', class: 'notice-close', title: 'Dismiss', 'aria-label': 'Dismiss', onclick: () => { ui.dismissedNotice = key; notice.hidden = true; hideToast(); } }, '×');
+  notice.replaceChildren(
+    el('span', { class: 'notice-ic', 'aria-hidden': 'true' }, kind === 'error' ? '!' : 'i'),
+    el('div', { class: 'notice-body' },
+      el('p', { class: 'notice-title' }, words.title),
+      words.detail ? el('p', { class: 'notice-detail' }, words.detail) : null,
+      actions.length ? el('div', { class: 'notice-actions' }, ...actions) : null),
+    close);
+  if (ui.view) toast(words.title, null, { close: true });
 }
 
 let toastTimer = 0;
-function toast(text, undo) {
+function toast(text, undo, { close = false } = {}) {
   const t = $('#toast');
   clearTimeout(toastTimer);
   const kids = [el('span', {}, text)];
   if (undo) {
     kids.push(el('button', { type: 'button', class: 'link toast-undo', onclick: () => { hideToast(); undo(); } }, 'Undo'));
   }
+  if (close) kids.push(el('button', { type: 'button', class: 'toast-close', title: 'Dismiss', 'aria-label': 'Dismiss', onclick: hideToast }, '×'));
   t.replaceChildren(...kids);
   t.hidden = false;
   toastTimer = setTimeout(hideToast, 6000);
@@ -2131,12 +2143,18 @@ function setAsk(state) {
 function renderChat() {
   const log = $('#chat-log');
   const all = ui.state.items || [];
+  // Redrawing the chat (each step Ask takes, a status check) keeps your place when you've scrolled
+  // up to read. It moves to the newest message only when you were already there or asked something new.
+  const atEnd = log.scrollHeight - log.scrollTop - log.clientHeight < 48;
+  const keepTop = log.scrollTop;
+  const grew = ui.chat.length !== ui.chatDrawn;
+  ui.chatDrawn = ui.chat.length;
   $('#ask-form').classList.toggle('thinking', ui.chat.some((t) => t.pending || t.action?.state === 'running'));
   // Only a turn that is new slides in; redrawing the chat after an action doesn't replay it.
   log.replaceChildren(...ui.chat.map((t) => el('div', { class: t.shown ? 'turn still' : 'turn' },
     el('p', { class: 'q' }, ...(t.tags || []).map((x) => el('span', { class: `tag-chip in-q k-${x.kind}` }, el('span', { class: 'tag-at', 'aria-hidden': 'true' }, '@'), el('span', { class: 'tag-text' }, x.label))), t.q),
     t.pending ? pendingView(t)
-      : t.error ? el('p', { class: 'chat-error' }, t.error)
+      : t.error ? el('div', { class: 'chat-error' }, el('p', {}, t.error), el('button', { type: 'button', class: 'notice-close', title: 'Dismiss', 'aria-label': 'Dismiss', onclick: () => { ui.chat = ui.chat.filter((x) => x !== t); renderChat(); } }, '×'))
         : answerView(document, t.a, t.ids.map((id) => all.find((i) => i.id === id) || askRef(id)).filter(Boolean), openEmail),
     !t.pending && t.drafts?.length ? draftsCard(t) : null,
     !t.pending && t.steps?.length ? el('p', { class: 'muted ask-steps' }, stepsLine(t.steps)) : null,
@@ -2145,7 +2163,7 @@ function renderChat() {
   if (ui.chat.length) log.append(el('button', { type: 'button', class: 'link clear', onclick: () => { ui.chat = []; renderChat(); } }, 'Clear'));
   log.hidden = !ui.chat.length;
   $('#chat-suggest').replaceChildren(...(ui.chat.length ? [] : SUGGEST.map((q) => el('button', { type: 'button', class: 'chip', onclick: () => askInbox(q) }, q))));
-  log.scrollTop = log.scrollHeight;
+  log.scrollTop = atEnd || grew ? log.scrollHeight : keepTop;
   if (FULL && $('#ask-title')) {
     $('#ask-title').textContent = ui.chat[0]?.q ? ui.chat[0].q : 'Ask Morrow';
     // A dot on the button says a conversation is waiting behind it.
@@ -2172,6 +2190,8 @@ const STEP_WORDS = [
   [/^Looking up/, 'looked up a contact', 'contacts looked up'],
   [/Drive$|in Drive/, 'looked in Drive', 'Drive searches'],
   [/^Writing a draft/, 'wrote a draft', 'drafts written'],
+  [/^Couldn’t write a draft/, 'couldn’t write a draft', 'drafts that couldn’t be written'],
+  [/^Couldn’t (open|search)|^A step didn’t/, 'one step didn’t work', 'steps that didn’t work'],
 ];
 function stepsLine(steps) {
   const parts = [];

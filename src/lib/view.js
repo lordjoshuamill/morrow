@@ -162,3 +162,15 @@ export function inCategory(groups, category) {
     promotion: keep(groups.promotion),
   };
 }
+
+// An error in plain words: a short title, and Ollama's or Gmail's own words under it, without the JSON.
+export function noticeWords(text = '') {
+  const t = String(text);
+  const inner = (t.match(/"(?:error|message)"\s*:\s*"((?:[^"\\]|\\.)*)/) || [])[1];
+  const raw = (inner ? inner.replace(/\\\\/g, '\\').replace(/\\"/g, '"') : t).trim();
+  if (/llama-server binary not found|error starting llama-server/i.test(t)) return { title: 'Ollama couldn’t start its model', detail: 'Quit Ollama and open it again. If this keeps happening, install Ollama again from ollama.com.' };
+  if (/Ollama is not running/i.test(t)) return { title: 'Ollama isn’t running', detail: 'Open Ollama on this computer. Morrow carries on by itself once it answers.' };
+  const m = t.match(/^(The last check stopped|[^:]{4,60}):\s*([\s\S]+)$/);
+  if (m) return { title: m[1], detail: (inner ? raw : m[2]).replace(/\s+/g, ' ').slice(0, 220) };
+  return { title: t.slice(0, 200), detail: '' };
+}

@@ -42,7 +42,7 @@ await app.evaluate(() => {
   globalThis.fetch = async (input, init = {}) => {
     const url = String(input?.url || input);
     if (url.startsWith('http://127.0.0.1:11999/')) {
-      if (url.endsWith('/api/tags')) return json({ models: [{ name: 'qwen2.5:3b', details: { parameter_size: '3B' } }, { name: 'qwen3:4b', details: { parameter_size: '4B' } }] });
+      if (url.endsWith('/api/tags')) return json({ models: [{ name: 'qwen2.5:3b', details: { parameter_size: '3B' } }, { name: 'qwen3:4b', details: { parameter_size: '4B' } }, { name: 'gpt-oss:20b', details: { parameter_size: '20.9B' } }] });
       // A little thinking time, so the panel's progress line can be seen.
       await new Promise((r) => setTimeout(r, 400));
       const body = JSON.parse(init.body);
@@ -50,7 +50,10 @@ await app.evaluate(() => {
       const text = body.messages[1].content;
       seen.ai.push({ model: body.model, think: body.think, system: system.slice(0, 80), steps: (text.match(/^Step \d+:/gm) || []).length });
       let out;
-      if (/one step at a time/.test(system)) {
+      if (/one step at a time/.test(system) && /The user's question: Reply to Fred/.test(text)) {
+        // A weak model's run: a made-up id, then an answer that claims a draft.
+        out = !/^Step 1:/m.test(text) ? step({ tool: 'draft_reply', id: 'context', instruction: 'thanks' }) : step({ answer: "I've drafted a reply for Fred about the meeting recap." });
+      } else if (/one step at a time/.test(system)) {
         if (!/^Step 1:/m.test(text)) out = step({ tool: 'search_mail', query: 'from:kayjo invoice' });
         else if (!/^Step 2:/m.test(text)) out = step({ tool: 'read_email', id: (text.match(/"id":"(s\d)"/) || [])[1] || '' });
         else if (!/^Step 3:/m.test(text)) out = step({ tool: 'draft_reply', id: 's1', instruction: 'say I will pay invoice 42 on Friday' });
@@ -127,8 +130,65 @@ ok('nothing was sent', seen.sent === 0 && !seen.gmail.some((g) => /send/.test(g)
 ok('the answer shows, with the email it found', /invoice 42/.test(ui.answer) && /Invoice 42/.test(ui.ref));
 ok('the steps show under the answer', ui.steps === 'Searched your mail, read an email, wrote a draft');
 ok('the draft card says it was saved, with its text', ui.card === 'Draft saved in Gmail' && /pay invoice 42 on Friday/.test(ui.peek));
+// A made-up id never reaches Gmail, and a claimed draft that wasn't saved is called out.
+await main.evaluate(async () => {
+  const { settings } = await chrome.storage.local.get('settings');
+  await chrome.storage.local.set({ settings: { ...settings, ollamaModel: 'gpt-oss:20b' } });
+});
+await wait(300);
+const before = (await app.evaluate(() => globalThis.__ask)).gmail.length;
+await main.fill('#ask-input', 'Reply to Fred and thank him for the recap');
+await main.press('#ask-input', 'Enter');
+await main.waitForFunction(() => document.querySelectorAll('div.turn .answer-text').length >= 2, null, { timeout: 30000 });
+const second = { answer: await main.textContent('div.turn:last-of-type .answer-text'), steps: await main.textContent('div.turn:last-of-type .ask-steps') };
+const seen2 = await app.evaluate(() => globalThis.__ask);
+ok('Ask used gpt-oss:20b, the main model, at low reasoning', seen2.ai.slice(-2).every((x) => x.model === 'gpt-oss:20b' && x.think === 'low'));
+ok('the made-up id never reached Gmail', !seen2.gmail.slice(before).some((g) => /context/.test(g)));
+ok('the answer says no draft was saved', /couldn't save that draft, so nothing is in Gmail Drafts/.test(second.answer));
+ok('the steps say the draft failed', second.steps === 'Couldn’t write a draft');
+ok('no draft card for a draft that wasn’t saved', (await main.$$('.ask-drafts')).length === 1);
+if (shots) await main.screenshot({ path: `${shots}/ask-no-draft.png` });
+
+// The chat scrolls with the mouse wheel once it holds more than fits.
+const log = await main.$eval('#chat-log', (n) => ({ sh: n.scrollHeight, ch: n.clientHeight }));
+ok('the chat is taller than its window, so it scrolls', log.sh > log.ch + 20);
+await main.$eval('#chat-log', (n) => { n.scrollTop = n.scrollHeight; });
+const box = await main.$eval('#chat-log', (n) => { const r = n.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; });
+const top0 = await main.$eval('#chat-log', (n) => n.scrollTop);
+await main.mouse.move(box.x, box.y);
+await main.mouse.wheel(0, -400);
+await wait(400);
+ok('the mouse wheel scrolls the chat up', (await main.$eval('#chat-log', (n) => n.scrollTop)) < top0);
+
+// While Ask works, each step redraws the chat. Someone reading higher up keeps their place.
+await main.fill('#ask-input', 'Find the Kayjo invoice and draft a reply saying I will pay on Friday');
+await main.press('#ask-input', 'Enter');
+await main.waitForSelector('.turn .thinking', { timeout: 10000 });
+await main.$eval('#chat-log', (n) => { n.scrollTop = 0; });
+await main.mouse.wheel(0, 120);
+await wait(200);
+const reading = await main.$eval('#chat-log', (n) => n.scrollTop);
+await main.waitForFunction(() => document.querySelectorAll('.ask-steps').length >= 3 || !document.querySelector('.turn .thinking'), null, { timeout: 30000 });
+const after = await main.$eval('#chat-log', (n) => n.scrollTop);
+ok('steps that redraw the chat don’t pull you away from what you’re reading', Math.abs(after - reading) < 5);
+
+// Errors: a plain title, the detail under it, and a dismiss button that keeps it away.
+await main.evaluate(async () => {
+  const { state } = await chrome.storage.local.get('state');
+  await chrome.storage.local.set({ state: { ...state, lastError: 'Ollama answered 500: {"error":"error starting llama-server: llama-server binary not found (checked: C:\\Users\\x)"}' } });
+});
+await main.waitForSelector('#notice:not([hidden]) .notice-title', { timeout: 10000 });
+const notice = { title: await main.textContent('#notice .notice-title'), detail: await main.textContent('#notice .notice-detail'), copy: await main.$('#notice .copy-logs') };
+ok('the error has a plain title and what to do', notice.title === 'Ollama couldn’t start its model' && /Quit Ollama/.test(notice.detail) && !!notice.copy);
+if (shots) await main.screenshot({ path: `${shots}/notice.png` });
+await main.click('#notice .notice-close');
+await wait(200);
+await main.evaluate(async () => { const { state } = await chrome.storage.local.get('state'); await chrome.storage.local.set({ state: { ...state, lastRun: Date.now() } }); });
+await wait(600);
+ok('dismiss hides the error, and it stays hidden', await main.$eval('#notice', (n) => n.hidden));
+
 // The email Ask found opens like any other, though it isn't in Morrow's list.
-await main.click('div.turn:last-of-type .answer .ref');
+await main.click('div.turn:first-of-type .answer .ref');
 await main.waitForSelector('#detail .detail-subject', { timeout: 10000 });
 ok('the found email opens', /Invoice 42/.test(await main.textContent('.detail-subject')));
 if (shots) await main.screenshot({ path: `${shots}/ask-opened.png` });

@@ -1,10 +1,10 @@
 // Ask in steps: the AI picks tools one at a time, Morrow runs them, and the answer comes back checked.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { askAgent, makeTools, wantsDraft, stepLabel, MAX_DRAFTS } from '../src/lib/agent.js';
+import { askAgent, makeTools, wantsDraft, stepLabel, claimsDraft, MAX_DRAFTS } from '../src/lib/agent.js';
 import { buildPrompt, parseDecision, normalizeStep, agentSteps } from '../src/lib/prompt.js';
 import { buildRequest } from '../src/lib/classify.js';
-import { buildOllamaRequest, classifyOllama, pickAskModel, thinksByDefault } from '../src/lib/providers/ollama.js';
+import { buildOllamaRequest, classifyOllama, pickAskModel, thinksByDefault, ollamaModelFor } from '../src/lib/providers/ollama.js';
 import { classifyChromeAI } from '../src/lib/providers/chromeai.js';
 import { freshState } from '../src/lib/run.js';
 import { withDefaults } from '../src/lib/settings.js';
@@ -146,7 +146,8 @@ test('the step limit forces an answer, and a model that never answers gets a pla
 
 test(`at most ${MAX_DRAFTS} drafts for one question`, async () => {
   let made = 0;
-  const kit = makeTools({ gmail: fakeGmail([]), stateItems: items, writeDraft: async (id) => ({ id, to: 'x', subject: 's', text: `d${++made}` }) });
+  const many = Array.from({ length: 9 }, (_, i) => ({ id: `e${i}`, threadId: `t${i}`, from: 'x', subject: 's', status: 'needs_reply', date: NOW }));
+  const kit = makeTools({ gmail: fakeGmail([]), stateItems: many, writeDraft: async (id) => ({ id, to: 'x', subject: 's', text: `d${++made}` }) });
   let i = 0;
   const decide = async (_e, opts) => (opts.tools.length > 1 && i < 9 ? step('draft_reply', { id: `e${i++}`, instruction: 'ok' }) : answer('Done.'));
   const out = await askAgent({ decide, kit, state: freshState(), question: 'draft replies to all of them', maxSteps: 8 });
@@ -169,7 +170,7 @@ test('search reads only headers, skips drafts, and says what Morrow already sort
 
 test('read_thread gives the conversation oldest first, and the calendar tools only when Calendar is on', async () => {
   const gmail = fakeGmail([mail('a1', { threadId: 'T', body: 'First', date: NOW - 7200e3 }), mail('a2', { threadId: 'T', from: 'Me <me@x.com>', body: 'Second', date: NOW - 3600e3 })]);
-  const kit = makeTools({ gmail, stateItems: [] });
+  const kit = makeTools({ gmail, stateItems: [{ id: 'a2', threadId: 'T' }] });
   const t = await kit.tools.read_thread({ id: 'a2' });
   assert.ok(t.text.indexOf('First') < t.text.indexOf('Second'));
   assert.ok(!kit.names.includes('calendar'));
@@ -221,4 +222,53 @@ test('Claude and Chrome handle agent steps too', async () => {
   const d = await classifyChromeAI({}, settings, LM, opts);
   assert.equal(d.answer, 'Ada wants lunch.');
   assert.deepEqual(d.itemIds, ['m2']);
+});
+
+// ---------- What the user saw on Dec 22 ----------
+
+test('a made-up id never reaches Gmail, and the AI is told which ids it can use', async () => {
+  const gmail = fakeGmail([mail('19a3f0c2d4e5f601')]);
+  let asked = 0;
+  const get = gmail.getMessage;
+  gmail.getMessage = async (...a) => { asked += 1; return get(...a); };
+  const kit = makeTools({ gmail, stateItems: items, writeDraft: async () => { throw new Error('should not write'); } });
+  await assert.rejects(kit.tools.read_email({ id: 'context' }), /no email with id context.*like m1, m2/);
+  await assert.rejects(kit.tools.draft_reply({ id: 'Kayjo', instruction: 'x' }), /no email with id Kayjo/);
+  assert.equal(asked, 0);
+  // A real Gmail id that Morrow hasn't seen yet is still tried.
+  assert.match((await kit.tools.read_email({ id: '19a3f0c2d4e5f601' })).text, /id: 19a3f0c2d4e5f601/);
+});
+
+test('an answer that claims a draft nobody saved says so, and failed steps are listed as failed', async () => {
+  const kit = makeTools({ gmail: fakeGmail([]), stateItems: items, writeDraft: async () => ({ kept: 'That conversation already has a draft the user wrote.' }) });
+  const { decide, calls } = scripted([
+    step('draft_reply', { id: 'context', instruction: 'Friday' }),
+    step('draft_reply', { id: 'm2', instruction: 'Friday' }),
+    answer('I have drafted a reply saying you will get back to them by Friday.'),
+  ]);
+  const out = await askAgent({ decide, kit, state: { ...freshState(), items }, question: 'draft a reply to Ada' });
+  assert.match(calls[1].steps[0].text, /No draft was saved/);
+  assert.match(buildPrompt({}, settings, calls[2]).user, /Drafts saved in Gmail so far: 0\./);
+  assert.match(out.answer, /couldn't save that draft, so nothing is in Gmail Drafts/);
+  assert.deepEqual(out.steps, ['Couldn’t write a draft', 'Couldn’t write a draft']);
+  assert.deepEqual(out.drafts, []);
+  // With no draft tried, the note says none was saved.
+  const plain = await askAgent({ decide: async () => answer("I've drafted a reply for André about the meeting."), kit, state: { ...freshState(), items }, question: 'which emails ask to meet?' });
+  assert.match(plain.answer, /No draft was saved in Gmail/);
+  assert.equal(claimsDraft('Kayjo wants invoice 42 paid by Friday.'), false);
+});
+
+test('the prompt keeps the answer for the user, not written to the sender', () => {
+  const p = buildPrompt({}, settings, { mode: 'agent', items, question: 'q', tools: ['draft_reply', 'answer'], steps: [], stepsLeft: 3 });
+  assert.match(p.system, /Never write the answer as a reply to the sender/);
+  assert.match(p.system, /Never make up an id/);
+});
+
+test('Ask uses a main model that is already good with tools, like gpt-oss, instead of a smaller Qwen', () => {
+  const pc = [{ name: 'gpt-oss:20b', params: 20 }, { name: 'qwen2.5:3b', params: 3 }];
+  assert.equal(ollamaModelFor('agent', pc, withDefaults({ provider: 'ollama', ollamaModel: 'gpt-oss:20b' })), 'gpt-oss:20b');
+  assert.equal(ollamaModelFor('agent', pc, withDefaults({ provider: 'ollama', ollamaModel: 'qwen2.5:3b' })), 'qwen2.5:3b');
+  const r = buildOllamaRequest({}, { ...settings, ollamaModel: 'gpt-oss:20b' }, { mode: 'agent', items, question: 'q', tools: ['answer'], steps: [] });
+  assert.equal(r.think, 'low');
+  assert.equal(buildOllamaRequest({ body: 'x' }, { ...settings, ollamaModel: 'gpt-oss:20b' }, {}).think, undefined);
 });

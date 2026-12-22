@@ -1,7 +1,7 @@
 {
   "name": "morrow",
   "type": "module",
-  "version": "0.37.0",
+  "version": "0.37.1",
   "author": "Joshua Mill",
   "description": "Morrow: a calm Gmail assistant Chrome extension that sorts mail and drafts replies for review",
   "scripts": {
