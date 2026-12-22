@@ -66,7 +66,7 @@ export function cleanOpts(opts = {}) {
   for (const k of ['now', 'stepsLeft']) if (Number.isFinite(o[k])) out[k] = o[k];
   for (const k of ['items', 'history', 'steps', 'tools', 'known']) if (Array.isArray(o[k])) out[k] = o[k].slice(0, 80);
   if (o.tags && typeof o.tags === 'object') out.tags = o.tags;
-  for (const k of ['plain', 'looseJson', 'retry']) if (o[k]) out[k] = true;
+  for (const k of ['plain', 'looseJson', 'retry', 'strong']) if (o[k]) out[k] = true;
   return out;
 }
 

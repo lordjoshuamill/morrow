@@ -1,5 +1,6 @@
 // Ollama runs open-source models on your own computer, for free.
 import { buildPrompt, parseDecision } from '../prompt.js';
+import { jobOf, autoModelsOn } from '../jobs.js';
 
 export const DEFAULT_OLLAMA_URL = 'http://localhost:11434';
 export const SMALL_MODEL_B = 1.5;
@@ -126,6 +127,58 @@ export function pickAskModel(models = [], fallback = '') {
   return list[0]?.name || fallback;
 }
 
+// Models that are good with tools, from Qwen3 down to Qwen2.5. Vision and coding variants are left out.
+const toolRank = (name = '') => {
+  const n = String(name).split('/').pop();
+  if (/(vl|coder|embed|math)/i.test(n)) return 0;
+  return /^qwen3/i.test(n) ? 3 : /^qwen2\.5/i.test(n) ? 2 : 0;
+};
+const listed = (models = []) =>
+  models.map((m) => (typeof m === 'string' ? { name: m, params: paramsB(m) } : { ...m, params: m.params ?? paramsB(m) })).filter((m) => usable(m.name));
+
+// Without a Qwen3, Ask still goes better with Qwen2.5 than with a model that isn't trained on tools.
+export function pickToolModel(models = [], fallback = '') {
+  const list = listed(models)
+    .filter((m) => toolRank(m.name) >= 2 && m.params > 0 && m.params <= ASK_MAX_B)
+    .sort((a, b) => toolRank(b.name) - toolRank(a.name) || b.params - a.params);
+  return list[0]?.name || fallback;
+}
+
+// When Ask gets stuck, the next bigger model that is good with tools, up to the size a home computer
+// can still run. Empty when there is none.
+export function pickStrongerModel(models = [], current = '') {
+  const now = paramsB(current);
+  const list = listed(models)
+    .filter((m) => m.name !== current && toolRank(m.name) >= 2 && m.params > now && m.params <= MAX_AUTO_B)
+    .sort((a, b) => toolRank(b.name) - toolRank(a.name) || b.params - a.params);
+  return list[0]?.name || '';
+}
+
+// Translating goes to the biggest installed model that knows many languages well (Qwen or Gemma).
+const knowsLanguages = (name = '') => /^(qwen|gemma)/i.test(String(name).split('/').pop()) && !/(vl|coder|embed|math)/i.test(String(name));
+export function pickLanguageModel(models = [], main = '') {
+  const list = listed(models)
+    .filter((m) => knowsLanguages(m.name) && m.params > 0 && (m.params <= MAX_AUTO_B || m.name === main))
+    .sort((a, b) => b.params - a.params || family(b.name) - family(a.name));
+  return list[0]?.name || main;
+}
+
+// The installed model that does a job (see jobs.js). The main model does everyday work, so a home
+// computer doesn't swap models in and out of memory for every email. A model the user picked wins.
+// `strong`: Ask got stuck, so take the next bigger model that is good with tools.
+export function ollamaModelFor(mode, models = [], settings = {}, { strong = false } = {}) {
+  const main = settings.ollamaModel || pickModel(models);
+  const job = jobOf(mode);
+  const auto = autoModelsOn(settings);
+  if (job === 'steps') {
+    if (settings.ollamaAskModel) return settings.ollamaAskModel;
+    const base = pickAskModel(models, auto ? pickToolModel(models, main) : main);
+    return (auto && strong && pickStrongerModel(models, base)) || base;
+  }
+  if (auto && job === 'language') return pickLanguageModel(models, main);
+  return main;
+}
+
 let modelCache = { at: 0, base: '', models: null };
 async function installed(base, fetchImpl) {
   if (modelCache.models && modelCache.base === base && Date.now() - modelCache.at < 60000) return modelCache.models;
@@ -136,14 +189,15 @@ async function installed(base, fetchImpl) {
 
 export async function classifyOllama(email, settings, fetchImpl = fetch, opts = {}) {
   const base = settings.ollamaUrl || DEFAULT_OLLAMA_URL;
-  if (opts.mode === 'agent' && !opts.modelChosen) {
-    let model = settings.ollamaAskModel || '';
-    if (!model) {
-      const models = await installed(base, fetchImpl).catch(() => []);
-      model = pickAskModel(models, settings.ollamaModel || pickModel(models));
-    }
+  const mode = opts.mode || 'sort';
+  const job = jobOf(mode);
+  // Ask and translating may use another installed model than the one that sorts.
+  if (!opts.modelChosen && (job === 'steps' || (job === 'language' && autoModelsOn(settings)))) {
+    const models = await installed(base, fetchImpl).catch(() => []);
+    const model = ollamaModelFor(mode, models, settings, { strong: !!opts.strong });
+    const canStepUp = job === 'steps' && !opts.strong && !settings.ollamaAskModel && autoModelsOn(settings) && !!pickStrongerModel(models, model);
     if (model) settings = { ...settings, ollamaModel: model };
-    opts = { ...opts, modelChosen: true };
+    opts = { ...opts, modelChosen: true, ...(canStepUp ? { canStepUp: true } : {}) };
   }
   if (!settings.ollamaModel) {
     const model = pickModel(await listOllamaModelInfo(base, fetchImpl));
@@ -163,11 +217,11 @@ export async function classifyOllama(email, settings, fetchImpl = fetch, opts = 
   }
   if (res.status === 403) throw new OllamaError('Ollama is blocking Morrow. Set OLLAMA_ORIGINS to chrome-extension://* and restart Ollama', 'blocked');
   if (!res.ok) throw new OllamaError(`Ollama answered ${res.status}: ${(await res.text()).slice(0, 120)}`, 'http', res.status === 404 ? 503 : res.status);
-  const mode = opts.mode || 'sort';
   const d = parseDecision(await readOllamaText(res), settings, mode, localOpts(opts));
   if (mode === 'ask' && !d.answer && !opts.plain) return classifyOllama(email, settings, fetchImpl, { ...opts, plain: true });
   if (mode === 'agent' && d.skipped && !opts.retry) return classifyOllama(email, settings, fetchImpl, { ...opts, retry: true });
-  if (mode === 'agent') return { ...d, model: settings.ollamaModel };
+  // `stronger`: a bigger model is there if this one gets stuck.
+  if (mode === 'agent') return { ...d, model: settings.ollamaModel, ...(opts.canStepUp ? { stronger: true } : {}) };
   if (mode !== 'ask' && d.skipped === 'unreadable' && !opts.retry) return classifyOllama(email, settings, fetchImpl, { ...opts, retry: true });
   return d;
 }

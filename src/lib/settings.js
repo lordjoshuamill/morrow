@@ -64,7 +64,10 @@ export const DEFAULTS = {
   model: DEFAULT_MODEL,
   ollamaUrl: 'http://localhost:11434',
   ollamaModel: '',
-  // The model Ask uses. Empty: the biggest Qwen3 up to 8B that is installed, else the sorting model.
+  // Morrow picks the model that fits each job: sorting and drafts, translating, and Ask in steps,
+  // which moves up to a stronger model when it gets stuck. Off: one model does everything.
+  autoModels: true,
+  // The model Ask uses. Empty: Morrow picks (the biggest Qwen3 up to 8B, else Qwen2.5, else the sorting model).
   ollamaAskModel: '',
   // Online Qwen: which service, your key there, and the model (empty: the service's default).
   onlineService: 'deepinfra',

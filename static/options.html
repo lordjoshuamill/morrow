@@ -237,6 +237,8 @@
         <h2>AI</h2>
         <p class="lead muted">Choose what reads your mail. Ollama and Chrome's built-in AI are free and keep your email on this computer.</p>
         <div id="providerList" class="models" role="radiogroup" aria-label="AI provider"></div>
+        <label class="check"><input type="checkbox" id="autoModels" /> Pick the best model for each job, and move up to a stronger one when Ask gets stuck</label>
+        <p class="muted small" id="jobModels" role="status"></p>
 
         <div class="provider-panel" data-for="ollama">
           <p class="muted small">Install Ollama, then download a model below. Keep Ollama open while Chrome is open.</p>
@@ -247,7 +249,7 @@
             </label>
           </div>
           <label class="field">Model for Ask
-            <select id="ollamaAskModel"><option value="">Automatic</option></select>
+            <select id="ollamaAskModel"><option value="">Morrow picks</option></select>
           </label>
           <p class="muted small" id="ollamaAskNote">Ask works in steps: it searches your mail, reads emails and your calendar, and writes drafts. Qwen3 models are best at this.</p>
           <p class="warn small" id="ollamaWarn" hidden></p>

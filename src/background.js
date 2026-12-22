@@ -25,6 +25,7 @@ import { makeWorkspace } from './lib/workspace.js';
 import { makeTimeFinder, withTimes, asksCalendar, eventLine, userZone } from './lib/calendar.js';
 import { sanitizeTags } from './lib/tags.js';
 import { makeClient, classify } from './lib/classify.js';
+import { claudeModelFor } from './lib/jobs.js';
 import { classifyChromeAI } from './lib/providers/chromeai.js';
 import { classifyOnline, checkOnline, onlineName } from './lib/providers/online.js';
 import { makeLogger, catchUncaught, formatLogs, LOG_KEY } from './lib/log.js';
@@ -112,8 +113,9 @@ function baseDecider(settings) {
   if (settings.provider === 'online') return (email, opts = {}) => classifyOnline(email, settings, fetch, opts);
   const client = makeClient(settings.anthropicKey);
   return async (email, opts = {}) => {
-    const d = await classify(client, email, settings, opts);
-    return { ...d, cost: costOf(settings.model, d.usage) };
+    const s = { ...settings, model: claudeModelFor(opts.mode, settings) };
+    const d = await classify(client, email, s, opts);
+    return { ...d, cost: costOf(s.model, d.usage) };
   };
 }
 
@@ -685,7 +687,7 @@ async function askInSteps(msg) {
       st.spentToday += Math.max(0, (out.state.spentToday || 0) - before.spent);
       await setState(st);
     });
-    log.info(`Ask answered in ${out.steps.length} ${out.steps.length === 1 ? 'step' : 'steps'}`, { ms: Date.now() - started, ai: aiName(settings), drafts: out.drafts.length });
+    log.info(`Ask answered in ${out.steps.length} ${out.steps.length === 1 ? 'step' : 'steps'}`, { ms: Date.now() - started, ai: aiName(settings), models: (out.models || []).join(', '), steppedUp: !!out.steppedUp, drafts: out.drafts.length });
     return { ok: true, answer: out.answer, itemIds: out.itemIds, refs: out.refs, action: out.action, drafts: out.drafts, steps: out.steps };
   } catch (e) {
     logFailure('Ask', e);
