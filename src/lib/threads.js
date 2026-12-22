@@ -3,6 +3,7 @@ import { parseMessage, header, splitAddresses } from './mime.js';
 import { relabel, labelId, statusLabelName } from './labels.js';
 import { buildReplyRaw } from './reply.js';
 import { DAY, room, countUse, isMine, markReplyHandled, createReply, upsertItem, makeItem } from './run.js';
+import { promisesOn, PROMISE_CHECKS, KEEP_PROMISES } from './promises.js';
 
 export const MANUAL_PER_PASS = 3;
 export const THREAD_CHECKS = 10;
@@ -46,6 +47,7 @@ export async function manualDrafts({ gmail, decide, settings, state, now, myEmai
 // answer, Morrow drafts one short follow-up to the same To addresses, once per thread.
 export async function followUps({ gmail, decide, settings, state, now, myEmail }, { checks = THREAD_CHECKS, drafts = FOLLOWUPS_PER_PASS } = {}) {
   const made = [];
+  let promiseRuns = 0;
   const waitingName = statusLabelName(settings, 'waiting');
   const waitingId = await labelId(gmail, state, waitingName);
   const { messages } = await gmail.listMessages('in:sent newer_than:14d', { max: 50 });
@@ -83,6 +85,16 @@ export async function followUps({ gmail, decide, settings, state, now, myEmail }
     }
     const entry = (state.waiting[threadId] = { followUpDraftId: '', ...state.waiting[threadId], threadId, to, subject: last.subject, since });
 
+    // Promises the user made in this email, read once, for mail sent in the last three days.
+    if (promisesOn(settings) && now - since < 3 * DAY && !state.promiseChecked?.[last.id] && promiseRuns < PROMISE_CHECKS) {
+      promiseRuns += 1;
+      try {
+        await notePromises({ gmail, decide, settings, state, now }, { id: last.id, threadId, to, subject: last.subject });
+      } catch (e) {
+        if ([401, 403, 429].includes(e?.status)) throw e;
+      }
+    }
+
     const days = (now - since) / DAY;
     if (!settings.followUps || days < settings.followUpDays || state.followedUp[threadId]) continue;
     if (all.some(isDraft) || made.length >= drafts || room(settings, state, 1) === 0) continue;
@@ -102,3 +114,16 @@ export async function followUps({ gmail, decide, settings, state, now, myEmail }
   }
   return made;
 }
+
+// Read one sent email for promises, once.
+export async function notePromises({ gmail, decide, settings, state, now }, { id, threadId, to, subject }) {
+  state.promiseChecked = { ...(state.promiseChecked || {}), [id]: now };
+  if (room(settings, state, 1) === 0) return [];
+  const mine = parseMessage(await gmail.getMessage(id, 'full'));
+  const d = await decide(mine, { mode: 'promises' });
+  countUse(state, d);
+  const found = (d?.promises || []).map((p, n) => ({ id: `${id}-${n}`, msgId: id, threadId, to: String(to || '').slice(0, 200), subject: String(subject || '').slice(0, 160), what: p.what, due: p.due || '', at: now, done: false }));
+  if (found.length) state.promises = [...found, ...(state.promises || []).filter((p) => p.msgId !== id)].slice(0, KEEP_PROMISES);
+  return found;
+}
+

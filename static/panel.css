@@ -1002,3 +1002,8 @@ body:has(.compose:not(.min)) .ask-launch { display: none; }
 .box-note.row { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .brief-recap { margin-top: 2px; }
 .brief-recap .link { padding: 0; }
+
+.promise { position: relative; }
+.promise .promise-done { position: absolute; right: 8px; top: 50%; transform: translateY(-50%); }
+.promise .open { padding-right: 72px; }
+.when.late { color: var(--red, #e5484d); }

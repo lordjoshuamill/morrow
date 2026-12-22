@@ -101,6 +101,12 @@ export const DEFAULTS = {
   // Drafts in the sender's language, or always in the user's own.
   draftLanguage: 'sender',
   myLanguage: '',
+  // Read attached PDF, Word, Excel and text files with the email.
+  readAttachments: true,
+  // Standing rules in plain words: { id: 'r1', when, then, on }.
+  standing: [],
+  // Read sent mail for promises, and keep track of dates people ask for.
+  promises: true,
 };
 
 export const LANGUAGES = ['English', 'French', 'Portuguese', 'Spanish', 'German', 'Italian', 'Dutch', 'Swahili', 'Arabic', 'Chinese', 'Japanese', 'Korean', 'Hindi', 'Russian', 'Turkish'];
@@ -171,12 +177,29 @@ export function withDefaults(saved = {}) {
       times: Array.isArray(s.newsletters?.times) ? [...new Set(s.newsletters.times.filter((t) => /^\d{1,2}:\d{2}$/.test(String(t))))].slice(0, 4) : ['12:00'],
     },
     draftLanguage: s.draftLanguage === 'mine' ? 'mine' : 'sender',
+    readAttachments: s.readAttachments !== false,
+    standing: cleanStanding(s.standing),
+    promises: s.promises !== false,
     myLanguage: typeof s.myLanguage === 'string' ? s.myLanguage.trim().slice(0, 40) : '',
     setupHidden: !!s.setupHidden,
     imageSenders: Array.isArray(s.imageSenders) ? [...new Set(s.imageSenders.filter((x) => typeof x === 'string' && x.includes('@')).map((x) => x.trim().toLowerCase()))].slice(-300) : [],
     profile: { name: String(s.profile?.name || ''), photo: /^https:\/\//.test(s.profile?.photo || '') ? s.profile.photo : '' },
     accounts: Array.isArray(s.accounts) ? s.accounts.filter((a) => a && typeof a.email === 'string' && a.email.includes('@')).slice(0, 10) : [],
   };
+}
+
+// Standing rules as Settings saved them, made safe: an id each, a condition, an action, on or off.
+function cleanStanding(list) {
+  const used = new Set();
+  const out = [];
+  for (const r of Array.isArray(list) ? list : []) {
+    if (!r || typeof r !== 'object' || out.length >= 12) continue;
+    let id = /^r\d{1,3}$/.test(r.id) && !used.has(r.id) ? r.id : '';
+    for (let n = 1; !id; n++) if (!used.has(`r${n}`)) id = `r${n}`;
+    used.add(id);
+    out.push({ id, when: String(r.when || '').slice(0, 300), then: typeof r.then === 'string' && r.then ? r.then.slice(0, 120) : 'todo', on: r.on !== false });
+  }
+  return out;
 }
 
 export const clientIdOf = (s) => s.googleClientId || BUILT_IN_CLIENT_ID;

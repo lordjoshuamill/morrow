@@ -51,6 +51,9 @@ A free Chrome extension and Windows app that sorts your inbox by what needs you 
 - **Your Google photo** on your avatar, light and dark looks, and a log you can copy instead of taking screenshots.
 - **Learns from your changes**: each status you change and each draft you rewrite becomes an example for the AI. Move the same sender's mail twice and Morrow sorts it that way from then on.
 - **Smart inbox, all opt-in** (Settings > Smart inbox): auto-archive promotions and company FYI with a recap and Undo, a **Screener** that holds mail from first-time senders until you allow them, and **newsletters on a schedule** that arrive together at the times you pick.
+- **Reads attachments**: the text of attached PDF, Word, Excel and text files goes to your AI with the email, so summaries and drafts get amounts and dates right.
+- **Standing rules in plain words**: "When an email is an invoice from a client, move it to To Do." The AI checks each new email; Morrow only sorts, labels, archives, skips the draft or notifies you.
+- **Promises**: what you said you'd do in mail you sent ("I'll send it Friday") and what people asked of you by a date, in one list with due dates and in the morning brief.
 - **Any language**: drafts are written in the sender's language (or always yours), summaries come in your language, and **Translate** shows any email in your language.
 - **Free AI on your own computer** with Ollama (Qwen or Gemma) or Chrome's built-in Gemini Nano. Claude is optional and paid.
 - **Morrow for Windows**: the same app in your tray, so sorting keeps going with Chrome closed. It updates itself.

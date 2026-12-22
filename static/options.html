@@ -126,6 +126,11 @@
           <label class="check"><input type="checkbox" class="box" id="aa_fyi" /> FYI from companies and apps (never from people)</label>
           <small>Urgent mail and mail with a draft always stay. Archived mail is in Archived for you, in Morrow.</small>
         </div>
+        <div class="field">Attachments and promises
+          <label class="check"><input type="checkbox" id="readAttachments" /> Read attached PDF, Word, Excel and text files with the email, for better summaries and drafts</label>
+          <label class="check"><input type="checkbox" id="promisesOn" /> Keep a list of what I promise in mail I send, and of dates people ask me for</label>
+          <small>Attached files go to your AI with the email, the same way the email does. With Ollama or Chrome's AI they stay on this computer.</small>
+        </div>
         <div class="field">Screener
           <label class="check"><input type="checkbox" id="screener" /> Hold mail from people who have never written to me, until I allow them</label>
           <small>Held mail waits in the Screener, out of your inbox. Allow brings it back and Morrow drafts a reply if it needs one. Block keeps that sender's mail out of your inbox.</small>
@@ -154,6 +159,11 @@
           <small>One per line, in plain English. For example: Say no politely to sales pitches. Anything from my bank is To Do.</small>
           <textarea id="instructions" rows="4" placeholder="Say no politely to sales pitches&#10;Anything from my bank is To Do"></textarea>
         </label>
+        <div class="field">Standing rules
+          <small>Say when, in plain words, and what Morrow should always do. The AI checks each new email against them. Morrow only sorts, labels, archives, skips the draft or tells you: it never sends anything. Untick a rule to pause it.</small>
+        </div>
+        <div id="standingList" class="rules"></div>
+        <button type="button" id="addStanding">Add rule</button>
         <div class="field">Filters
           <small>Filters sort matching mail straight away, without the AI, so they cost nothing.</small>
         </div>
