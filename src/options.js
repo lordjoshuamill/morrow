@@ -389,9 +389,11 @@ function fillAskModels(models) {
     : 'Ask works in steps: it searches your mail, reads emails and your calendar, and writes drafts. Qwen3 models are best at this. Download qwen3:4b below, or qwen3:8b with a graphics card.';
 }
 
+const everyLabel = (m) => (m < 60 ? `Every ${m} minutes` : m === 60 ? 'Every hour' : `Every ${m / 60} hours`);
+const renderedEvery = () => everyLabel(checkMinutes(settings)).toLowerCase();
 function renderEvery() {
   const auto = checkMinutes({ ...settings, everyMinutes: 0 });
-  const label = (m) => (m < 60 ? `Every ${m} minutes` : m === 60 ? 'Every hour' : `Every ${m / 60} hours`);
+  const label = everyLabel;
   $('#everyMinutes').replaceChildren(
     el('option', { value: '0' }, `Automatic (${label(auto).toLowerCase()})`),
     ...CHECK_OPTIONS.map((m) => el('option', { value: String(m) }, label(m)))
@@ -720,6 +722,9 @@ function bindOnline() {
     if (run !== starting) return;
     if (!r?.ok) return sayOnline(r?.text || `${svc.name} did not accept the key.`);
     Object.assign(settings, { onlineKey: r.key || key, onlineAddress: address, onlineServed: r.served || [] });
+    // Checking every few minutes would keep a rented GPU running all day. Back to four batches a day,
+    // unless you had picked something calm already.
+    if (paysByGpu(settings) && settings.everyMinutes && settings.everyMinutes < 120) settings.everyMinutes = 0;
     await save(true);
     fillOnline();
     renderJobModels();
@@ -727,7 +732,7 @@ function bindOnline() {
     send({ type: 'reschedule' });
     // The model is awake now, so the mail that waits gets sorted straight away.
     if (paysByGpu(settings) && settings.account && !settings.paused) send({ type: 'sort' });
-    sayOnline(r.text);
+    sayOnline(paysByGpu(settings) ? `${r.text} New mail is sorted ${renderedEvery()}, to save GPU time. Change that under Rhythm.` : r.text);
     checkAI();
   };
   fillOnline();
