@@ -65,8 +65,9 @@ export function makePc(pairing, { onBase = () => {} } = {}) {
     name: p.name,
     hello: find,
     list: () => withBase((b) => call(b, p.key, '/phone/list', { timeout: 10000 })),
-    // A computer with Ollama and no graphics card can take a minute or two for Ask.
-    decide: (email, opts) => withBase((b) => call(b, p.key, '/phone/decide', { method: 'POST', body: { email, opts }, timeout: 180000 })),
+    // A computer with Ollama and no graphics card can take a minute or two for Ask, and a model on Modal
+    // that was asleep takes a minute or more to wake up.
+    decide: (email, opts) => withBase((b) => call(b, p.key, '/phone/decide', { method: 'POST', body: { email, opts }, timeout: 420000 })),
     // Link: share what you did on the phone and on the computer (see src/lib/link.js).
     linkPull: (body) => withBase((b) => call(b, p.key, '/phone/link/pull', { method: 'POST', body, timeout: 30000 })),
     linkPush: (body) => withBase((b) => call(b, p.key, '/phone/link/push', { method: 'POST', body, timeout: 30000 })),

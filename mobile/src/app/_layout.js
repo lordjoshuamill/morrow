@@ -35,7 +35,7 @@ export default function Root() {
           <Stack.Screen name="email/[id]" options={{ title: '', headerBackTitle: 'Inbox', headerShadowVisible: false, headerStyle: { backgroundColor: t.bg } }} />
           <Stack.Screen name="welcome" options={{ headerShown: false, gestureEnabled: false, animation: 'fade' }} />
           <Stack.Screen name="pair" options={{ presentation: 'modal', title: 'Link your computer' }} />
-          <Stack.Screen name="online" options={{ presentation: 'modal', title: 'Online Qwen' }} />
+          <Stack.Screen name="online" options={{ presentation: 'modal', title: 'Online AI' }} />
         </Stack>
       </EngineContext.Provider>
     </GestureHandlerRootView>

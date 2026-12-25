@@ -14,9 +14,9 @@ The same Morrow on your phone: your Gmail sorted by what needs you, Morrow's sum
 You don't need a paid Claude API. Pick one, or both, in the app's Settings under AI:
 
 - **Morrow on my computer (free).** Turn on Settings > iPhone in Morrow for Windows and scan the code it shows. The phone then uses your computer's AI (Ollama with Qwen, or whatever Morrow there uses) and shows the list, summaries and drafts your computer made. It works while the computer is on. At home that's your Wi-Fi; anywhere else, put [Tailscale](https://tailscale.com) (free for personal use) on the computer and the iPhone, signed in to the same account. The link only answers private addresses and needs the key in the code.
-- **Online Qwen (about $1 a month).** DeepInfra or OpenRouter runs open-source Qwen with your own key. It works when your computer is off. Your mail goes to that service to be read.
+- **An online AI.** Modal, DeepInfra or OpenRouter runs an open-source model with your own key. Modal can run one of your own, paid by the minute it runs. It works when your computer is off. Your mail goes to that service to be read.
 
-With the computer linked and on, the computer sorts and the phone reads. When it's off, the phone sorts new mail with online Qwen if you set it up. Meta models are never used.
+With the computer linked and on, the computer sorts and the phone reads. When it's off, the phone sorts new mail with the online AI if you set one up. A model of your own on Modal is woken for sorting at most once every six hours, and whenever you ask for a draft or an answer. Meta models are never used.
 
 ## How it's built
 
@@ -54,4 +54,4 @@ TestFlight builds last 90 days; build again to get a fresh one. To list Morrow o
 
 ## Privacy
 
-Morrow has no server. With your computer linked, mail is read on your computer. With online Qwen, the email text goes only to the service you picked, with your key. Google access is Gmail (read, label and save drafts, never send), your name and photo, and Calendar read-only only if you turn it on. The full policy is in [`../store/PRIVACY.md`](../store/PRIVACY.md).
+Morrow has no server. With your computer linked, mail is read on your computer. With an online AI, the email text goes only to the service you picked, with your key. Google access is Gmail (read, label and save drafts, never send), your name and photo, and Calendar read-only only if you turn it on. The full policy is in [`../store/PRIVACY.md`](../store/PRIVACY.md).

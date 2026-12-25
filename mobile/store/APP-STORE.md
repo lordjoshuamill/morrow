@@ -22,7 +22,7 @@ Everything App Store Connect asks for, ready to paste. Pictures are in this fold
   • Reply drafts in your voice. Make them shorter, warmer, or say no politely, then save them to Gmail and send them yourself.
   • Ask Morrow: "What needs me today?" or "Find Lena's contract and draft a reply saying I'll sign Friday." Morrow searches your mail, reads the conversation and saves the draft.
   • Free with Morrow on your computer: link Morrow for Windows and your phone uses its AI over your Wi-Fi or Tailscale.
-  • Or use open-source Qwen online with your own key, for about a dollar a month.
+  • Or use an open-source model online, with your own key.
 
   Private by design: Morrow has no server. Your mail is read on your own computer, or by the AI service you pick with your own key. Morrow asks Google to read, label and save drafts, never to send.
 
@@ -37,7 +37,7 @@ Morrow's maker collects nothing: there is no server, no analytics and no trackin
 
 ## Notes for App Review
 Apple's reviewers need a way in, because the app opens with Google sign-in. Two choices:
-- Give them a test Gmail account (made for this, with a few emails in it) and an online Qwen key with a little credit, in the review notes.
+- Give them a test Gmail account (made for this, with a few emails in it) and an online AI key with a little credit, in the review notes.
 - Or ask Claude for a review build: the same app with the made-up demo inbox switched on, so no sign-in is needed.
 
 Suggested note: "Morrow is an email assistant for Gmail. It reads, labels and saves reply drafts with the Gmail API, and has no code that sends email. The camera is used only to scan a pairing code shown by the Windows version of Morrow."

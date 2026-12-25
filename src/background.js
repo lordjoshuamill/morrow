@@ -1,6 +1,6 @@
 import { withDraftCheck } from './lib/draftcheck.js';
 import { openApp } from './lib/app.js';
-import { withDefaults, MODELS, aiReady, clientIdOf, checkMinutes, STATUSES, undoMs } from './lib/settings.js';
+import { withDefaults, MODELS, aiReady, clientIdOf, checkMinutes, ownGpu, STATUSES, undoMs } from './lib/settings.js';
 import { runCycle, freshState, restoreFromLabels, upsertItem, makeItem, placeReply, isMine, normalizeState } from './lib/run.js';
 import { askAgent, makeTools } from './lib/agent.js';
 import { parseMessage } from './lib/mime.js';
@@ -30,6 +30,7 @@ import { makeClient, classify } from './lib/classify.js';
 import { claudeModelFor } from './lib/jobs.js';
 import { classifyChromeAI } from './lib/providers/chromeai.js';
 import { classifyOnline, checkOnline, onlineName } from './lib/providers/online.js';
+import { addGpuTime } from './lib/providers/modal.js';
 import { makeLogger, catchUncaught, formatLogs, LOG_KEY } from './lib/log.js';
 
 const log = makeLogger('worker');
@@ -93,8 +94,8 @@ async function chromeAIDecide(email, settings, opts) {
 
 // decide(email, { mode, instruction, previousDraft, days }) for whichever AI the user picked.
 // With the saved state, each call also carries what Morrow learned from the user's own changes.
-function makeDecider(settings, state = null) {
-  const base = logged(settings, baseDecider(settings));
+function makeDecider(settings, state = null, onWake = null) {
+  const base = logged(settings, baseDecider(settings, onWake));
   const taught = state && learningOn(settings)
     ? (email, opts = {}) => base(email, opts.learned || ['ask', 'agent', 'summarize', 'translate', 'rules', 'promises'].includes(opts.mode) ? opts : { ...opts, learned: learnedFor(state, email) })
     : base;
@@ -109,9 +110,42 @@ function makeDecider(settings, state = null) {
   });
 }
 
-function baseDecider(settings) {
+// A rented GPU of your own sleeps when it is idle, so the first request waits for it.
+// Every app window hears about it (aiWaking), and the call every few seconds keeps this worker up.
+let waking = 0;
+async function onOwnGpu(run, onWake) {
+  const started = Date.now();
+  let mine = false;
+  const hear = async (waited) => {
+    if (!mine) { mine = true; waking += 1; log.info('Waking up the model on Modal'); }
+    await local.set({ aiWaking: { since: started, at: Date.now() } });
+    onWake?.(waited);
+  };
+  let used = true;
+  try {
+    return await run(hear);
+  } catch (e) {
+    used = mine || e.code === 'http';
+    throw e;
+  } finally {
+    if (mine) {
+      waking -= 1;
+      if (!waking) await local.remove('aiWaking').catch(() => {});
+    }
+    if (used) await countGpu(started, Date.now()).catch(() => {});
+  }
+}
+// About how long your GPU ran this month because of this app. Several calls can end at once, so one at a time.
+let gpuQueue = Promise.resolve();
+function countGpu(from, to) {
+  gpuQueue = gpuQueue.catch(() => {}).then(async () => local.set({ gpuTime: addGpuTime((await local.get('gpuTime')).gpuTime, from, to) }));
+  return gpuQueue;
+}
+
+function baseDecider(settings, onWake) {
   if (settings.provider === 'ollama') return (email, opts = {}) => viaOffscreen('ollama-classify', email, settings, opts, 'Ollama');
   if (settings.provider === 'chrome') return (email, opts = {}) => chromeAIDecide(email, settings, opts);
+  if (ownGpu(settings)) return (email, opts = {}) => onOwnGpu((hear) => classifyOnline(email, settings, fetch, { ...opts, onWake: hear }), onWake);
   if (settings.provider === 'online') return (email, opts = {}) => classifyOnline(email, settings, fetch, opts);
   const client = makeClient(settings.anthropicKey);
   return async (email, opts = {}) => {
@@ -349,7 +383,10 @@ async function schedule() {
   // Linked: every minute. Not yet: look for Morrow for Windows on this computer every 5 minutes.
   if (!chrome.morrowDesktop && !s.windowsLink?.off) chrome.alarms.create('link', { delayInMinutes: 0.1, periodInMinutes: s.windowsLink?.on && s.windowsLink?.key ? 1 : 5 });
   if (s.paused) return;
-  chrome.alarms.create('sort', { delayInMinutes: 1, periodInMinutes: checkMinutes(s) });
+  // A GPU of your own is woken in batches: opening Morrow, or changing a setting, doesn't start one early.
+  const every = checkMinutes(s);
+  const sinceLast = (Date.now() - (state.lastRun || 0)) / 60000;
+  chrome.alarms.create('sort', { delayInMinutes: ownGpu(s) ? Math.min(every, Math.max(1, every - sinceLast)) : 1, periodInMinutes: every });
   if (state.import?.active) chrome.alarms.create('import', { delayInMinutes: 1, periodInMinutes: 1 });
   const [h, m] = s.digestTime.split(':').map(Number);
   const next = new Date();
@@ -395,6 +432,20 @@ async function finish(state, drafts, error) {
   await setBadge(state);
 }
 
+// With hours between batches, one that failed (no internet, a GPU that didn't wake up) gets two more
+// tries, half an hour apart. A wrong key or a reached spend limit waits for you instead.
+async function retryBatch(settings, error) {
+  const waits = !error || !ownGpu(settings) || settings.paused || error instanceof GmailAuthError || ['bad_key', 'no_key', 'no_credit', 'meta'].includes(error.code);
+  if (waits) return session.remove('batchTries');
+  const n = ((await session.get('batchTries')).batchTries || 0) + 1;
+  if (n > 2) return session.remove('batchTries');
+  await session.set({ batchTries: n });
+  chrome.alarms.create('again', { delayInMinutes: 30 });
+}
+
+// A GPU of your own reads several emails in the time of one, and is paid by the minute.
+const atOnce = (s) => (ownGpu(s) ? 6 : 1);
+
 // Pause stops a pass between emails. A Sort now made while paused runs once to the end.
 const isPaused = async () => !!(await getSettings()).paused;
 
@@ -420,17 +471,22 @@ function sortNow() {
         }
       }
       const started = Date.now();
-      const out = await runCycle({ gmail: makeGmail(), decide: makeDecider(settings, state), settings, state, myEmail: myEmailOf(settings), onProgress: saver, shouldStop: async () => !settings.paused && (await isPaused()) });
+      const out = await runCycle({ parallel: atOnce(settings), gmail: makeGmail(), decide: makeDecider(settings, state), settings, state, myEmail: myEmailOf(settings), onProgress: saver, shouldStop: async () => !settings.paused && (await isPaused()) });
       state = out.state;
       log.info(`Check done: ${out.results.length} sorted, ${out.drafts} drafts, ${out.waiting} waiting`, { ms: Date.now() - started, ai: aiName(settings) });
       if (out.error) logFailure('Check', out.error);
+      await retryBatch(settings, out.error);
       state.waitingCount = out.waiting;
       const startOfDay = new Date().setHours(0, 0, 0, 0);
       state.runs = [...(state.runs || []).filter((r) => r.at >= startOfDay), { at: Date.now(), sorted: out.results.length, drafts: out.drafts }];
       await finish(state, out.drafts, out.error);
       // Then one other account, so every inbox stays sorted.
-      const other = await sortOtherAccount();
-      if (other) out.results.push(...other.results.filter((r) => r.priority === 'urgent' || r.ruleNotify));
+      // With only a few batches a day, all of them.
+      const turns = ownGpu(settings) && !out.error ? Math.max(1, (settings.accounts || []).length - 1) : 1;
+      for (let n = 0; n < turns; n++) {
+        const other = await sortOtherAccount();
+        if (other) out.results.push(...other.results.filter((r) => r.priority === 'urgent' || r.ruleNotify));
+      }
       // A standing rule that asks for a notification.
       for (const r of out.results.filter((x) => x.ruleNotify).slice(0, 3)) {
         chrome.notifications.create(`rule-${r.id}`, { type: 'basic', iconUrl: 'icons/icon128.png', title: `${r.from}: ${r.subject || '(no subject)'}`.slice(0, 120), message: `Your rule: ${r.ruleNotify}` });
@@ -445,7 +501,7 @@ function sortNow() {
           priority: 2,
         });
       }
-      return { ok: !out.error, error: state.lastError, sorted: out.results.length, drafts: out.drafts, followUps: out.followUps.length };
+      return { ok: !out.error, error: state.lastError, sorted: out.results.length, drafts: out.drafts, followUps: out.followUps.length, waiting: out.waiting };
     } catch (e) {
       logFailure('Check', e);
       state.lastError = String(e.message || e);
@@ -454,6 +510,33 @@ function sortNow() {
       return { ok: false, error: state.lastError };
     }
   });
+}
+
+// One batch. On a GPU of your own, everything that waits goes in one go while it is awake, about
+// 15 emails at a time, so nothing has to wake it again an hour later.
+const MAX_ROUNDS = 8;
+async function sortBatch() {
+  const out = await sortNow();
+  if (!out.ok || !ownGpu(await getSettings())) return out;
+  for (let n = 1, last = out; n < MAX_ROUNDS && last.waiting && last.sorted && !(await isPaused()); n++) {
+    last = await sortNow();
+    for (const k of ['sorted', 'drafts', 'followUps']) out[k] += last[k] || 0;
+    Object.assign(out, { ok: last.ok, error: last.error, waiting: last.waiting || 0 });
+    if (!last.ok) break;
+  }
+  return out;
+}
+
+// You just asked for a draft, a summary or an answer, so your GPU is awake: sort what waits now
+// instead of waking it again for the next batch.
+const WAKES_GPU = new Set(['ask', 'draftReply', 'redraft', 'summarize', 'translate']);
+const AWAKE_AGAIN = 10 * 60000;
+let awakeSort = null;
+async function sortWhileAwake() {
+  const settings = await getSettings();
+  if (awakeSort || !ownGpu(settings) || settings.paused || !settings.account) return;
+  if (Date.now() - ((await getState()).lastRun || 0) < AWAKE_AGAIN) return;
+  awakeSort = sortTick().catch(() => {}).finally(() => { awakeSort = null; });
 }
 
 function importNow() {
@@ -468,7 +551,7 @@ function importNow() {
     if (settings.paused) return { ok: true, paused: true, import: state.import };
     if (await needsSetup(settings, state)) return { ok: false, error: state.lastError };
     try {
-      const out = await importStep({ gmail: makeGmail(), decide: makeDecider(settings, state), settings, state, myEmail: myEmailOf(settings), onProgress: saver, shouldStop: isPaused });
+      const out = await importStep({ parallel: atOnce(settings), batch: ownGpu(settings) ? 60 : undefined, gmail: makeGmail(), decide: makeDecider(settings, state), settings, state, myEmail: myEmailOf(settings), onProgress: saver, shouldStop: isPaused });
       state = out.state;
       log.info(`Older mail: ${out.results.length} sorted, ${state.import?.done || 0} of about ${state.import?.total || 0}`);
       if (out.error) logFailure('Sorting older mail', out.error);
@@ -625,6 +708,7 @@ async function runAction(action, undo) {
 // Each step is written to storage as it starts, so the panel can say what Morrow is doing.
 const AGENT_STEPS = { ollama: 6, chrome: 4, online: 8, claude: 8 };
 const AGENT_BODY = { ollama: 2500, chrome: 1500, online: 4000, claude: 6000 };
+const WAKING = 'Waking up your model on Modal. This usually takes about a minute';
 async function askInSteps(msg) {
   const settings = await getSettings();
   if (!aiReady(settings)) return { ok: false, error: 'Finish setup in Settings first' };
@@ -636,7 +720,11 @@ async function askInSteps(msg) {
     const tags = sanitizeTags(msg.tags) || {};
     if (tags.attachments?.length || tags.notes?.length) tags.docs = await readTaggedFiles(settings, tags);
     const gmail = makeGmail();
-    const decide = makeDecider(settings);
+    const decide = makeDecider(settings, null, () => {
+      if (shown.includes(WAKING)) return;
+      shown.push(WAKING);
+      progress([...shown]);
+    });
     // A question about the calendar gets the next few days' events up front: titles and times only.
     // That saves a step, which matters on a slow computer.
     if (appOn(settings, 'calendar') && (asksCalendar(msg.question) || tags.times?.length)) {
@@ -1014,6 +1102,7 @@ if (chrome.morrowDesktop) {
         const started = Date.now();
         const d = await makeDecider(settings)(email, opts);
         log.info(`Phone asked the AI (${opts.mode})`, { ai: aiName(settings), ms: Date.now() - started });
+        sortWhileAwake().catch(() => {});
         return d;
       },
       linkPull: (body, who) => linkPull(body, who),
@@ -1085,7 +1174,7 @@ if (chrome.morrowDesktop) {
       pull: (body, who) => linkPull(body, who),
       push: (body, who) => linkPush(body, who),
       // Sort now, pressed in the Chrome extension while this app sorts.
-      sort: () => sortNow(),
+      sort: () => sortBatch(),
       // Morrow's own extension asks for the key, so nobody has to copy a code.
       pair: async ({ account } = {}) => {
         const out = pairFor(await getSettings(), account);
@@ -1208,7 +1297,7 @@ function linkSoon(ms = 2500) {
 async function sortTick() {
   const linked = await linkSync().catch(() => null);
   if (linked?.ok && linked.info?.sorts) return { ok: true, linked: true };
-  const out = await sortNow();
+  const out = await sortBatch();
   if (linked) linkSoon(500);
   return out;
 }
@@ -1224,7 +1313,7 @@ async function sortPressed() {
       return { ...out, linked: true };
     } catch { /* Windows stopped answering: sort here. */ }
   }
-  const out = await sortNow();
+  const out = await sortBatch();
   if (linked) linkSoon(500);
   return out;
 }
@@ -1264,7 +1353,7 @@ async function sortOtherAccount() {
     const p = await gmail.profile();
     if (String(p.emailAddress || '').toLowerCase() !== entry.email.toLowerCase()) throw new GmailAuthError('Signed in to a different account');
     const own = { ...settings, account: entry.email, aliases: entry.aliases || [], googleApps: entry.googleApps || settings.googleApps };
-    const out = await runCycle({ gmail, decide: makeDecider(own, parked), settings: own, state: parked, myEmail: [entry.email, ...(entry.aliases || [])].join(',') });
+    const out = await runCycle({ parallel: atOnce(settings), gmail, decide: makeDecider(own, parked), settings: own, state: parked, myEmail: [entry.email, ...(entry.aliases || [])].join(',') });
     out.state.needsAuth = false;
     // The open account may have switched while this ran; only this account's saved list is written.
     const now = await getSettings();
@@ -1335,7 +1424,7 @@ chrome.storage.onChanged.addListener((changes, area) => {
 });
 
 chrome.alarms.onAlarm.addListener((a) => {
-  if (a.name === 'sort') sortTick();
+  if (a.name === 'sort' || a.name === 'again') sortTick();
   if (a.name === 'link') linkSync().catch(() => {});
   // Skip an import tick while another job is running; the next minute picks it up.
   if (a.name === 'import' && !busy) importNow();
@@ -1581,7 +1670,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, reply) => {
       }
       case 'onlineCheck': {
         const base = await getSettings();
-        return checkOnline({ ...base, onlineService: msg.service || base.onlineService, onlineKey: String(msg.key ?? base.onlineKey).trim(), onlineModel: msg.model ?? base.onlineModel }, fetch);
+        return checkOnline({ ...base, onlineService: msg.service || base.onlineService, onlineKey: String(msg.key ?? base.onlineKey).trim(), onlineModel: msg.model ?? base.onlineModel, onlineAddress: msg.address ?? base.onlineAddress }, fetch, { test: !!msg.test });
       }
       case 'granolaCheck': {
         const key = String(msg.key || '').trim();
@@ -1765,7 +1854,10 @@ chrome.runtime.onMessage.addListener((msg, _sender, reply) => {
         return { ok: false, error: 'Unknown message' };
     }
   })()
-    .then(reply)
+    .then((res) => {
+      reply(res);
+      if (res?.ok && WAKES_GPU.has(msg?.type)) sortWhileAwake().catch(() => {});
+    })
     .catch((e) => {
       log.error(`${msg?.type || 'message'} failed: ${e.message || e}`, e.detail || e.stack || '');
       reply({ ok: false, error: String(e.message || e) });

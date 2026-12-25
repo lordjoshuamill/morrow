@@ -2,7 +2,7 @@
 // Morrow for Windows answers on PHONE_PORT, only when Phone link is on in Settings, only with the
 // key from the pairing code, only from a private address (Tailscale, your own Wi-Fi or this
 // computer) and never from a web page. The phone sends an email and how to read it; the computer's
-// own AI (Ollama, online Qwen or Claude) answers. Nothing here can send, delete or forward mail.
+// own AI (Ollama, an online AI or Claude) answers. Nothing here can send, delete or forward mail.
 export const PHONE_PORT = 47824;
 export const PAIR_PREFIX = 'morrow://pair?';
 const KEY = /^[0-9a-f]{64}$/;

@@ -1,5 +1,5 @@
 import { parseLinkCode } from './lib/link.js';
-import { withDefaults, MODELS, SWATCHES, PROVIDERS, STATUS_KEYS, VOICE_PRESETS, CHECK_OPTIONS, checkMinutes, onDesktop, LANGUAGES, undoMs } from './lib/settings.js';
+import { withDefaults, MODELS, SWATCHES, PROVIDERS, STATUS_KEYS, VOICE_PRESETS, CHECK_OPTIONS, checkMinutes, onlineReady, onDesktop, LANGUAGES, undoMs } from './lib/settings.js';
 import { listOllamaModelInfo, pickModel, ollamaModelFor, isSmallModel, SUGGESTED_MODELS, pullOllamaModel } from './lib/providers/ollama.js';
 import { chromeAIStatus, chromeAIOptions } from './lib/providers/chromeai.js';
 import { monthlyEstimate, formatUSD } from './lib/cost.js';
@@ -12,7 +12,8 @@ import { updateText, runUpdateAction } from './lib/updatetext.js';
 import { EXTENSION_URL } from './lib/links.js';
 import { waitForOllama, getOllama } from './lib/localai.js';
 import { GRANOLA_ORIGIN } from './lib/granola.js';
-import { ONLINE_SERVICES, serviceOf, onlineModelOf } from './lib/providers/online.js';
+import { ONLINE_SERVICES, serviceOf, onlineModelOf, onlineModelName, onlinePrice } from './lib/providers/online.js';
+import { modalAddress, modalInfo, modalKey, paysByGpu, gpuMinutes } from './lib/providers/modal.js';
 import { jobModelsText } from './lib/jobmodels.js';
 import { mcpConfig } from './lib/mcp.js';
 
@@ -236,7 +237,7 @@ function renderProviders() {
       el('label', { class: 'model' },
         el('input', { type: 'radio', name: 'provider', value: id, checked: settings.provider === id, onchange: () => setProvider(id) }),
         el('span', {}, el('b', {}, p.name), el('br'), el('span', { class: 'muted' }, p.note)),
-        el('span', { class: 'price' }, id === 'claude' ? el('span', {}, 'Paid') : id === 'online' ? el('span', {}, 'About $1 a month') : el('span', { class: 'free' }, 'Free'))))
+        el('span', { class: 'price' }, id === 'claude' ? el('span', {}, 'Paid') : id === 'online' ? el('span', { class: 'online-price' }, onlinePrice(settings)) : el('span', { class: 'free' }, 'Free'))))
   );
   document.querySelectorAll('.provider-panel').forEach((n) => n.classList.toggle('on', n.dataset.for === settings.provider));
   renderJobModels();
@@ -255,8 +256,14 @@ async function aiReport() {
     return { ok: status === 'available', text: CHROME_TEXT[status] || CHROME_TEXT.unavailable };
   }
   if (settings.provider === 'online') {
-    if (!settings.onlineKey) return { ok: false, text: `Paste your ${serviceOf(settings).name} key under AI, then press Connect.` };
+    if (!onlineReady(settings)) return { ok: false, text: `Paste your ${serviceOf(settings).name} key under AI, then press Connect.` };
     const r = await send({ type: 'onlineCheck' });
+    // A model turned on or off at Modal since the last look.
+    if (r?.ok && r.served && JSON.stringify(r.served) !== JSON.stringify(settings.onlineServed)) {
+      settings.onlineServed = r.served;
+      save();
+      fillOnline();
+    }
     return r && typeof r.ok === 'boolean' ? r : { ok: false, text: 'Morrow could not check the online AI.' };
   }
   try {
@@ -386,7 +393,7 @@ function renderEvery() {
   const auto = checkMinutes({ ...settings, everyMinutes: 0 });
   const label = (m) => (m < 60 ? `Every ${m} minutes` : m === 60 ? 'Every hour' : `Every ${m / 60} hours`);
   $('#everyMinutes').replaceChildren(
-    el('option', { value: '0' }, `Automatic (every ${auto} minutes)`),
+    el('option', { value: '0' }, `Automatic (${label(auto).toLowerCase()})`),
     ...CHECK_OPTIONS.map((m) => el('option', { value: String(m) }, label(m)))
   );
   $('#everyMinutes').value = String(settings.everyMinutes || 0);
@@ -548,6 +555,7 @@ async function renderAccount() {
   renderOtherAccounts();
   $('#connectBtn').classList.toggle('primary', !done);
   $('#signOutBtn').hidden = !done;
+  onlineSpent();
   if (state?.spentToday) $('#spent').textContent = `Spent today: about ${formatUSD(state.spentToday)} on ${plural(state.usedToday, 'email')}.`;
   $('#importLine').textContent = importText(state.import);
 }
@@ -627,32 +635,60 @@ function bindSmart() {
   renderSmartState();
 }
 
-// Online Qwen: the key is checked with the service before it is saved. In Chrome, Morrow asks for
-// access to the service's address only when you connect it.
+// Online AI: the key is checked with the service before it is saved. In Chrome, Morrow asks for
+// access to the service's address only when you connect it. Modal's key has two parts, its models are
+// found with the key, and a GPU of your own there has its own address.
+const onModal = () => settings.onlineService === 'modal';
+const sayOnline = (t) => { $('#onlineStatus').textContent = t; };
+const perM = (m) => `$${m.inPerM} in, $${m.outPerM} out per million tokens`;
+
+const minutesText = (m) => (m < 60 ? plural(m, 'minute') : `${Math.floor(m / 60)} h ${m % 60} min`);
+let gpuTime = null;
+
+function onlineSpent() {
+  const line = $('#onlineSpent');
+  if (paysByGpu(settings)) line.textContent = `Your model ran for about ${minutesText(gpuMinutes(gpuTime))} this month for this copy of Morrow. That is Morrow’s own estimate. Modal’s count is under Usage & Billing on modal.com.`;
+  else line.textContent = state?.spentToday && settings.provider === 'online' ? `Spent today: ${formatUSD(state.spentToday).replace(/^(?=[$\d])/, 'about ')} on ${plural(state.usedToday, 'email')} and questions.` : '';
+}
+
+function fillOnline() {
+  const svc = serviceOf(settings);
+  const modal = onModal();
+  const input = $('#onlineKey');
+  $('#onlineService').replaceChildren(...Object.entries(ONLINE_SERVICES).map(([id, x]) => el('option', { value: id, selected: id === (settings.onlineService || 'deepinfra') }, x.name)));
+  const models = modal
+    ? settings.onlineServed.map((m) => [m.id, onlineModelName(settings, m.id), paysByGpu(settings) ? '' : modalInfo(settings, m.id) ? perM(modalInfo(settings, m.id)) : 'price on modal.com'])
+    : Object.entries(svc.models).map(([id, m]) => [id, m.name, `${m.note}${m.inPerM ? `, ${perM(m)}` : ''}`]);
+  $('#onlineModel').replaceChildren(...(models.length ? models : [['', 'Connect first', '']]).map(([id, name, note]) =>
+    el('option', { value: id, selected: id === onlineModelOf(settings) }, note ? `${name}: ${note}` : name)));
+  $('#onlineModel').disabled = !models.length;
+  $('#onlineModelName').textContent = modal && settings.autoModels !== false ? 'Model for sorting' : 'Model';
+  $('#modalSteps').hidden = $('#modalAddressField').hidden = $('#onlineSecret').hidden = !modal;
+  $('#onlineKeyName').textContent = modal ? 'Proxy token' : 'API key';
+  $('#onlineKeyHelp').textContent = modal ? 'Its two parts, from Settings, Proxy Auth Tokens on modal.com.' : `Make one at ${new URL(svc.keyPage).host}, then paste it here.`;
+  input.value = $('#onlineSecret').value = '';
+  input.placeholder = settings.onlineKey ? 'Connected. Paste a new key to change it' : modal ? 'Token ID, starts with wk-' : `${svc.name} API key`;
+  $('#onlineSecret').placeholder = settings.onlineKey ? 'Connected' : 'Token secret, starts with ws-';
+  $('#modalAddress').value = settings.onlineAddress;
+  $('#onlineConnect').textContent = modal ? (settings.onlineKey ? 'Connect again' : 'Connect') : settings.onlineKey ? 'Change key' : 'Connect';
+  document.querySelectorAll('.online-price').forEach((n) => { n.textContent = onlinePrice(settings); });
+  onlineSpent();
+}
+
 function bindOnline() {
   const svcSel = $('#onlineService');
   const modelSel = $('#onlineModel');
-  const input = $('#onlineKey');
-  const say = (t) => { $('#onlineStatus').textContent = t; };
-  const fill = () => {
-    const svc = serviceOf(settings);
-    svcSel.replaceChildren(...Object.entries(ONLINE_SERVICES).map(([id, x]) => el('option', { value: id, selected: id === (settings.onlineService || 'deepinfra') }, x.name)));
-    modelSel.replaceChildren(...Object.entries(svc.models).map(([id, m]) =>
-      el('option', { value: id, selected: id === onlineModelOf(settings) }, m.inPerM ? `${m.name}: ${m.note}, $${m.inPerM} in, $${m.outPerM} out per million tokens` : `${m.name}: ${m.note}`)));
-    $('#onlineKeyHelp').textContent = `Make one at ${new URL(svc.keyPage).host}, then paste it here.`;
-    input.value = '';
-    input.placeholder = settings.onlineKey ? 'Connected. Paste a new key to change it' : `${svc.name} API key`;
-    $('#onlineConnect').textContent = settings.onlineKey ? 'Change key' : 'Connect';
-  };
+  let starting = 0;
   svcSel.onchange = async () => {
     if (svcSel.value === settings.onlineService) return;
-    settings.onlineService = svcSel.value;
-    settings.onlineModel = '';
+    starting += 1;
     // A key from one service doesn't work at the other.
-    settings.onlineKey = '';
+    Object.assign(settings, { onlineService: svcSel.value, onlineModel: '', onlineKey: '', onlineAddress: '', onlineServed: [] });
     await save(true);
-    fill();
-    say(`Paste your ${serviceOf(settings).name} key, then press Connect.`);
+    fillOnline();
+    renderJobModels();
+    renderEvery();
+    sayOnline(`Paste your ${serviceOf(settings).name} key, then press Connect.`);
   };
   modelSel.onchange = async () => {
     settings.onlineModel = modelSel.value;
@@ -661,23 +697,40 @@ function bindOnline() {
     checkAI();
   };
   $('#onlineConnect').onclick = async () => {
-    const key = input.value.trim() || settings.onlineKey;
+    const run = (starting += 1);
     const svc = serviceOf(settings);
-    if (!key) return say(`Paste your ${svc.name} key first.`);
+    const typed = `${$('#onlineKey').value} ${onModal() ? $('#onlineSecret').value : ''}`.trim();
+    const key = (onModal() ? modalKey(typed) : typed) || (typed ? '' : settings.onlineKey);
+    if (!key) return sayOnline(onModal() ? 'Paste both parts of the token: the ID (wk-…) and the secret (ws-…).' : `Paste your ${svc.name} key first.`);
+    const address = onModal() ? modalAddress($('#modalAddress').value) : '';
+    if (address === null) return sayOnline('That isn’t an address from Modal. It ends in modal.direct.');
     if (chrome.permissions?.request) {
       const granted = await chrome.permissions.request({ origins: [svc.origin] }).catch(() => false);
-      if (!granted) return say(`Morrow needs your OK to reach ${svc.name}. Press Connect again and choose Allow.`);
+      if (!granted) return sayOnline(`Morrow needs your OK to reach ${svc.name}. Press Connect again and choose Allow.`);
     }
-    say(`Checking the key with ${svc.name}…`);
-    const r = await send({ type: 'onlineCheck', key, service: settings.onlineService, model: onlineModelOf(settings) });
-    if (!r?.ok) return say(r?.text || `${svc.name} did not accept the key.`);
-    settings.onlineKey = key;
+    sayOnline(`Checking the key with ${svc.name}…`);
+    const ask = () => send({ type: 'onlineCheck', key, service: settings.onlineService, model: onlineModelOf(settings), address, test: true });
+    let r = await ask();
+    // A GPU of your own sleeps when idle, and takes longest the first time.
+    for (let n = 0; r?.code === 'starting' && n < 40 && run === starting; n++) {
+      sayOnline('Waking up your model on Modal. This usually takes about a minute, so keep this page open.');
+      await new Promise((done) => setTimeout(done, 15000));
+      if (run === starting) r = await ask();
+    }
+    if (run !== starting) return;
+    if (!r?.ok) return sayOnline(r?.text || `${svc.name} did not accept the key.`);
+    Object.assign(settings, { onlineKey: r.key || key, onlineAddress: address, onlineServed: r.served || [] });
     await save(true);
-    fill();
-    say(r.text);
+    fillOnline();
+    renderJobModels();
+    renderEvery();
+    send({ type: 'reschedule' });
+    // The model is awake now, so the mail that waits gets sorted straight away.
+    if (paysByGpu(settings) && settings.account && !settings.paused) send({ type: 'sort' });
+    sayOnline(r.text);
     checkAI();
   };
-  fill();
+  fillOnline();
 }
 
 // Granola: the key is checked with Granola before it is saved. In Chrome, Morrow asks for access
@@ -887,6 +940,7 @@ function syncSmart() {
 async function init() {
   settings = withDefaults((await chrome.storage.local.get('settings')).settings);
   state = (await chrome.storage.local.get('state')).state || {};
+  gpuTime = (await chrome.storage.local.get('gpuTime')).gpuTime || null;
   // Save migrated settings straight away so the background reads the same shape.
   if (!(await chrome.storage.local.get('settings')).settings?.version) await chrome.storage.local.set({ settings });
 
@@ -1049,6 +1103,7 @@ async function init() {
   renderProviders();
 
   chrome.storage.onChanged.addListener((changes, area) => {
+    if (area === 'local' && changes.gpuTime) { gpuTime = changes.gpuTime.newValue; onlineSpent(); }
     if (area !== 'local' || !changes.state) return;
     state = changes.state.newValue || {};
     renderAccount();

@@ -1,5 +1,6 @@
 import { BUILT_IN_CLIENT_ID } from '../config.js';
 import { normalizePerson } from './people.js';
+import { modalAddress, paysByGpu } from './providers/modal.js';
 
 export const VERSION = 4;
 
@@ -9,7 +10,7 @@ export const onDesktop = () => !!globalThis.chrome?.morrowDesktop;
 export const PROVIDERS = {
   ollama: { name: 'Ollama', note: 'Free and open source. Runs a model you choose on this computer.' },
   chrome: { name: "Chrome's built-in AI", note: "Free. Google's Gemini Nano, built into Chrome. Needs about 16 GB of memory and 22 GB of free disk." },
-  online: { name: 'Online Qwen', note: 'Open-source Qwen run online by DeepInfra or OpenRouter. About a dollar a month, and works when this computer is off.' },
+  online: { name: 'Online AI', note: 'Open-source models run online by Modal, DeepInfra or OpenRouter. You pay them for what you use, and nothing heavy runs on this computer.' },
   claude: { name: 'Claude', note: 'The best drafts. Paid per email to Anthropic.' },
 };
 
@@ -47,7 +48,7 @@ export const VOICE_PRESETS = {
   brief: { name: 'Brief', text: 'Very brief. One to three short sentences. Straight to the point.' },
 };
 
-export const CHECK_OPTIONS = [5, 15, 30, 60, 120];
+export const CHECK_OPTIONS = [5, 15, 30, 60, 120, 240, 360, 720];
 export const IMPORT_OPTIONS = [7, 30, 90];
 
 export const DEFAULTS = {
@@ -69,10 +70,13 @@ export const DEFAULTS = {
   autoModels: true,
   // The model Ask uses. Empty: Morrow picks (the biggest Qwen3 up to 8B, else Qwen2.5, else the sorting model).
   ollamaAskModel: '',
-  // Online Qwen: which service, your key there, and the model (empty: the service's default).
+  // Online AI: which service, your key there, and the model (empty: the service's default). Modal
+  // only: the address of a GPU endpoint of your own (empty: paid per use), and the models found there.
   onlineService: 'deepinfra',
   onlineKey: '',
   onlineModel: '',
+  onlineAddress: '',
+  onlineServed: [],
   statusLabels: DEFAULT_STATUS_LABELS,
   smartLabels: DEFAULT_SMART_LABELS,
   instructions: [],
@@ -212,6 +216,8 @@ export function withDefaults(saved = {}) {
     meetingBriefs: s.meetingBriefs !== false,
     granolaKey: typeof s.granolaKey === 'string' ? s.granolaKey.trim().slice(0, 200) : '',
     sortAllAccounts: s.sortAllAccounts !== false,
+    onlineAddress: modalAddress(s.onlineAddress) || '',
+    onlineServed: Array.isArray(s.onlineServed) ? s.onlineServed.filter((m) => m && typeof m.id === 'string' && m.id).slice(0, 30).map((m) => ({ id: m.id, model: String(m.model || ''), name: String(m.name || '') })) : [],
     mcp: { on: !!s.mcp?.on, key: /^[0-9a-f]{64}$/.test(s.mcp?.key || '') ? s.mcp.key : '' },
     phone: { on: !!s.phone?.on, key: /^[0-9a-f]{64}$/.test(s.phone?.key || '') ? s.phone.key : '' },
     chromeLink: { on: s.chromeLink?.on !== false, key: /^[0-9a-f]{64}$/.test(s.chromeLink?.key || '') ? s.chromeLink.key : '' },
@@ -240,15 +246,22 @@ function cleanStanding(list) {
 
 export const clientIdOf = (s) => s.googleClientId || BUILT_IN_CLIENT_ID;
 
-// Free providers check every 5 minutes, Claude every 15, unless the user picked a time.
-export const checkMinutes = (s) => s.everyMinutes || (s.provider === 'claude' ? 15 : 5);
+// The AI runs on a rented GPU of your own (Modal), which sleeps between batches.
+export const ownGpu = (s) => s.provider === 'online' && paysByGpu(s);
+
+// Free providers check every 5 minutes, Claude every 15, unless the user picked a time. A GPU of your
+// own costs money each time it wakes up, so it gets the day's mail in four batches.
+export const checkMinutes = (s) => s.everyMinutes || (s.provider === 'claude' ? 15 : ownGpu(s) ? 360 : 5);
 
 // The daily cap only matters when each email costs money.
 export const usesCap = (s) => s.provider === 'claude';
 
+// Modal also needs a model that Morrow found there.
+export const onlineReady = (s) => !!s.onlineKey && (s.onlineService !== 'modal' || !!s.onlineServed?.length);
+
 export function aiReady(s) {
   if (s.provider === 'claude') return !!s.anthropicKey;
-  if (s.provider === 'online') return !!s.onlineKey;
+  if (s.provider === 'online') return onlineReady(s);
   // Ollama picks an installed model by itself when none is chosen.
   return true;
 }

@@ -70,7 +70,7 @@ export default function Ask() {
                 {steps.map((s, k) => <Step key={k} text={s} done={k < steps.length - 1} />)}
                 <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
                   <ActivityIndicator size="small" />
-                  <Text style={[type.foot, { color: t.text2 }]}>{steps.length ? 'Working…' : 'Thinking…'}</Text>
+                  <Text style={[type.foot, { color: t.text2 }]}>{m.waking ? 'Waking up your model on Modal. This usually takes about a minute…' : steps.length ? 'Working…' : 'Thinking…'}</Text>
                 </View>
               </View>
             ) : (

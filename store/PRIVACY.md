@@ -1,6 +1,6 @@
 # Morrow privacy policy
 
-Last updated: 22 December 2026
+Last updated: 25 December 2026
 
 Morrow is a Chrome extension, a Windows app and an iPhone app that label new Gmail messages, save reply drafts for you to review, and (in the Chrome extension and the Windows app) send an email when you press Send. This policy covers all three.
 
@@ -20,7 +20,7 @@ These details stay on your device, except that a tagged item, your free times or
 ## Where your data goes
 - Your settings, labels and a list of messages already sorted are stored in Chrome on your device.
 - If you use Ollama or Chrome's built-in AI, email text is processed on your own computer and does not leave it.
-- If you choose online Qwen, the same email text is sent to the service you picked (DeepInfra or OpenRouter), using your own API key. That service's terms and privacy policy apply to that processing.
+- If you choose an online AI, the same email text is sent to the service you picked (Modal, DeepInfra or OpenRouter), using your own key. With Modal, it is read by a model running in your own Modal account, or by one of Modal's shared models if you pick those. That service's terms and privacy policy apply to that processing.
 - If you choose Claude, the text of each email Morrow sorts is sent to Anthropic's API, using your own API key, to get a label and a draft. Anthropic's own terms and privacy policy apply to that processing. The same goes for an email you ask Morrow to summarize or rewrite a draft for, and, when you ask a question about your inbox, for the sender, subject, one-line summary, status, label and date of up to 80 recent emails (not their full text).
 - Morrow sends labels and drafts back to your Gmail through Google's Gmail API, and archives an email only when you ask it to or a rule you turned on says so.
 - When you press Send on a reply or a new email, Morrow sends it from your own Gmail account through the Gmail API, to the people shown in To and Cc. It keeps no copy of new emails outside Gmail.
@@ -29,7 +29,7 @@ These details stay on your device, except that a tagged item, your free times or
 ## Morrow for iPhone
 - The iPhone app keeps its settings and its list of sorted messages in the app's own storage on your phone, and your Google sign-in and any API key in the iPhone's keychain.
 - If you link the phone to Morrow for Windows (Settings > iPhone on your computer), the phone sends the email it needs read to your own computer, over Tailscale or your own Wi-Fi, and gets Morrow's list from it. Nothing goes through a server of ours.
-- If you choose online Qwen on the phone, email text goes to the service you picked, as above.
+- If you choose an online AI on the phone, email text goes to the service you picked, as above.
 - The camera is used only to scan the pairing code your computer shows. No picture is kept.
 
 ## What Morrow does not do

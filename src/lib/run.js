@@ -24,9 +24,9 @@ export const KEEP_ITEMS = 600;
 const KEEP_THREADS = 2000;
 const MAX_ATTEMPTS = 2;
 
-// Errors that will fail for every email (bad key, signed out, rate limit, local model not running) stop the pass.
+// Errors that will fail for every email (bad key, no credit, signed out, rate limit, model not running) stop the pass.
 export function stopsPass(e) {
-  return e instanceof GmailAuthError || [401, 403, 429, 503, 529].includes(e?.status);
+  return e instanceof GmailAuthError || [401, 402, 403, 429, 503, 529].includes(e?.status);
 }
 
 export function dayKey(ts) {
@@ -288,6 +288,55 @@ export async function sortOne(ctx, id, { onError } = {}) {
   }
 }
 
+// One thing at a time, in the order it was asked for.
+function makeLock() {
+  let last = Promise.resolve();
+  return () => {
+    let free;
+    const mine = last;
+    last = new Promise((r) => { free = r; });
+    return mine.then(() => free);
+  };
+}
+
+// Sorts a list of emails, a few at once when `parallel` says so. A GPU of your own is paid by the
+// minute and reads several emails in the time of one, so that is what makes a batch short. Only the AI
+// calls overlap: Gmail and Morrow's notes still change one email at a time, in turn. get(id) starts the
+// next few and waits for that one; settle() waits for what was started and returns what nobody asked for.
+export function sortAhead(ctx, ids, { parallel = 1, onError } = {}) {
+  const started = new Map();
+  const lock = makeLock();
+  const start = (id) => {
+    if (started.has(id)) return started.get(id);
+    const job = parallel <= 1 ? sortOne(ctx, id, { onError }) : (async () => {
+      let free = await lock();
+      const decide = async (...args) => {
+        free();
+        try { return await ctx.decide(...args); } finally { free = await lock(); }
+      };
+      try { return await sortOne({ ...ctx, decide }, id, { onError }); } finally { free(); }
+    })();
+    job.catch(() => {});
+    started.set(id, job);
+    return job;
+  };
+  const taken = new Set();
+  return {
+    get(id) {
+      const job = start(id);
+      const at = ids.indexOf(id);
+      for (const next of ids.slice(at + 1, at + parallel)) start(next);
+      taken.add(id);
+      return job;
+    },
+    async settle() {
+      const rest = await Promise.allSettled([...started].filter(([id]) => !taken.has(id)).map(([, job]) => job));
+      await Promise.allSettled(started.values());
+      return rest.map((r) => r.value).filter(Boolean);
+    },
+  };
+}
+
 // The emails Morrow keeps on this computer: everything that still needs you, then the newest.
 // Sorting older mail adds old emails one by one, so trimming by the order they arrived in
 // would push the newest mail out of the list.
@@ -319,7 +368,7 @@ export function tidy(state) {
 
 // One sorting pass.
 // shouldStop is checked before each email, so Pause takes effect within one email.
-export async function runCycle({ gmail, decide, settings, state, now = Date.now(), myEmail = '', onProgress = async () => {}, shouldStop = () => false }) {
+export async function runCycle({ gmail, decide, settings, state, now = Date.now(), myEmail = '', onProgress = async () => {}, shouldStop = () => false, parallel = 1 }) {
   state = normalizeState(state);
   newDay(state, now);
   const ctx = { gmail, decide, settings, state, now, myEmail, live: true };
@@ -333,10 +382,11 @@ export async function runCycle({ gmail, decide, settings, state, now = Date.now(
   let error = null;
 
   let paused = false;
+  const ahead = sortAhead(ctx, batch.map((m) => m.id), { parallel, onError: (e) => (error = e) });
   for (const [n, ref] of batch.entries()) {
     if (await shouldStop()) { paused = true; break; }
     try {
-      const item = await sortOne(ctx, ref.id, { onError: (e) => (error = e) });
+      const item = await ahead.get(ref.id);
       if (item) results.push(item);
       // The panel's Sort now button shows how far the pass has got.
       state.progress = { done: n + 1, total: batch.length, at: now };
@@ -346,6 +396,8 @@ export async function runCycle({ gmail, decide, settings, state, now = Date.now(
       break;
     }
   }
+
+  results.push(...(await ahead.settle()));
 
   // Threads marked Needs Reply by hand, then Waiting and follow-ups.
   const extra = { manual: [], followUps: [] };

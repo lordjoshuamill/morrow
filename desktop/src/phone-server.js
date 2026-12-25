@@ -57,7 +57,7 @@ export function makePhoneServer({ phone = () => globalThis.morrowPhone, port = P
       const want = !!on && !!key;
       if (want && !server) {
         server = http.createServer(onRequest);
-        server.requestTimeout = 180000;
+        server.requestTimeout = 480000;
         await new Promise((resolve) => {
           server.once('error', (e) => { log(`Phone link could not start on port ${port}: ${e.code || e.message}`); server = null; resolve(); });
           server.listen(port, '0.0.0.0', resolve);
