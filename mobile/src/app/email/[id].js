@@ -27,6 +27,8 @@ export default function Email() {
   const [showEarlier, setShowEarlier] = useState(false);
   const [editing, setEditing] = useState(false);
 
+  // A model of your own on Modal takes a while to wake up; say so under the button you pressed.
+  const words = note || (busy && m.waking ? 'Waking up your model on Modal. This usually takes about a minute.' : '');
   const item = m.items.find((i) => i.id === id) || data?.item || null;
 
   useEffect(() => {
@@ -158,7 +160,7 @@ export default function Email() {
               <Button kind="tinted" title="Type it" onPress={() => setEditing(true)} />
             </View>
           )}
-          {note ? <Text style={[type.foot, { color: /saved/i.test(note) ? t.green : t.red }]}>{note}</Text> : null}
+          {words ? <Text style={[type.foot, { color: !note ? t.text2 : /saved/i.test(note) ? t.green : t.red }]}>{words}</Text> : null}
         </Card>
         {item && !item.done ? (
           <View style={{ flexDirection: 'row', gap: 10, marginTop: 4 }}>

@@ -539,7 +539,7 @@ export const AGENT_TOOLS = {
   find_people: "look up a person's email address in the user's contacts. Put the name in query.",
   find_files: 'find Google Drive files by name. Put words from the name in query. Gives names and links only.',
   draft_reply: 'write a reply to one email and save it in Gmail Drafts for the user to review. Put the email\'s id in id and what the reply should say in instruction. It is never sent.',
-  answer: 'finish and give the user your answer.',
+  answer: 'finish. Put your whole answer to the user in answer. Never leave it empty.',
 };
 
 export const agentSchema = (tools = Object.keys(AGENT_TOOLS)) => ({
@@ -578,7 +578,7 @@ function agentPrompt(settings, opts = {}) {
     last ? 'You have no steps left. Use answer now, with what you found.' : 'Use a tool only when the list and the results so far do not already answer. When they do, use answer straight away. A simple question needs no tools. Never repeat a step you already took.',
     'Work through every part of the question. If the user asks for several things, do them one after another, then answer about all of them.',
     '',
-    'When you answer: write in plain text, briefly, at most six short sentences, no markdown. Say what you found and what you did. If you could not find something, say so plainly. Never make up emails, people, dates or amounts.',
+    'When you answer: write in plain text, briefly, at most six short sentences, no markdown. Name emails by sender or subject, never by id. Say what you found and what you did. If you could not find something, say so plainly. Never make up emails, people, dates or amounts.',
     `Your answer is for ${who}: talk to them as "you". Never write the answer as a reply to the sender. A reply to someone goes only in draft_reply.`,
     'Only say you wrote or saved a draft when a draft_reply step above says "Saved a draft". If no draft was saved, do not say you drafted anything.',
     'Use only ids that appear in the list or in your results. Never make up an id.',

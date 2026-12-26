@@ -10,7 +10,7 @@ import { Button, Icon } from '../ui/parts';
 const POINTS = [
   ['tray.full', 'Sorted by what needs you', 'Needs Reply first, then To Do, FYI and promotions.'],
   ['square.and.pencil', 'Replies in your voice', 'Drafts wait in Gmail for you. Morrow never sends.'],
-  ['desktopcomputer', 'Free with your computer', 'Link Morrow for Windows, or use online Qwen for about $1 a month.'],
+  ['desktopcomputer', 'Free with your computer', 'Link Morrow for Windows, or use an online AI with your own key.'],
 ];
 
 export default function Welcome() {

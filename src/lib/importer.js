@@ -1,5 +1,5 @@
 // Sorts the mail already in the inbox, newest first, a small batch at a time.
-import { newDay, normalizeState, room, sortOne, stopsPass, tidy } from './run.js';
+import { newDay, normalizeState, room, sortAhead, stopsPass, tidy } from './run.js';
 
 export const IMPORT_BATCH = 20;
 export const importQuery = (days) => `in:inbox -in:chats newer_than:${days}d`;
@@ -9,7 +9,7 @@ export function startImport(state, days, now = Date.now()) {
 }
 
 // One batch. Mail older than seven days is labeled only (processEmail checks its age).
-export async function importStep({ gmail, decide, settings, state, now = Date.now(), myEmail = '', batch = IMPORT_BATCH, onProgress = async () => {}, shouldStop = () => false }) {
+export async function importStep({ gmail, decide, settings, state, now = Date.now(), myEmail = '', batch = IMPORT_BATCH, onProgress = async () => {}, shouldStop = () => false, parallel = 1 }) {
   state = normalizeState(state);
   newDay(state, now);
   const imp = state.import;
@@ -25,6 +25,7 @@ export async function importStep({ gmail, decide, settings, state, now = Date.no
   let error = null;
   const results = [];
   let paused = false;
+  const ahead = sortAhead(ctx, page.messages.map((m) => m.id).filter((id) => !seen.has(id)).slice(0, Math.max(0, space)), { parallel, onError: (e) => (error = e) });
   for (const ref of page.messages) {
     if (!seen.has(ref.id)) {
       if (await shouldStop()) {
@@ -39,7 +40,7 @@ export async function importStep({ gmail, decide, settings, state, now = Date.no
       }
       space -= 1;
       try {
-        const item = await sortOne(ctx, ref.id, { onError: (e) => (error = e) });
+        const item = await ahead.get(ref.id);
         if (item) results.push(item);
       } catch (e) {
         error = e;
@@ -58,6 +59,8 @@ export async function importStep({ gmail, decide, settings, state, now = Date.no
     }
     await onProgress(state);
   }
+
+  results.push(...(await ahead.settle()));
 
   if (finishedPage) {
     imp.pageToken = page.nextPageToken;

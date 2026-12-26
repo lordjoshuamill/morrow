@@ -39,7 +39,7 @@ A free Chrome extension, Windows app and iPhone app that sorts your inbox by wha
 - **Review, one email at a time**: press **Start review** (or `v`) and go through what needs you in a pop-up. `Enter` keeps the draft, `D` marks done, `E` archives, `S` snoozes, `Z` undoes and `?` shows every key.
 - **One status for every email**: Needs Reply, To Do, FYI or Promotion, plus Waiting when you wrote last. Smart labels you describe in plain words do the rest.
 - **Drafts in your voice**, saved in the thread for you to review. Only mail from people gets one: receipts, newsletters and notices from services don't. Tap Shorter, Warmer or Say no politely, or say what to change.
-- **The right model for each job**: Morrow picks the model that fits the job by itself. Sorting and drafts stay on your main model, translating goes to the model that knows the most languages, and Ask, which plans one step at a time, gets the model that is best with tools and moves up to a stronger one when a question gets hard. With online Qwen on DeepInfra, Ask uses Qwen3 235B. With Claude, summaries and quick checks go to Haiku. Never a Meta model.
+- **The right model for each job**: Morrow picks the model that fits the job by itself. Sorting and drafts stay on your main model, translating goes to the model that knows the most languages, and Ask, which plans one step at a time, gets the model that is best with tools and moves up to a stronger one when a question gets hard. With DeepInfra, Ask uses Qwen3 235B. A model you host on Modal does every job. With Claude, summaries and quick checks go to Haiku. Never a Meta model.
 - **Ask or tell, in steps**: ask what needs you today, or hand Ask a job with several parts, like "find the Kayjo invoice and draft a reply saying I pay Friday". Ask works one step at a time: it searches all of Gmail, reads whole emails and conversations, checks your calendar, contacts and Drive, and saves reply drafts, then tells you what it found and did. Archive, mark done and move wait for your Confirm, and nothing is ever sent.
 - **An email view like Apple Mail**: a Reply button first, then Archive, Done, Snooze and Move in one toolbar, the sender's photo, and a short summary above the email.
 - **Reply your way**: Reply opens Morrow's draft, or an empty box to write in yourself or have Morrow fill. Reply all when others are on the email.
@@ -62,11 +62,11 @@ A free Chrome extension, Windows app and iPhone app that sorts your inbox by wha
 - **Tag anything with @** in Ask: people, emails, labels, Drive files, files attached to emails, a file from your computer (PDF, Word, Excel, text), calendar events and Granola notes.
 - **Let other AI apps use Morrow** (Morrow for Windows, opt-in): Claude Desktop, Claude Code, Cursor and other MCP apps can read your mail, Morrow's list, promises and meeting briefs, and save reply drafts. They can never send, delete or forward. Settings > AI apps has the lines to paste.
 - **One inbox across accounts**: add your other Gmail accounts and Morrow sorts them all in the background. "All inboxes" shows every account in one list, with a colored dot for each. Open a message and Morrow switches to that account for you.
-- **Online Qwen**: pick DeepInfra or OpenRouter under AI, paste your key, and Qwen reads your mail online for about a dollar a month. It keeps working when your computer is off. Meta models are never offered.
+- **Online AI**: an open-source model reads your mail online, so nothing heavy runs on your computer. Host your own on [Modal](https://modal.com), paid by the minute it runs and never per email (see [Your own model on Modal](#your-own-model-on-modal)), or pay per use with Modal's shared models, DeepInfra or OpenRouter, about a dollar a month. Meta models are never offered.
 - **Any language**: drafts are written in the sender's language (or always yours), summaries come in your language, and **Translate** shows any email in your language.
 - **Free AI on your own computer** with Ollama (Qwen or Gemma) or Chrome's built-in Gemini Nano. Claude is optional and paid.
 - **Morrow for Windows**: the same app in your tray, so sorting keeps going with Chrome closed. It updates itself.
-- **Morrow for iPhone**: your sorted inbox, summaries, drafts and Ask on your phone. It uses Morrow on your computer for free (over Tailscale or Wi-Fi), or online Qwen when your computer is off. See [Morrow for iPhone](#morrow-for-iphone).
+- **Morrow for iPhone**: your sorted inbox, summaries, drafts and Ask on your phone. It uses Morrow on your computer for free (over Tailscale or Wi-Fi), or an online AI when your computer is off. See [Morrow for iPhone](#morrow-for-iphone).
 
 <p align="center">
   <img src="docs/full-view-dark.png" alt="The full view in dark mode" width="880">
@@ -106,7 +106,7 @@ The Windows app holds the shared record, so it has to be running for the others 
 The same Morrow on your phone: the inbox sorted by what needs you, Morrow's summaries, reply drafts to edit and save to Gmail, and Ask Morrow with all its steps. It never sends.
 
 - **Free with your computer.** Turn on **Settings > iPhone** in Morrow for Windows and scan the code with the phone. The phone uses your computer's AI, shows the list, summaries and drafts it made, and shares back what you do on the phone. At home that's your Wi-Fi; anywhere else, add [Tailscale](https://tailscale.com) (free) to both.
-- **Online Qwen when the computer is off.** DeepInfra or OpenRouter with your own key, about a dollar a month.
+- **An online AI when the computer is off.** Modal, DeepInfra or OpenRouter, with your own key.
 - **Install** through TestFlight for now. The steps, and how it's built, are in [`mobile/README.md`](mobile/README.md).
 
 ## Install from source
@@ -151,13 +151,19 @@ Morrow signs in with its own Google OAuth client, so there is no Google Cloud se
 
 ## Cost
 
-With Chrome's built-in AI or Ollama, Morrow costs nothing: the Gmail API and the Google Cloud project are free, and the model runs on your computer. Online Qwen (DeepInfra or OpenRouter) is paid per use, about $1 a month at 100 emails a day with Qwen3 32B, and works when your computer is off. Claude is the other paid option. At about 40 new emails a day, Claude Haiku 5.5 costs under $1 a month, Sonnet 5.5 about $13 and Opus 5.5 about $25.
+With Chrome's built-in AI or Ollama, Morrow costs nothing: the Gmail API and the Google Cloud project are free, and the model runs on your computer. DeepInfra and OpenRouter are paid per use, about $1 a month at 100 emails a day with Qwen3 32B. A model you host on Modal is paid by the minute it runs, which Modal's monthly free credit can cover (see below). Claude is the other paid option. At about 40 new emails a day, Claude Haiku 5.5 costs under $1 a month, Sonnet 5.5 about $13 and Opus 5.5 about $25.
+
+## Your own model on Modal
+
+[`hosting/`](hosting/) has everything to run Qwen3.6 35B on a rented GPU in your own Modal account, with one command to put it online. It does every job in Morrow, wakes up in 30 to 45 seconds, and sleeps when nobody needs it. Modal bills the time it runs, not the emails: its $30 monthly free credit covers about 22 minutes a day.
+
+So Morrow is careful with it. New mail is sorted in four batches a day (change that in **Settings > Rhythm**), several emails at once, and mail that waits is also sorted whenever a draft or a question has just woken the model. Settings shows about how long it ran this month.
 
 ## Privacy
 
 - Your settings and keys stay in `chrome.storage.local` in this browser (or, on Windows, in your user folder, with the Google sign-in encrypted by Windows). Morrow has no server.
-- With the free AIs, email text never leaves your computer. With Claude, it goes only to Anthropic's API. With online Qwen, it goes only to the service you picked (DeepInfra or OpenRouter), using your own key.
-- Morrow asks Google for `gmail.modify` (read, label, archive when you ask, and save its own drafts) and your basic profile (name and photo for the avatar). Calendar, Contacts and Drive are off until you turn them on, and each is read-only. There is no send code.
+- With the free AIs, email text never leaves your computer. With Claude, it goes only to Anthropic's API. With an online AI, it goes only to the service you picked (Modal, DeepInfra or OpenRouter), using your own key.
+- Morrow asks Google for `gmail.modify` (read, label, archive when you ask, and save its own drafts) and your basic profile (name and photo for the avatar). Calendar, Contacts and Drive are off until you turn them on, and each is read-only. It sends an email only when you press Send.
 - HTML emails show in a sandboxed frame with no scripts, and nothing loads from outside until you ask for pictures.
 - The Google OAuth client ID in `src/config.js` is public by design. It is not a secret.
 

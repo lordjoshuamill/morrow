@@ -62,7 +62,10 @@ Morrow organizes the user's Gmail inbox: it labels email by what needs the user 
 - Host `https://www.googleapis.com/*`: Reads the user's own name and profile photo address once at sign-in (userinfo.profile scope) to show their avatar. Used only if the user turns on Google Calendar or Google Drive in Settings. Calendar: reads busy times and upcoming event titles from the primary calendar (read-only scope) so drafts can offer free times; Morrow never creates or accepts events. Drive: lists file names and links that match what the user types after @ (metadata read-only scope); Morrow never opens file contents.
 - Host `https://people.googleapis.com/*`: Used only if the user turns on Google Contacts in Settings. Searches contact names and email addresses (read-only scopes) so the user can @ mention people.
 - Host `http://localhost:11434/*` and `http://127.0.0.1:11434/*`: Talks to Ollama, the AI model running on the user's own computer.
+- Host `http://127.0.0.1:47825/*`: Talks to Morrow for Windows on the same computer, if it is installed, so both show the same list and don't sort the same mail twice.
 - Host `https://api.anthropic.com/*`: Used only if the user chooses Claude as their AI and adds their own API key.
+- Optional hosts `https://*.modal.direct/*`, `https://api.deepinfra.com/*` and `https://openrouter.ai/*`: Asked for only when the user picks that service as their online AI and presses Connect. The email text to sort or answer goes there with the user's own key. Modal gives each customer's model its own address under modal.direct, so the exact name isn't known ahead.
+- Optional host `https://public-api.granola.ai/*`: Asked for only when the user connects Granola, to read their own meeting notes.
 
 **Remote code:** No, I am not using remote code. All code is bundled in the package.
 

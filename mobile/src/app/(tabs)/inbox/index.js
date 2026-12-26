@@ -40,7 +40,7 @@ export default function Inbox() {
             <ScreenHeader title="Inbox" right={<RoundButton icon="sun.horizon" label="Ask Morrow" onPress={() => router.navigate('/ask')} />}>
               <SearchField value={query} onChangeText={setQuery} placeholder="Search sorted mail" />
             </ScreenHeader>
-            {query ? null : <Brief needYou={needYou} todo={todo} drafts={drafts} ai={m.aiName} aiReady={m.aiReady} lastSync={m.lastSync} progress={m.progress} error={m.error} />}
+            {query ? null : <Brief needYou={needYou} todo={todo} drafts={drafts} ai={m.aiName} aiReady={m.aiReady} lastSync={m.lastSync} progress={m.progress} waking={m.waking} error={m.error} />}
           </>
         )}
         renderSectionHeader={({ section }) => (
@@ -60,7 +60,7 @@ export default function Inbox() {
   );
 }
 
-function Brief({ needYou, todo, drafts, ai, aiReady, lastSync, progress, error }) {
+function Brief({ needYou, todo, drafts, ai, aiReady, lastSync, progress, waking, error }) {
   const t = useTheme();
   const line = needYou ? `${needYou} ${needYou === 1 ? 'person is' : 'people are'} waiting on you` : todo ? `Nobody is waiting. ${todo} to do.` : 'Nothing needs you right now';
   return (
@@ -71,6 +71,7 @@ function Brief({ needYou, todo, drafts, ai, aiReady, lastSync, progress, error }
           {drafts ? <Pill label={`${drafts} ${drafts === 1 ? 'draft' : 'drafts'} ready`} icon="square.and.pencil" color={t.accent} soft={t.accentSoft} /> : null}
           {todo ? <Pill label={`${todo} to do`} icon="checklist" /> : null}
         </View>
+        {waking ? <Text style={[type.foot, { color: t.text2 }]}>Waking up your model on Modal. This usually takes about a minute…</Text> : null}
         {progress ? (
           <View style={{ gap: 6 }}>
             <View style={[s.track, { backgroundColor: t.fill }]}><View style={[s.bar, { backgroundColor: t.accent, width: `${Math.round(100 * progress.done / Math.max(1, progress.total))}%` }]} /></View>

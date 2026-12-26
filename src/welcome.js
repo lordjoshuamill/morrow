@@ -1,11 +1,11 @@
 // The welcome flow for new users: one short step at a time, in the order a new user needs them.
 // Welcome and Gmail, your AI, your voice, how sorting works, Google apps, then a tour of the real app.
-import { withDefaults, PROVIDERS, MODELS, onDesktop } from './lib/settings.js';
+import { withDefaults, onlineReady, PROVIDERS, MODELS, onDesktop } from './lib/settings.js';
 import { EXTENSION_URL } from './lib/links.js';
 import { listOllamaModelInfo, pickModel, pullOllamaModel } from './lib/providers/ollama.js';
 import { starterModel, waitForOllama, getOllama } from './lib/localai.js';
 import { chromeAIStatus } from './lib/providers/chromeai.js';
-import { serviceOf } from './lib/providers/online.js';
+import { serviceOf, onlinePrice } from './lib/providers/online.js';
 import { avatarEl, displayName } from './lib/avatar.js';
 import { GOOGLE_APPS, APP_KEYS } from './lib/auth.js';
 import { APP_ICONS } from './lib/appicons.js';
@@ -208,7 +208,7 @@ function aiStep() {
     return el('label', { class: 'row-choice' },
       el('input', { type: 'radio', name: 'provider', value: id, checked: settings.provider === id, onchange: () => setProvider(id) }),
       el('span', { class: 'radio', 'aria-hidden': 'true' }),
-      el('span', { class: 'rc-text' }, el('b', {}, p.name), el('span', { class: 'note' }, `${id === 'claude' ? 'Paid' : id === 'online' ? 'About $1 a month' : 'Free'} · ${p.note}`)),
+      el('span', { class: 'rc-text' }, el('b', {}, p.name), el('span', { class: 'note' }, `${id === 'claude' ? 'Paid' : id === 'online' ? onlinePrice(settings) : 'Free'} · ${p.note}`)),
       ready ? el('span', { class: 'ok-dot', 'aria-label': 'Ready' }) : null);
   };
   return [
@@ -223,7 +223,8 @@ function aiStep() {
       settings.provider === 'claude'
         ? el('input', { class: 'key', type: 'password', id: 'anthropicKey', placeholder: 'Paste your Claude API key', autocomplete: 'off', value: settings.anthropicKey || '', onchange: async (e) => { await patch({ anthropicKey: e.target.value.trim() }); checkAI(); } })
         : null,
-      settings.provider === 'online'
+      // Modal's key has two parts and an address of its own, so that one is set up in Settings.
+      settings.provider === 'online' && settings.onlineService !== 'modal'
         ? el('div', { class: 'row' },
           el('input', { class: 'key', type: 'password', id: 'onlineKey', placeholder: settings.onlineKey ? 'Connected. Paste a new key to change it' : `Paste your ${serviceOf(settings).name} API key`, autocomplete: 'off' }),
           el('button', { type: 'button', id: 'onlineConnect', onclick: connectOnline }, 'Connect'))
@@ -339,9 +340,10 @@ async function checkAI() {
     const status = await chromeAIStatus();
     r = { ok: status === 'available', text: CHROME_TEXT[status] || CHROME_TEXT.unavailable };
   } else if (settings.provider === 'online') {
-    r = settings.onlineKey
+    const modal = settings.onlineService === 'modal';
+    r = onlineReady(settings)
       ? (await send({ type: 'onlineCheck' })) || { ok: false, text: 'Morrow could not check the online AI.' }
-      : { ok: false, text: `Make a key at ${new URL(serviceOf(settings).keyPage).host}, paste it here and press Connect. You can pick OpenRouter instead in Settings.` };
+      : { ok: false, text: modal ? 'Finish connecting Modal in Settings, under AI.' : `Make a key at ${new URL(serviceOf(settings).keyPage).host}, paste it here and press Connect. To use Modal or OpenRouter instead, carry on and pick it in Settings, under AI.` };
   } else {
     try {
       const models = await listOllamaModelInfo(settings.ollamaUrl);

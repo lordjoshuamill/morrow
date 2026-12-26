@@ -2,7 +2,7 @@
 // Morrow for Windows (../../src/lib), wired to the phone's storage, Google sign-in and AI.
 // Like everywhere in Morrow, there is no send code: drafts are saved in Gmail for you to send.
 import './polyfills';
-import { withDefaults, STATUSES } from '../../../src/lib/settings.js';
+import { withDefaults, STATUSES, ownGpu, onlineReady, checkMinutes } from '../../../src/lib/settings.js';
 import { makeGmail, GmailAuthError } from '../../../src/lib/gmail.js';
 import { makeWorkspace } from '../../../src/lib/workspace.js';
 import { appsGranted } from '../../../src/lib/auth.js';
@@ -14,6 +14,7 @@ import { buildReplyRaw } from '../../../src/lib/reply.js';
 import { askAgent, makeTools } from '../../../src/lib/agent.js';
 import { makeTimeFinder, userZone } from '../../../src/lib/calendar.js';
 import { parsePairing } from '../../../src/lib/phone.js';
+import { modalAddress } from '../../../src/lib/providers/modal.js';
 import { syncWithHub, applySettings, applyState, addLists, changed } from '../../../src/lib/link.js';
 import { STATUS_NAMES } from '../../../src/lib/view.js';
 import { GROUPS, groupFor } from './groups.js';
@@ -25,7 +26,7 @@ import { makeDecide, aiReady, aiLabel, checkOnline } from './ai';
 const K = { settings: 'morrow.settings', phone: 'morrow.phone', state: 'morrow.state', online: 'morrow.onlineKey', pairing: 'morrow.pairing', link: 'morrow.link' };
 
 // What the phone keeps for itself, beside Morrow's shared settings.
-const PHONE_DEFAULTS = { ai: '', pcName: '', pcBase: '', account: '', sortOnPhone: true, calendar: false, lastSync: 0, pcSeen: 0 };
+const PHONE_DEFAULTS = { ai: '', pcName: '', pcBase: '', account: '', sortOnPhone: true, calendar: false, lastSync: 0, lastSort: 0, pcSeen: 0 };
 
 // The phone sorts lightly: no follow-ups, promises, briefs or attachments. Morrow on your computer
 // does those, and two copies doing them would double the work.
@@ -38,7 +39,7 @@ export class Engine {
   constructor({ demo = null } = {}) {
     this.demo = demo;
     this.listeners = new Set();
-    this.snapshot = { ready: false, signedIn: false, busy: '', error: '', items: [], groups: [], settings: withDefaults({}), phone: { ...PHONE_DEFAULTS }, aiName: '', aiReady: false, progress: null, lastSync: 0 };
+    this.snapshot = { ready: false, signedIn: false, busy: '', waking: false, error: '', items: [], groups: [], settings: withDefaults({}), phone: { ...PHONE_DEFAULTS }, aiName: '', aiReady: false, progress: null, lastSync: 0 };
     this.state = normalizeState(freshState());
     this.settings = withDefaults({});
     this.phone = { ...PHONE_DEFAULTS };
@@ -99,7 +100,11 @@ export class Engine {
   }
 
   get decide() {
-    return this.demo ? this.demo.decide : makeDecide({ settings: this.settings, phone: this.phone, pc: this.pc });
+    if (this.demo) return this.demo.decide;
+    const ask = makeDecide({ settings: this.settings, phone: this.phone, pc: this.pc, onWake: () => { if (!this.snapshot.waking) this.emit({ waking: true }); } });
+    return async (...args) => {
+      try { return await ask(...args); } finally { if (this.snapshot.waking) this.emit({ waking: false }); }
+    };
   }
 
   async saveSettings() {
@@ -166,12 +171,21 @@ export class Engine {
   }
 
   // ---------- AI ----------
-  async useOnline({ service, key, model = '' }) {
-    const trial = withDefaults({ ...this.settings, provider: 'online', onlineService: service, onlineKey: key.trim(), onlineModel: model });
-    const check = this.demo ? { ok: true, text: 'Ready.' } : await checkOnline(trial);
+  // Modal needs its two-part key and, for a model of your own, its address. A model that sleeps there
+  // takes a minute or more to wake up, so `onWait` hears about it and Morrow keeps asking.
+  async useOnline({ service, key, model = '', address = '' }, onWait = () => {}) {
+    if (modalAddress(address) === null) return { ok: false, text: 'That isn’t an address from Modal. It ends in modal.direct.' };
+    const trial = withDefaults({ ...this.settings, provider: 'online', onlineService: service, onlineKey: key.trim(), onlineModel: model, onlineAddress: service === 'modal' ? address : '', onlineServed: [] });
+    const look = () => (this.demo ? { ok: true, text: 'Ready.' } : checkOnline(trial, fetch, { test: true }));
+    let check = await look();
+    for (let n = 0; check.code === 'starting' && n < 40; n++) {
+      onWait();
+      await new Promise((r) => setTimeout(r, 10000));
+      check = await look();
+    }
     if (!check.ok) return check;
-    this.settings = trial;
-    if (!this.demo) await writeSecret(K.online, trial.onlineKey);
+    this.settings = withDefaults({ ...trial, onlineKey: check.key || trial.onlineKey, onlineServed: check.served || [] });
+    if (!this.demo) await writeSecret(K.online, this.settings.onlineKey);
     this.phone.ai = 'online';
     await this.saveSettings();
     await this.savePhone();
@@ -203,7 +217,7 @@ export class Engine {
 
   async forgetPc() {
     if (!this.demo) await writeSecret(K.pairing, '');
-    this.phone = { ...this.phone, pairing: '', pcName: '', pcBase: '', ai: this.phone.ai === 'pc' ? (this.settings.onlineKey ? 'online' : '') : this.phone.ai };
+    this.phone = { ...this.phone, pairing: '', pcName: '', pcBase: '', ai: this.phone.ai === 'pc' ? (onlineReady(this.settings) ? 'online' : '') : this.phone.ai };
     this.pc = null;
     await this.savePhone();
   }
@@ -220,7 +234,7 @@ export class Engine {
 
   // Pull the latest: Morrow on your computer's list (with its summaries and drafts), the status
   // labels Morrow put on your mail in Gmail, then sort what nobody has sorted yet.
-  refresh({ sort = true } = {}) {
+  refresh({ sort = true, awake = false } = {}) {
     if (this.demo) return Promise.resolve();
     return this.exclusive(async () => {
       this.emit({ busy: 'refresh', error: '' });
@@ -256,9 +270,10 @@ export class Engine {
         const sorted = this.state.items.filter((i) => !i.unsorted).map((i) => i.id);
         this.state.processed = [...new Set([...sorted, ...this.state.processed])].slice(0, 3000);
         // With the computer linked and on, it sorts; the phone only reads.
-        const sortHere = sort && this.phone.sortOnPhone && aiReady(this.settings, this.phone) && !(fromPc && (this.phone.ai === 'pc' || pcSorts));
+        const sortHere = sort && this.phone.sortOnPhone && aiReady(this.settings, this.phone) && !(fromPc && (this.phone.ai === 'pc' || pcSorts)) && (awake || !this.gpuRests(now));
         if (sortHere) {
           const out = await runCycle({
+            parallel: this.phone.ai === 'online' && ownGpu(this.settings) ? 6 : 1,
             gmail: this.gmail,
             decide: this.decide,
             settings: this.settings,
@@ -268,6 +283,7 @@ export class Engine {
             onProgress: async (st) => { this.state = st; this.emit({ progress: st.progress || null }); },
           });
           this.state = out.state;
+          if (!out.error) this.phone.lastSort = Date.now();
           this.state.items = this.state.items.map((i) => (i.unsorted && this.state.processed.includes(i.id) ? { ...i, unsorted: false } : i));
           if (out.error && !(out.error instanceof GmailAuthError)) this.snapshot.error = String(out.error.message || out.error);
         }
@@ -280,6 +296,18 @@ export class Engine {
         this.emit({ busy: '', progress: null, error: signedOut ? '' : String(e.message || e), signedIn: signedOut ? false : this.snapshot.signedIn });
       }
     });
+  }
+
+  // A model of your own on Modal is paid by the minute it runs, so opening the app doesn't wake it
+  // each time: the phone sorts at most once per batch. Drafts and Ask still wake it when you ask.
+  gpuRests(now) {
+    return this.phone.ai === 'online' && ownGpu(this.settings) && now - (this.phone.lastSort || 0) < checkMinutes(this.settings) * 60000;
+  }
+
+  // You just had it write or answer something, so it is awake: sort what waits now.
+  sortWhileAwake() {
+    if (this.demo || this.phone.ai !== 'online' || !ownGpu(this.settings) || Date.now() - (this.phone.lastSort || 0) < 10 * 60000) return;
+    this.refresh({ awake: true }).catch(() => {});
   }
 
   // One pass of the link with Morrow for Windows. Runs inside the queue.
@@ -406,6 +434,7 @@ export class Engine {
 
   async draft(id) {
     const out = await this.act(() => draftReply({ gmail: this.gmail, decide: this.decide, state: this.state, id }));
+    this.sortWhileAwake();
     return { id: out.item.draftId, text: out.item.draftText };
   }
 
@@ -464,6 +493,7 @@ export class Engine {
       stateItems: this.state.items,
     });
     const out = await askAgent({ decide: this.decide, kit, state: this.state, question, history, maxSteps: this.phone.ai === 'pc' ? 6 : 8, onStep });
+    this.sortWhileAwake();
     return { answer: out.answer, itemIds: out.itemIds, refs: out.refs, drafts: out.drafts, steps: out.steps };
   }
 

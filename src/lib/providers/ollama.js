@@ -17,7 +17,7 @@ export class OllamaError extends Error {
 }
 
 // Meta's models are left out on purpose: Morrow doesn't offer them.
-export const isMetaModel = (name = '') => /^(llama|codellama|llava|llama-guard)/i.test(String(name).split('/').pop());
+export const isMetaModel = (name = '') => /^(llama|codellama|llava|llama-guard|muse)/i.test(String(name).split('/').pop());
 export const isEmbedModel = (name = '') => /embed/i.test(String(name));
 const usable = (name) => !isMetaModel(name) && !isEmbedModel(name);
 

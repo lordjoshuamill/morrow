@@ -2,6 +2,7 @@
 import { ScrollView, View, Text, Switch, Alert, Image } from 'react-native';
 import { router } from 'expo-router';
 import Constants from 'expo-constants';
+import { onlineReady } from '../../../../../src/lib/settings.js';
 import { useEngine, useMorrow } from '../../../engine/context';
 import { useTheme, type, ago } from '../../../ui/theme';
 import { Card, Hair, ListRow, SectionTitle, Avatar, Icon, ScreenHeader } from '../../../ui/parts';
@@ -33,10 +34,10 @@ export default function Settings() {
             right={phone.ai === 'pc' ? <Icon name="checkmark" size={16} color={t.accent} weight="bold" /> : undefined}
             onPress={() => (phone.pairing ? engine.setAi('pc') : router.push('/pair'))} />
           <Hair inset={57} />
-          <ListRow icon="cloud" iconBg="#0a84ff" title="Online Qwen"
-            detail={s.onlineKey ? `${m.aiName.includes(' on ') && phone.ai === 'online' ? m.aiName : 'Ready'} · works anywhere, about $1 a month` : 'DeepInfra or OpenRouter, with your own key. Works when your computer is off.'}
+          <ListRow icon="cloud" iconBg="#0a84ff" title="Online AI"
+            detail={onlineReady(s) ? `${phone.ai === 'online' ? m.aiName : 'Ready'} · works anywhere` : 'Modal, DeepInfra or OpenRouter, with your own key. Works when your computer is off.'}
             right={phone.ai === 'online' ? <Icon name="checkmark" size={16} color={t.accent} weight="bold" /> : undefined}
-            onPress={() => (s.onlineKey ? engine.setAi('online') : router.push('/online'))} />
+            onPress={() => (onlineReady(s) ? engine.setAi('online') : router.push('/online'))} />
         </Card>
         <Text style={[type.foot, { color: t.text2, padding: 8, paddingTop: 8 }]}>
           With your computer linked, it does the sorting and the phone shows its list, summaries and drafts. Meta models are never used.
@@ -44,7 +45,7 @@ export default function Settings() {
         <Card padded={false}>
           {phone.pairing ? <ListRow title="Link again or another computer" icon="qrcode.viewfinder" iconBg="#8e8e93" onPress={() => router.push('/pair')} /> : null}
           {phone.pairing ? <Hair inset={57} /> : null}
-          <ListRow title={s.onlineKey ? 'Change online Qwen' : 'Set up online Qwen'} icon="key" iconBg="#8e8e93" onPress={() => router.push('/online')} />
+          <ListRow title={onlineReady(s) ? 'Change the online AI' : 'Set up an online AI'} icon="key" iconBg="#8e8e93" onPress={() => router.push('/online')} />
           {phone.pairing ? <><Hair inset={57} /><ListRow title="Unlink computer" danger onPress={() => Alert.alert('Unlink your computer?', 'The phone stops using it until you scan the code again.', [{ text: 'Cancel', style: 'cancel' }, { text: 'Unlink', style: 'destructive', onPress: () => engine.forgetPc() }])} /></> : null}
         </Card>
       </View>

@@ -277,17 +277,28 @@
         </div>
 
         <div class="provider-panel" data-for="online">
-          <p class="muted small">Qwen runs on the service's computers, so it works when this computer is off. Your mail is sent to that service to be read. You pay them per use, about a dollar a month for most inboxes.</p>
+          <p class="muted small">The model runs on the service's computers, so nothing heavy runs on yours. Your mail is sent to that service to be read, and you pay them for what you use.</p>
           <div class="grid2">
             <label class="field">Service<select id="onlineService"></select></label>
-            <label class="field">Model<select id="onlineModel"></select></label>
+            <label class="field"><span id="onlineModelName">Model</span><select id="onlineModel"></select></label>
           </div>
-          <label class="field">API key
+          <ol class="muted small" id="modalSteps" hidden>
+            <li>Make a <a href="https://modal.com/settings/proxy-auth-tokens" target="_blank" rel="noopener">proxy token</a> on modal.com and paste its two parts below.</li>
+            <li>Paste the address of the model you host there. <a href="https://github.com/lordjoshuamill/morrow/tree/main/hosting" target="_blank" rel="noopener">How to host one</a></li>
+            <li>Press Connect. The model sleeps until it is needed, so this can take a minute or, the first time, a few.</li>
+          </ol>
+          <label class="field"><span id="onlineKeyName">API key</span>
             <small id="onlineKeyHelp">Make one on the service's site, then paste it here.</small>
             <input id="onlineKey" type="password" autocomplete="off" spellcheck="false" />
+            <input id="onlineSecret" type="password" autocomplete="off" spellcheck="false" aria-label="Token secret" hidden />
+          </label>
+          <label class="field" id="modalAddressField" hidden>Address of your model
+            <small>It ends in modal.direct. Modal charges for the time it runs, never per email. Leave it empty to use the models you turned on under Model APIs instead, which are paid per use.</small>
+            <input id="modalAddress" autocomplete="off" spellcheck="false" placeholder="https://….modal.direct" />
           </label>
           <div class="row"><button type="button" id="onlineConnect">Connect</button></div>
           <p id="onlineStatus" class="muted small" role="status"></p>
+          <p id="onlineSpent" class="muted small"></p>
         </div>
 
         <div class="provider-panel" data-for="claude">

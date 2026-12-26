@@ -1,5 +1,5 @@
 import { openApp } from './lib/app.js';
-import { withDefaults, aiReady, onDesktop } from './lib/settings.js';
+import { withDefaults, aiReady, ownGpu, onDesktop } from './lib/settings.js';
 import { updateText, runUpdateAction } from './lib/updatetext.js';
 import { isSmallModel } from './lib/providers/ollama.js';
 import { cleanText, splitAddresses } from './lib/mime.js';
@@ -619,6 +619,7 @@ function renderCategories(groups) {
 const REFRESH = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/></svg>';
 function sortWords() {
   const p = ui.state.progress;
+  if (ui.waking && (ui.sorting || ui.status.running)) return 'Waking up your model';
   return ui.sorting || ui.status.running ? (p?.total ? `Sorting ${p.done} of ${p.total}` : 'Sorting') : 'Sort now';
 }
 const PAUSE_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6v12M15 6v12"/></svg>';
@@ -980,6 +981,8 @@ function briefLine(b) {
   try { cache = JSON.parse(localStorage.getItem('morrow.briefLine') || '{}'); } catch {}
   if (cache.day === day) return cache.text || '';
   if (ui.briefAsking || ui.status.running || ui.sorting || !b.needsYou || ui.settings.briefAI === false) return '';
+  // One line isn't worth waking a rented GPU for.
+  if (ownGpu(ui.settings)) return '';
   ui.briefAsking = true;
   localStorage.setItem('morrow.briefLine', JSON.stringify({ day, text: '' }));
   const ask = send({ type: 'ask', question: 'In one short sentence, what matters most in my inbox today?' });
@@ -3161,6 +3164,19 @@ chrome.storage.onChanged.addListener((c, area) => {
   if (!p || !t || p.id !== t.askId || !t.pending) return;
   t.progress = Array.isArray(p.steps) ? p.steps.slice(-20).map(String) : [];
   renderChat();
+});
+// A model of your own on Modal sleeps when it is idle. While it wakes up, say so to whoever waits.
+const WAKING = 'Waking up your model on Modal. This usually takes about a minute.';
+chrome.storage.onChanged.addListener((c, area) => {
+  if (area !== 'local' || !c.aiWaking) return;
+  const was = ui.waking;
+  // An app that closed halfway leaves the note behind; each look at Modal renews it.
+  ui.waking = !!c.aiWaking.newValue;
+  if (was === ui.waking) return;
+  if (ui.waking && (ui.view?.busy || rv.busy)) toast(WAKING, null, { close: true, stay: true });
+  else if (!ui.waking && $('#toast').textContent.startsWith(WAKING)) hideToast();
+  renderSortButton();
+  if (FULL && (ui.sorting || ui.status.running)) $('#line').textContent = `${sortWords()}…`;
 });
 send({ type: 'seen' });
 load();
